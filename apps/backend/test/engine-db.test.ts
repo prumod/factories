@@ -400,6 +400,7 @@ describe("store", () => {
       "effects",
       "events",
       "factory_targets",
+      "foreman_follow_ups",
       "heartbeat",
       "registrations",
       "run_states",

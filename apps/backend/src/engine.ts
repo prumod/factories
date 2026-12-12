@@ -65,8 +65,9 @@ import { createEngineBus } from "./event-subscribers.js";
 import { dispatchPending, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
-import type { RunActionOutcome, RunActions } from "./engine-actions.js";
+import type { OperatorRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
+import { ForemanThread } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import { decideReattach } from "./reattach.js";
@@ -211,7 +212,8 @@ export class Engine<C extends Ctx = Ctx> {
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
-  private readonly actions: RunActions;
+  private readonly actions: OperatorRunActions;
+  private readonly foreman: ForemanThread;
   /** The subscribers of this factory's events, wired once at startup. */
   private readonly bus: EventBus;
 
@@ -224,7 +226,8 @@ export class Engine<C extends Ctx = Ctx> {
       ctx,
       move: (run, state, reason, attempt, fields) => this.move(run, state, reason, attempt, fields),
       announce: (run, state, reason) => this.announce(run, state, reason),
-      startRun: (t, automation, afterRunId, workspace) => this.startRun(t, automation, afterRunId, workspace),
+      startRun: (t, automation, afterRunId, workspace, approvalId) =>
+        this.startRun(t, automation, afterRunId, workspace, approvalId),
       assertTicket: (t) => this.assertTicket(t),
       newRunId: () => this.newRunId(),
       killCurrentSandbox: (run) => this.killCurrentSandbox(run),
@@ -242,6 +245,7 @@ export class Engine<C extends Ctx = Ctx> {
       escalate: (run, reason, fields) => this.escalate(run, reason, fields),
       discardSnapshot: (snapshot) => this.discardSnapshot(snapshot),
     });
+    this.foreman = new ForemanThread(ctx, this.actions);
   }
 
   private get db() {
@@ -256,6 +260,7 @@ export class Engine<C extends Ctx = Ctx> {
    * factory that no re-attached step holds is deleted. Nothing else runs in this process yet.
    */
   async recover(): Promise<void> {
+    if (this.ctx.cfg.blueprint?.format === "0.1") await this.db.recoverFollowUpDecisions(this.ctx.cfg.name);
     // The outage that ends here is stored as downtime before a re-attached step counts its time.
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
     const running = await this.db.runningSteps(this.ctx.cfg.name);
@@ -303,9 +308,20 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
+  sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome> {
+    return this.foreman.send(runId, author, text);
+  }
+
+  decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome> {
+    return this.foreman.decide(runId, id, approve);
+  }
+
   /** The Harness the loaded definition gives the Step, if it can still run. */
   private stageHarness(step: Step): Harness | null {
     const blueprint = this.ctx.cfg.blueprint;
+    if (step.follow_up_id) {
+      return blueprint?.format === "0.1" ? assignmentFor(this.ctx.cfg, step.state, step.role).provider : null;
+    }
     if (
       !blueprint ||
       (!blueprint.stages.has(step.state) &&
@@ -503,7 +519,11 @@ export class Engine<C extends Ctx = Ctx> {
       this.lastSandboxSweep = Date.now() / 1000;
       await this.sweepSandboxes();
     }
-    for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
+    const runs = await this.db.openRuns(this.ctx.cfg.name);
+    if (this.ctx.cfg.blueprint?.format === "0.1") {
+      runs.push(...(await this.db.pendingFollowUpRuns(this.ctx.cfg.name)));
+    }
+    for (const run of runs) {
       try {
         await this.advance(run);
       } catch (error) {
@@ -607,6 +627,7 @@ export class Engine<C extends Ctx = Ctx> {
     automation: string,
     after?: string | null,
     workspace: RunWorkspace = this.ctx.cfg.newRunWorkspace,
+    approvalId?: string,
   ): Promise<Run | null> {
     this.assertTicket(t);
     const runId = this.newRunId();
@@ -619,6 +640,7 @@ export class Engine<C extends Ctx = Ctx> {
       automation,
       after,
       branch,
+      approvalId,
     );
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
@@ -735,7 +757,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The step that put the run in its wait: the latest one that succeeded. A run waits only after a step, and no step runs while it waits. */
   private async waitingStep(run: Run): Promise<Step> {
-    const step = (await this.db.stepsForRun(run.id)).filter((s) => s.status === "succeeded").at(-1);
+    const step = (await this.db.stepsForRun(run.id)).findLast((s) => !s.follow_up_id && s.status === "succeeded");
     if (!step) throw new Error(`run ${run.id} waits in ${run.state} with no step that put it there`);
     return step;
   }
@@ -984,13 +1006,18 @@ export class Engine<C extends Ctx = Ctx> {
 
   async activeRuns(): Promise<number> {
     const runs = await this.db.openRuns(this.ctx.cfg.name);
-    const active = runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).length;
+    const active = new Set(runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).map((run) => run.id));
     const starting = await Promise.all(
       runs
         .filter((run) => run.state === QUEUED_STATE && this.ctx.cfg.startTransitions(run.automation))
-        .map((run) => this.db.currentStep(run)),
+        .map((run) => this.db.workflowStep(run)),
     );
-    return active + starting.filter((step) => step !== null).length;
+    for (const step of starting) if (step) active.add(step.run_id);
+    if (this.ctx.cfg.blueprint?.format === "0.1") {
+      const running = await this.db.runningSteps(this.ctx.cfg.name);
+      for (const step of running) if (step.follow_up_id) active.add(step.run_id);
+    }
+    return active.size;
   }
 
   async advance(run: Run): Promise<void> {
@@ -998,11 +1025,19 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.revert_pending) return;
     const state = run.state;
     const desc = describeRunState(state);
-    if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
     const blueprint = this.ctx.cfg.blueprint;
+    const ofs = blueprint?.format === "0.1";
+    const latest = ofs ? await this.db.currentStep(run) : undefined;
+    const workflow = latest?.follow_up_id ? await this.db.workflowStep(run) : latest;
+    if (ofs && desc.lifecycle !== "Queued") {
+      const canStart = async () =>
+        isAgentState(this.ctx.cfg, state) || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs");
+      if (await this.foreman.advance(run, latest ?? null, workflow ?? null, (step) => this.start(step), canStart))
+        return;
+    }
+    if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
     const choosingStart = desc.lifecycle === "Queued" && this.ctx.cfg.startTransitions(run.automation) !== undefined;
-    const ofsStage = blueprint?.format === "0.1" && blueprint.stages.has(state);
-    const step = choosingStart || ofsStage ? await this.db.currentStep(run) : undefined;
+    const step = ofs && (choosingStart || isStepState(this.ctx.cfg, state)) ? workflow : undefined;
     const timeout = await this.timeoutReason(run, step);
     if (timeout !== null) {
       await this.escalate(run, timeout);
@@ -1042,6 +1077,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async driveStep(run: Run, current?: Step | null, role?: string): Promise<void> {
     let step = current === undefined ? await this.db.currentStep(run) : current;
+    if (step?.follow_up_id) step = await this.db.workflowStep(run);
     if (step === null) {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
@@ -1050,7 +1086,7 @@ export class Engine<C extends Ctx = Ctx> {
         await this.escalate(run, `${run.state} cannot run: ${errText(error)}`);
         return;
       }
-      step = await this.db.createStep(run, created.role, created.model, 1, created.provider);
+      step = await this.db.createStep(run, created.role, created.model, await this.nextTry(run), created.provider);
       if (step === null) {
         // The run moved on after it was read (a Stop, a move): the next tick reads it again and acts on its new state.
         log.info(`run ${run.id}: ${run.state} moved before its step was created; the next tick reads it again`);
@@ -1069,7 +1105,11 @@ export class Engine<C extends Ctx = Ctx> {
         return;
       }
       const tries = (await this.db.stepsForRun(run.id)).filter(
-        (s) => s.state_seq === run.state_seq && s.status === "failed" && isTransitionRole(s.role) === routing,
+        (s) =>
+          s.state_seq === run.state_seq &&
+          !s.follow_up_id &&
+          s.status === "failed" &&
+          isTransitionRole(s.role) === routing,
       );
       if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
         await this.retry(run, step, true);
@@ -1098,8 +1138,19 @@ export class Engine<C extends Ctx = Ctx> {
     return { role: role ?? RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
   }
 
+  private async nextTry(run: Run, last = 0): Promise<number> {
+    if (this.ctx.cfg.blueprint?.format !== "0.1") return last + 1;
+    return Math.max(last, (await this.db.currentStep(run))?.try ?? 0) + 1;
+  }
+
   async retry(run: Run, step: Step, count: boolean): Promise<void> {
-    const fresh = await this.db.createStep(run, step.role, step.model, step.try + 1, step.provider);
+    const fresh = await this.db.createStep(
+      run,
+      step.role,
+      step.model,
+      await this.nextTry(run, step.try),
+      step.provider,
+    );
     if (fresh === null) return; // the run moved on since it was read: as driveStep, the next tick decides
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
     await this.start(fresh);
@@ -1180,7 +1231,13 @@ export class Engine<C extends Ctx = Ctx> {
     }
     // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
     const driver = this.stepRecord(run.state, RECORD_ROLE.transition);
-    const routing = await this.db.createStep(run, driver.role, driver.model, (step?.try ?? 0) + 1, driver.provider);
+    const routing = await this.db.createStep(
+      run,
+      driver.role,
+      driver.model,
+      await this.nextTry(run, step?.try ?? 0),
+      driver.provider,
+    );
     if (routing) await this.start(routing);
   }
 

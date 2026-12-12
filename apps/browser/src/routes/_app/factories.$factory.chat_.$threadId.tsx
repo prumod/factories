@@ -1,10 +1,11 @@
 /** A Run Thread inside its factory's chat: its Foreman conversation with the run's milestones between the messages, or an Events-only log. */
-import type { RunMilestone } from "@factory/api";
+import type { RunMilestone, RunThreadDetail } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 
 import { ChatConversation } from "@/components/assistant-ui/conversation";
+import { ForemanComposer, ForemanMessage, ForemanProposal } from "@/components/foreman-conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
 import { isGatePrompt, RunThreadGate } from "@/components/run-thread-gate";
@@ -24,6 +25,8 @@ function milestoneText(milestone: RunMilestone) {
       return `${milestone.stage} · Gate ${milestone.name} ${milestone.opened ? "opened" : "skipped"}`;
     case "comment_undelivered":
       return `${milestone.stage} · comment on ${milestone.output} not delivered`;
+    case "follow_up_discarded":
+      return "Repository changes from the follow-up were discarded";
     case "pull_request":
       return `PR #${milestone.number} opened`;
   }
@@ -77,6 +80,62 @@ function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
   );
 }
 
+function ForemanConversation({
+  thread,
+  conversation,
+  gate,
+}: {
+  thread: RunThreadDetail;
+  conversation: NonNullable<RunThreadDetail["conversation"]>;
+  gate: React.ReactNode;
+}) {
+  const entries = [
+    ...thread.milestones.map((milestone, index) => ({
+      at: milestone.at,
+      node: <Divider key={`milestone-${index}`} milestone={milestone} />,
+    })),
+    ...conversation.messages.map((message) => ({
+      at: message.at,
+      node: (
+        <li key={message.id}>
+          <ForemanMessage>{message.text}</ForemanMessage>
+        </li>
+      ),
+    })),
+    ...conversation.followUps.flatMap((turn) => [
+      {
+        at: turn.at,
+        node: (
+          <li key={turn.id}>
+            <ForemanMessage author={turn.author}>{turn.text}</ForemanMessage>
+          </li>
+        ),
+      },
+      {
+        at: turn.answeredAt ?? turn.at,
+        node: (
+          <li key={`${turn.id}-reply`}>
+            <ForemanMessage>
+              {turn.reply ??
+                (turn.failed ? "The Foreman could not answer this follow-up." : "Waiting for the Foreman…")}
+            </ForemanMessage>
+            <ForemanProposal thread={thread} turn={turn} />
+          </li>
+        ),
+      },
+    ]),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  return (
+    <>
+      <ol aria-label="Run milestones and conversation" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        {entries.map(({ node }) => node)}
+      </ol>
+      {gate ?? <ForemanComposer thread={thread} />}
+    </>
+  );
+}
+
 function RunThreadPage() {
   const { factory, threadId } = Route.useParams();
   const { data: thread, error } = useQuery({
@@ -90,6 +149,19 @@ function RunThreadPage() {
     (milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />,
     [],
   );
+  const gate =
+    thread && isGatePrompt(thread.prompt) ? (
+      <RunThreadGate
+        key={thread.run.stateSeq}
+        target={{
+          factory,
+          threadId: thread.id,
+          runId: thread.runId,
+          stateSeq: thread.run.stateSeq,
+          prompt: thread.prompt,
+        }}
+      />
+    ) : null;
   return (
     <div className="flex h-full flex-col">
       <PageHeader
@@ -142,35 +214,22 @@ function RunThreadPage() {
       {/* Hidden, not unmounted: a reply that is streaming and the operator's draft outlive the toggle. */}
       {thread && (
         <div className={eventsOnly ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-          <ChatConversation
-            threadId={thread.id}
-            factories={factories}
-            runThread={{
-              factory,
-              runId: thread.runId,
-              issue: thread.run.issue.number,
-              milestones: thread.milestones,
-              renderMilestones,
-              ...(isGatePrompt(thread.prompt)
-                ? {
-                    closed: "This run is waiting at a gate.",
-                    // Keyed by the run's moves: a gate that comes back after a revised plan gets new controls.
-                    gate: (
-                      <RunThreadGate
-                        key={thread.run.stateSeq}
-                        target={{
-                          factory,
-                          threadId: thread.id,
-                          runId: thread.runId,
-                          stateSeq: thread.run.stateSeq,
-                          prompt: thread.prompt,
-                        }}
-                      />
-                    ),
-                  }
-                : {}),
-            }}
-          />
+          {thread.conversation ? (
+            <ForemanConversation thread={thread} conversation={thread.conversation} gate={gate} />
+          ) : (
+            <ChatConversation
+              threadId={thread.id}
+              factories={factories}
+              runThread={{
+                factory,
+                runId: thread.runId,
+                issue: thread.run.issue.number,
+                milestones: thread.milestones,
+                renderMilestones,
+                ...(gate ? { closed: "This run is waiting at a gate.", gate } : {}),
+              }}
+            />
+          )}
         </div>
       )}
     </div>

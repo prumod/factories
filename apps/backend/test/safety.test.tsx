@@ -101,6 +101,7 @@ const PROMPT_EVENTS = [
   "stage-prompt",
   "stage-gates-prompt",
   "transition-prompt",
+  "foreman-reply-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",
@@ -163,6 +164,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
     [cfg, { stage: null, workerPrompt: "Drive the run." }],
     [cfg, { stage: "verify", workerPrompt: "Drive the run." }],
   ],
+  "foreman-reply-prompt": [[cfg, { workerPrompt: "Drive the run." }]],
   "stage-prompt": [
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("plan") }],

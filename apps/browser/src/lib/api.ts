@@ -254,6 +254,24 @@ async function runStepAction(
 export const rewindRun = (id: string, body: RewindRunRequest) => runStepAction(id, "rewind", body);
 export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id, "rerun", body);
 
+export function followUpUrl(factory: string, threadId: string): string {
+  return `${DASHBOARD_API}${of(factory)}/threads/${encodeURIComponent(threadId)}/follow-ups`;
+}
+
+export async function postFollowUp(path: string, body: { text: string } | { approve: boolean }): Promise<void> {
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 401) throw new SignedOut("Sign in again to continue.");
+  if (!response.ok) {
+    const { error } = (await response.json().catch(() => ({}))) as Partial<ApiError>;
+    throw new Refused(response.status, error ?? "The request failed. Try again.");
+  }
+}
+
 /** The run's thread, created when it has none. Calling it again answers with the same thread. */
 export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {
   const r = await fetch(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, {

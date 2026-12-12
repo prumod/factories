@@ -5,7 +5,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { QUEUED_STATE } from "@factory/api/chat";
+import { isTerminalState, QUEUED_STATE } from "@factory/api/chat";
 
 import { withOperatorComments } from "./adapters/intake.js";
 import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./blueprint.js";
@@ -44,7 +44,7 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
-import { waitReplyOf } from "./waits.js";
+import { waitReplyOf, waitStateOf } from "./waits.js";
 import {
   completedStageStep,
   readStageOutputs,
@@ -163,7 +163,8 @@ function restartPrompt(ctx: StepCtx, run: Run, stage: StageContext): { restartPr
  * make); else a fresh sandbox.
  */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
-  const waitReplied = Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
+  const waitReplied =
+    !step.follow_up_id && Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
   // An Orchestrator restart re-attached the step: its sandbox is the one it had, restored only if a wait's reply restored it.
   if (step.sandbox_id && step.reattaches.length > 0)
     return { reattach: { sandbox: step.sandbox_id, restored: waitReplied } };
@@ -265,6 +266,95 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
       if (turn.kind !== "result") throw new StepFailure("a Transition requires a choice");
       return turn.result;
+    },
+    entry,
+  );
+}
+
+const FOLLOW_UP_REPO = "/workspace/.foreman-repo-before.tar";
+const REPO_ARCHIVE = "tar --sort=name --format=gnu --mtime=@0 -C /workspace";
+
+/**
+ * What the repository holds, without git's own bookkeeping: HEAD, the staged and unstaged changes, and the untracked
+ * files. Raw `.git` bytes would differ after a plain `git status`, which rewrites the index when files get new inodes.
+ */
+const REPO_FINGERPRINT = `(cd /workspace/repo 2>/dev/null && if [ -e .git ]; then
+  git rev-parse HEAD 2>/dev/null || echo no-head
+  git diff --cached --binary
+  git diff --binary
+  git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum --
+else ${REPO_ARCHIVE} -cf - repo; fi) | sha256sum | cut -c1-64`;
+
+async function saveFollowUpRepo(ctx: StepCtx, step: Step, sandbox: AgentSandbox): Promise<string> {
+  const saved = await sandbox.sh(
+    `set -eu; ${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO} repo; printf '%s:' "$( ${REPO_FINGERPRINT} )"; sha256sum ${FOLLOW_UP_REPO}`,
+  );
+  const digest = /^[a-f0-9]{64}:[a-f0-9]{64}(?=\s)/.exec(saved.stdout)?.[0];
+  if (saved.exitCode !== 0 || !digest) throw new StepFailure("could not save the repository before the follow-up");
+  if (!(await ctx.db.updateStep(step.id, { follow_up_repo_digest: digest }))) {
+    throw new Superseded(`step ${step.id} is no longer running`);
+  }
+  return digest;
+}
+
+async function restoreFollowUpRepo(sandbox: AgentSandbox, digest: string): Promise<boolean> {
+  const [fingerprint, archive] = digest.split(":");
+  const restored = await sandbox.sh(`
+set -eu
+discarded=no
+if [ "$( ${REPO_FINGERPRINT} )" != "${fingerprint}" ]; then
+  printf '%s  %s\n' ${archive} ${FOLLOW_UP_REPO} | sha256sum --status -c -
+  rm -rf /workspace/repo
+  tar -xf ${FOLLOW_UP_REPO} -C /workspace
+  discarded=yes
+fi
+rm -f ${FOLLOW_UP_REPO}
+printf '%s' "$discarded"`);
+  if (restored.exitCode !== 0) throw new StepFailure("could not restore the repository after the follow-up");
+  return restored.stdout === "yes";
+}
+
+async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntryOptions): Promise<Dict> {
+  const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
+  if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
+  const foreman = ctx.cfg.workers.get(ctx.cfg.blueprint!.worker!)!;
+  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt });
+  return AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sandbox) => {
+      if (await sandbox.needsInputs()) {
+        const { author, text: message } = followUp;
+        const steps = await ctx.db.stepsForRun(run.id);
+        const completed = steps.findLast(
+          (prior) =>
+            prior.state_seq === run.state_seq &&
+            prior.status === "succeeded" &&
+            prior.outcome &&
+            waitStateOf(prior.outcome) === null &&
+            !prior.follow_up_id,
+        );
+        const repo = await sandbox.sh("mkdir -p /workspace/repo");
+        if (repo.exitCode !== 0) throw new StepFailure("could not prepare the Foreman's session directory");
+        await sandbox.loadInputs(null, {
+          "follow-up.json": {
+            author,
+            text: message,
+            state: run.state,
+            issue: redactJson(run.ticket, (text) => ctx.redactor.text(text)),
+            outputs: completed ? readStageOutputs(completed.outcome!) : null,
+          },
+        });
+      }
+      if (entry?.reattach && step.agent_commands.length > 0 && !step.follow_up_repo_digest) {
+        throw new StepFailure("the follow-up has no saved repository to restore");
+      }
+      const digest = step.follow_up_repo_digest ?? (await saveFollowUpRepo(ctx, step, sandbox));
+      const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
+      if (turn.kind !== "result") throw new StepFailure("a Foreman follow-up must return a reply");
+      const discarded = await restoreFollowUpRepo(sandbox, digest);
+      return discarded ? { ...turn.result, repo_changes_discarded: true } : turn.result;
     },
     entry,
   );
@@ -1109,14 +1199,14 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   try {
     await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
     const transition = isTransitionRole(step.role);
-    const handler = transition ? doTransition : handlerOf(ctx, step.state);
+    const handler = step.follow_up_id ? doFollowUp : transition ? doTransition : handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, {
       ...sandboxEntry(run, step),
-      sessionSnapshot,
+      ...(!step.follow_up_id || !isTerminalState(run.state) ? { sessionSnapshot } : {}),
     });
-    if (!transition) {
+    if (!transition && !step.follow_up_id) {
       const reply = waitReplyOf(run.feedback);
       if (reply?.stage === step.state && reply.gates) outcome = { ...outcome, gates: reply.gates };
       outcome = await recordChildRun(ctx, run, step, outcome);

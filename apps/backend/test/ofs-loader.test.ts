@@ -442,8 +442,10 @@ test("rejects an unknown timeouts_minutes key", () => {
 
 test.each(["factory", "repository"])("rejects an unsupported %s code forge", (source) => {
   const root = flatOfs((definition: Dict) => {
-    if (source === "factory") definition.codeForges = ["github", "gitlab"];
-    else definition.repositories[0].codeForge = "gitlab";
+    if (source === "factory") {
+      definition.codeForges = ["github", "gitlab"];
+      definition.repositories[0].codeForge = "github";
+    } else definition.repositories[0].codeForge = "gitlab";
   });
   rejects(root, /code forge 'gitlab' is not supported yet/);
 });
