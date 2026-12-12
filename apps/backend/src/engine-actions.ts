@@ -43,7 +43,7 @@ export interface RunActionOutcome {
 /** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
 export class RunActionError extends Error {
   constructor(
-    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed",
+    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed" | "waiting",
     message: string,
   ) {
     super(message);
@@ -52,7 +52,7 @@ export class RunActionError extends Error {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export interface RunActions {
+export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
   declineRun(runId: string, stateSeq: number, note: string): Promise<RunActionOutcome>;
@@ -66,9 +66,19 @@ export interface RunActions {
   continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   /** `workspace` says where the new run starts; without it the factory's `runs.new.workspace` does. */
-  restartRun(runId: string, stateSeq?: number, workspace?: RunWorkspace): Promise<RunActionOutcome>;
+  restartRun(
+    runId: string,
+    stateSeq?: number,
+    workspace?: RunWorkspace,
+    approvalId?: string,
+  ): Promise<RunActionOutcome>;
   rewindRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
+}
+
+export interface RunActions extends OperatorRunActions {
+  sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome>;
+  decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome>;
 }
 
 /** The narrow engine surface operator actions need so state moves stay owned by Engine. */
@@ -76,7 +86,13 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
   announce(run: Run, state: string, reason: string | null): Promise<void>;
-  startRun(t: Ticket, automation: string, afterRunId?: string, workspace?: RunWorkspace): Promise<Run | null>;
+  startRun(
+    t: Ticket,
+    automation: string,
+    afterRunId?: string,
+    workspace?: RunWorkspace,
+    approvalId?: string,
+  ): Promise<Run | null>;
   assertTicket(t: Ticket): void;
   newRunId(): string;
   killCurrentSandbox(run: Run): Promise<void>;
@@ -153,6 +169,8 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     return engine;
   }
   return {
+    sendFollowUp: async (runId, author, text) => (await engineOf(runId)).sendFollowUp(runId, author, text),
+    decideFollowUp: async (runId, id, approve) => (await engineOf(runId)).decideFollowUp(runId, id, approve),
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
     declineRun: async (runId, stateSeq, note) => (await engineOf(runId)).declineRun(runId, stateSeq, note),
@@ -172,7 +190,7 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
 }
 
 /** Build the operator action implementations bound to one factory Engine. */
-export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunActions {
+export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): OperatorRunActions {
   const { ctx } = host;
   const db = ctx.db;
 
@@ -559,7 +577,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       return { run: cancelled };
     },
 
-    async restartRun(runId, stateSeq, workspace) {
+    async restartRun(runId, stateSeq, workspace, approvalId) {
       const run = await loadRun(runId);
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
@@ -567,7 +585,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       host.assertTicket(ticket);
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {
-        fresh = await host.startRun(ticket, automation, run.id, workspace);
+        fresh = await host.startRun(ticket, automation, run.id, workspace, approvalId);
         if (!fresh)
           throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {

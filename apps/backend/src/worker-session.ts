@@ -16,6 +16,7 @@ export function ofsStage(ctx: StepCtx, state: string) {
 export function sessionScope(ctx: StepCtx, step: Step): string | null | undefined {
   const bp = ctx.cfg.blueprint;
   if (bp?.format !== "0.1") return undefined;
+  if (step.follow_up_id) return null;
   const scope = scopeForStep(bp, step.state, step.role);
   if (isTransitionRole(step.role) || ofsStage(ctx, step.state)?.worker === scopeWorker(bp, scope)) return scope;
   return undefined;
@@ -44,6 +45,7 @@ function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
     (prior) =>
       !isTransitionRole(prior.role) &&
+      !prior.follow_up_id &&
       prior.status === "succeeded" &&
       prior.outcome &&
       waitStateOf(prior.outcome) === null,
@@ -68,6 +70,7 @@ function scopeEntryInputs(blueprint: Blueprint, stage: FlatStage): Array<string>
 }
 
 export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<string, unknown>> {
+  if (step.follow_up_id) return {};
   if (isTransitionRole(step.role) && step.role !== SCOPE_START_ROLE) return {};
   const blueprint = ctx.cfg.blueprint;
   const stage = ofsStage(ctx, step.state);
@@ -105,6 +108,7 @@ export async function completedStageStep(db: Db, transition: Step): Promise<Step
       step.state_seq === transition.state_seq &&
       step.try < transition.try &&
       !isTransitionRole(step.role) &&
+      !step.follow_up_id &&
       step.status === "succeeded" &&
       step.outcome,
   );

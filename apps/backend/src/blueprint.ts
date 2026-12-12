@@ -249,7 +249,7 @@ export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerD
  * what happens to the ticket, a `plan` result is a plan, an `implement` result is a committed change, a `verify` result
  * is a verdict, and a `stage` result only reports. `grade` belongs to the core's Grading phase, never to a stage.
  */
-export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition";
+export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition" | "followup";
 
 const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   foreman: "triage",
@@ -274,6 +274,7 @@ export function isTransitionRole(role: string | null | undefined): boolean {
 
 /** The Scope whose driver would choose this Step's Transition, or run its Stage inline. */
 export function scopeForStep(bp: Blueprint, state: string, role?: string | null): string | null {
+  if (role === RECORD_ROLE.followup) return null;
   return role === SCOPE_START_ROLE ? state : (bp.stages.get(state)?.parent ?? null);
 }
 
@@ -290,6 +291,7 @@ export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
   grade: "grader",
   stage: "worker",
   transition: "foreman",
+  followup: "foreman-follow-up",
 };
 
 /** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
@@ -343,12 +345,12 @@ export function assignmentFor(
   state: string,
   role?: string | null,
 ): StageAssignment {
-  if (isTransitionRole(role)) {
+  if (isTransitionRole(role) || role === RECORD_ROLE.followup) {
     const bp = cfg.blueprint;
     const name = bp?.format === "0.1" ? scopeWorker(bp, scopeForStep(bp, state, role)) : undefined;
     const driver = name === undefined ? undefined : cfg.workers.get(name);
     if (!driver) throw new Error("the Scope has no Worker to pick the Transition");
-    return { ...assignment(cfg, state, driver, {}), kind: "transition" };
+    return { ...assignment(cfg, state, driver, {}), kind: role === RECORD_ROLE.followup ? "followup" : "transition" };
   }
   if (state === GRADE_STATE) return assignGrader(cfg);
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");

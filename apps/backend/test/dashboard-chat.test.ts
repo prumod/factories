@@ -159,6 +159,8 @@ async function startDashboard({
     return { run: engineReply, ...(engineRecorded === undefined ? {} : { recorded: engineRecorded }) };
   };
   const actions: RunActions = {
+    sendFollowUp: (id, author, text) => reply("follow-up", id, author, text),
+    decideFollowUp: (id, followUp, approve) => reply("decide-follow-up", id, followUp, approve),
     answerRun: (id, answer, stateSeq) => reply("answer", id, answer, stateSeq),
     approveRun: (id, stateSeq) => reply("approve", id, stateSeq),
     declineRun: (id, stateSeq, note) => reply("decline", id, stateSeq, note),
@@ -185,6 +187,7 @@ async function startDashboard({
     stakeSchedules: async () => [],
     stakeGradeHistory: async () => [],
     runThreads: async () => [],
+    followUps: async () => [],
     runThread: async () => null,
     runThreadById: async (id: string) => {
       const bound = threadsById.get(id);

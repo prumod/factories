@@ -119,6 +119,7 @@ beforeEach(async () => {
     attachmentsForRun: async (id: string) => stored.attachments.filter((a) => a.run_id === id),
     stakeSchedules: async (factory: string) => stored.schedules.filter((s) => s.factory === factory),
     stakeGradeHistory: async (factory: string) => stored.grades.filter(() => factory === "f"),
+    followUps: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
     runThreadById: async () => null,
@@ -147,6 +148,8 @@ beforeEach(async () => {
     createDashboardApp(settings, {
       db,
       actions: {
+        sendFollowUp: refuse,
+        decideFollowUp: refuse,
         answerRun: refuse,
         approveRun: async () => ({ run: stored.run! }),
         declineRun: refuse,

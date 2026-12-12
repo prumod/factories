@@ -105,6 +105,7 @@ beforeEach(async () => {
     attachmentsForRun: async () => [],
     stakeSchedules: async () => [],
     stakeGradeHistory: async () => [],
+    followUps: async () => [],
     runThreads: async () => [],
     runThread: async () => null,
     runThreadById: async () => null,

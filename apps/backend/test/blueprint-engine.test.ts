@@ -24,6 +24,7 @@ import { Engine, RunActionError } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { build as buildRunRecord } from "../src/records.js";
+import { runThreads } from "../src/run-threads.js";
 import { runMilestones, runPrompt } from "../src/run-views.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
@@ -1518,6 +1519,576 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       vi.useRealTimers();
       world.sb.cleanup();
     }
+  });
+
+  async function threadForFollowUp() {
+    const { db } = await freshDb();
+    const world = outside(inlineStages());
+    world.results.followup = () => ({ skill: "followup", reply: "Here is what I found." });
+    const eng = factory(db, world);
+    const run = await untilState(eng, db, world, "read");
+    await cycle(eng);
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const thread = await threads.getOrCreate(run.factory, run.id);
+    if (!thread) throw new Error("the run has no thread");
+    return { db, eng, world, run, thread, threads };
+  }
+
+  dbTest("a follow-up resumes the Foreman's session and posts its answer in the thread", async () => {
+    const { db, eng, world, run, thread, threads } = await threadForFollowUp();
+    let received: unknown;
+    world.results.followup = (call) => {
+      received = JSON.parse(readFileSync(join(call.root, "workspace/.factory/follow-up.json"), "utf8"));
+      return { skill: "followup", reply: "The issue is within scope." };
+    };
+    await eng.sendFollowUp(run.id, "alice", "Is the issue within scope?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+    const turn = (await db.stepsForRun(run.id)).find((step) => step.outcome?.skill === "followup");
+    const session = turn?.transcripts?.[0]
+      ? JSON.parse(readFileSync(turn.transcripts[0], "utf8").split("\n")[0]!).session_id
+      : null;
+
+    // state verification
+    expect(received).toMatchObject({ text: "Is the issue within scope?", author: "alice" });
+    expect(session).toBe("session-sb-1");
+    expect(detail?.conversation?.messages).toContainEqual(
+      expect.objectContaining({ text: "working token [REDACTED]" }),
+    );
+    expect(detail?.conversation?.followUps).toMatchObject([
+      { text: "Is the issue within scope?", reply: "The issue is within scope." },
+    ]);
+  });
+
+  dbTest("a follow-up waits for another Worker to hand back and reaches the Foreman with its outputs", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: { worker: "driver", prompt: "Read the issue.", to: "investigate" },
+        investigate: {
+          worker: "checker",
+          prompt: "Investigate the issue.",
+          outputs: "One finding.",
+          to: [
+            { stage: "rejected", when: "Already handled" },
+            { stage: "end", when: "Complete" },
+          ],
+        },
+      };
+    });
+    writeOfsFile(dir, "workers/checker/worker.md", "---\nworkerRole: custom\n---\nInvestigate.\n");
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.results.stage = () => ({ skill: "stage", summary: "Investigated.", outputs: { finding: "Already handled" } });
+    let received: unknown;
+    world.results.followup = (call) => {
+      received = JSON.parse(readFileSync(join(call.root, "workspace/.factory/follow-up.json"), "utf8"));
+      return { skill: "followup", reply: "The issue has already been handled." };
+    };
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const run = await untilState(eng, db, world, "investigate");
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const thread = await threads.getOrCreate(run.factory, run.id);
+    if (!thread) throw new Error("the run has no thread");
+    const child = world.sb.holdNextTurn("stage");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    await eng.advance(run);
+    await child.started;
+    await eng.sendFollowUp(run.id, "alice", "What did the investigation find?");
+    await eng.advance(run);
+    const working = await threads.read(run.factory, thread.id);
+    await child.finish();
+    await Promise.all(eng.inflight);
+    await cycle(eng);
+    const handedBack = await threads.read(run.factory, thread.id);
+    await cycle(eng);
+    await cycle(eng);
+    const ended = await threads.read(run.factory, thread.id);
+
+    // state verification
+    expect(working?.conversation?.followUps[0]?.reply).toBeNull();
+    expect(handedBack?.conversation?.followUps[0]?.reply).toBe("The issue has already been handled.");
+    expect(received).toMatchObject({ outputs: { finding: "Already handled" } });
+    expect(ended?.run.state).toBe("REJECTED");
+  });
+
+  dbTest("a follow-up within a nested Scope uses only the root Foreman's session in the Run Thread", async () => {
+    const directory = nestedOfs((definition) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages.read = { worker: "driver", prompt: "Read.", to: "work" };
+    });
+    addOfsIntake(directory);
+    const world = outside(directory);
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const run = await untilState(eng, db, world, "implement");
+    world.results.stage = () => ({ skill: "stage", summary: "Reviewed", outputs: { review: "Ready" } });
+    world.results.transition = (call) =>
+      chooseTransition(call, transitionContext(call).stage === "review" ? "end" : undefined);
+    world.results.followup = () => ({ skill: "followup", reply: "The Scope has implemented the change." });
+    const outsideAgent = world.sb.agent;
+    const scopeAgent = cannedAgent(world.results, "Scope driver routing");
+    world.sb.agent = (call) =>
+      call.skill === "transition" && transitionContext(call).stage === "review" ? scopeAgent(call) : outsideAgent(call);
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const thread = (await threads.getOrCreate(run.factory, run.id))!;
+    const child = world.sb.holdNextTurn("implement");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    await eng.advance(run);
+    await child.started;
+    await eng.sendFollowUp(run.id, "alice", "How far did the Scope get?");
+    await eng.advance(run);
+    const during = await db.followUps(run.id);
+    await child.finish();
+    await Promise.all(eng.inflight);
+    await runToEnd(eng, db, world);
+    const steps = await db.stepsForRun(run.id);
+    const session = (step: (typeof steps)[number] | undefined) =>
+      JSON.parse(readFileSync(step!.transcripts![0]!, "utf8").split("\n")[0]!).session_id;
+    const rootSession = session(steps.find((step) => step.state === "read"));
+    const scopeSession = session(steps.find((step) => step.state === "implement" && !step.follow_up_id));
+    const replySession = session(steps.find((step) => step.follow_up_id));
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(during[0]?.step).toBeNull();
+    expect(replySession).toBe(rootSession);
+    expect(replySession).not.toBe(scopeSession);
+    expect(detail?.conversation?.messages).not.toContainEqual(
+      expect.objectContaining({ text: "working Scope driver routing" }),
+    );
+  });
+
+  dbTest("a follow-up restores the worktree and HEAD before saving the Foreman's session", async () => {
+    const { eng, world, run, thread, threads } = await threadForFollowUp();
+    let before: { head: string; status: string };
+    world.sb.before.push((sandbox, command) => {
+      if (command !== "mkdir -p /workspace/repo") return;
+      const root = world.sb.roots.get(sandbox)!;
+      const repo = join(root, "workspace/repo");
+      mkdirSync(repo, { recursive: true });
+      sh(repo, "git init -q && echo original > tracked && git add tracked && git commit -qm original", AUTHOR);
+      writeFileSync(join(repo, "tracked"), "work already in progress");
+      writeFileSync(join(repo, "scratch"), "existing untracked file");
+      before = { head: sh(repo, "git rev-parse HEAD"), status: sh(repo, "git status --porcelain") };
+    });
+    world.results.followup = (call) => {
+      const repo = join(call.root, "workspace/repo");
+      sh(
+        repo,
+        "echo follow-up edit > tracked && git add tracked && git commit -qm follow-up && rm scratch && touch added",
+        AUTHOR,
+      );
+      return { skill: "followup", reply: "The issue is within scope." };
+    };
+    const snapshot = world.sb.snapshot.bind(world.sb);
+    let captured: unknown;
+    vi.spyOn(world.sb, "snapshot").mockImplementation(async (sandbox) => {
+      const repo = join(world.sb.roots.get(sandbox)!, "workspace/repo");
+      captured = {
+        head: sh(repo, "git rev-parse HEAD"),
+        status: sh(repo, "git status --porcelain"),
+        tracked: readFileSync(join(repo, "tracked"), "utf8"),
+        scratch: existsSync(join(repo, "scratch")),
+      };
+      return snapshot(sandbox);
+    });
+    await eng.sendFollowUp(run.id, "alice", "Is it within scope?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(captured).toMatchObject({ ...before!, tracked: "work already in progress", scratch: true });
+    expect(detail?.conversation?.followUps[0]?.reply).toBe("The issue is within scope.");
+    expect(detail?.milestones).toContainEqual(expect.objectContaining({ kind: "follow_up_discarded" }));
+  });
+
+  dbTest("a follow-up that only refreshes git's index discards nothing", async () => {
+    const { eng, world, run, thread, threads } = await threadForFollowUp();
+    world.sb.before.push((sandbox, command) => {
+      if (command !== "mkdir -p /workspace/repo") return;
+      const repo = join(world.sb.roots.get(sandbox)!, "workspace/repo");
+      mkdirSync(repo, { recursive: true });
+      sh(repo, "git init -q && echo original > tracked && git add tracked && git commit -qm original", AUTHOR);
+    });
+    world.results.followup = (call) => {
+      // A restored sandbox gives files new inodes; a Harness then reads the repo's status, which rewrites .git/index.
+      const repo = join(call.root, "workspace/repo");
+      sh(repo, "sleep 1.1 && cp tracked copy && mv copy tracked && git status --porcelain");
+      return { skill: "followup", reply: "Nothing to change." };
+    };
+    await eng.sendFollowUp(run.id, "alice", "Anything to change?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(detail?.conversation?.followUps[0]?.reply).toBe("Nothing to change.");
+    expect(detail?.milestones).not.toContainEqual(expect.objectContaining({ kind: "follow_up_discarded" }));
+  });
+
+  dbTest("serializes follow-up replies in UTC on a non-UTC database session", async () => {
+    const { eng, db, run, thread, threads } = await threadForFollowUp();
+    await eng.sendFollowUp(run.id, "alice", "What did you find?");
+    await cycle(eng);
+    await db.q("SET TIME ZONE 'Pacific/Honolulu'");
+    const detail = await threads.read(run.factory, thread.id);
+    const turn = detail?.conversation?.followUps[0];
+
+    expect(turn?.at).toMatch(/Z$/);
+    expect(turn?.answeredAt).toMatch(/Z$/);
+  });
+
+  dbTest.each(["AWAIT_GATE", "AWAIT_ANSWER"])("refuses follow-ups while the run is in %s", async (state) => {
+    const { eng, db, run } = await threadForFollowUp();
+    await db.move(run.id, state, "waiting for a person");
+
+    await expect(eng.sendFollowUp(run.id, "alice", "What did you find?")).rejects.toMatchObject({
+      kind: "waiting",
+      message: "Reply to the open Gate or Question before sending a follow-up.",
+    });
+  });
+
+  dbTest.each([true, false])(
+    "a failed follow-up waits and retries up to three attempts (replies: %s)",
+    async (replies) => {
+      const { eng, db, world, run, thread, threads } = await threadForFollowUp();
+      await eng.cancelRun(run.id, run.state_seq);
+      let attempts = 0;
+      world.results.followup = () => {
+        attempts += 1;
+        return replies && attempts === 3
+          ? { skill: "followup", reply: "The issue is within scope." }
+          : { skill: "followup" };
+      };
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await eng.sendFollowUp(run.id, "alice", "Is it within scope?");
+        await cycle(eng);
+        const first = await threads.read(run.factory, thread.id);
+        const stepsAfterFirst = await db.stepsForRun(run.id);
+        const failedAt = stepsAfterFirst.findLast((step) => step.follow_up_id)!.finished_at!.getTime();
+
+        vi.setSystemTime(failedAt + 999);
+        await cycle(eng);
+        const attemptsBeforeFirstRetry = attempts;
+
+        vi.setSystemTime(failedAt + 1000);
+        await cycle(eng);
+        const attemptsAfterFirstRetry = attempts;
+        const stepsAfterRetry = await db.stepsForRun(run.id);
+        const retryFailedAt = stepsAfterRetry.findLast((step) => step.follow_up_id)!.finished_at!.getTime();
+        vi.setSystemTime(retryFailedAt + 1999);
+        await cycle(eng);
+        const attemptsBeforeLastRetry = attempts;
+
+        vi.setSystemTime(retryFailedAt + 2000);
+        await cycle(eng);
+        vi.setSystemTime(retryFailedAt + 30_000);
+        await cycle(eng);
+        const detail = await threads.read(run.factory, thread.id);
+
+        expect(first?.conversation?.followUps[0]).toMatchObject({ reply: null, failed: false });
+        expect(attemptsBeforeFirstRetry).toBe(1);
+        expect(attemptsAfterFirstRetry).toBe(2);
+        expect(attemptsBeforeLastRetry).toBe(2);
+        expect(attempts).toBe(3);
+        expect(detail?.conversation?.followUps[0]).toMatchObject({
+          failed: !replies,
+          reply: replies ? "The issue is within scope." : null,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  async function anotherFollowUpRun(setup: Awaited<ReturnType<typeof threadForFollowUp>>, number: number) {
+    const { db, run, world } = setup;
+    const queued = await db.createRun(
+      `follow-up-run-${number}`,
+      run.factory,
+      { ...run.ticket, ref: `example/api#${number}` },
+      world.cfg.version,
+      run.automation ?? "",
+    );
+    if (!queued) throw new Error("could not queue another run");
+    return queued;
+  }
+
+  dbTest("a running follow-up uses the factory's run slot until its reply is ready", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const terminal = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const queued = await anotherFollowUpRun(setup, 8);
+    await eng.sendFollowUp(run.id, "alice", "Why did this run end?");
+    const turn = world.sb.holdNextTurn("followup");
+    await eng.advance(terminal);
+    await turn.started;
+    try {
+      await eng.advance(queued);
+      const during = await db.getRun(queued.id);
+      expect(during?.state).toBe("RECEIVED");
+    } finally {
+      await turn.finish();
+      await Promise.all(eng.inflight);
+    }
+    await eng.advance(queued);
+    const after = await db.getRun(queued.id);
+    expect(after?.state).toBe("read");
+  });
+
+  dbTest("a follow-up on an ended run waits for a free run slot", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const ended = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const other = await anotherFollowUpRun(setup, 8);
+    await eng.advance(other);
+    const holding = (await db.getRun(other.id))!;
+    expect(holding.state, "precondition: the other run holds the only slot").toBe("read");
+    await eng.sendFollowUp(run.id, "alice", "Why did this run end?");
+
+    await eng.advance(ended);
+    await Promise.all(eng.inflight);
+    const during = await db.followUps(run.id);
+    await eng.cancelRun(holding.id, holding.state_seq);
+    await eng.advance(ended);
+    await Promise.all(eng.inflight);
+    const after = await db.followUps(run.id);
+
+    expect(during[0]?.step).toBeNull();
+    expect(after[0]?.step).toMatchObject({ status: "succeeded" });
+    expect(world.agentCalls.filter((call) => call.skill === "followup")).toHaveLength(1);
+  });
+
+  dbTest("a follow-up waits for its queued run to start", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run } = setup;
+    const queued = await anotherFollowUpRun(setup, 8);
+    await eng.sendFollowUp(queued.id, "alice", "What will you check?");
+    await eng.advance(queued);
+    await Promise.all(eng.inflight);
+    const during = await db.followUps(queued.id);
+
+    expect(during[0]?.step).toBeNull();
+
+    await eng.cancelRun(run.id, run.state_seq);
+    await eng.advance(queued);
+    const admitted = (await db.getRun(queued.id))!;
+    await eng.advance(admitted);
+    await Promise.all(eng.inflight);
+    const after = await db.followUps(queued.id);
+
+    expect(admitted.state).toBe("read");
+    expect(after[0]?.step).toMatchObject({ status: "succeeded", state_seq: admitted.state_seq });
+    expect(world.agentCalls.filter((call) => call.skill === "followup")).toHaveLength(1);
+  });
+
+  async function proposeFollowUp(
+    setup: Awaited<ReturnType<typeof threadForFollowUp>>,
+    action: { name: string; stage?: string },
+  ) {
+    const { eng, world, run, thread, threads } = setup;
+    world.results.followup = () => ({ skill: "followup", reply: "I propose a run action.", action });
+    await eng.sendFollowUp(run.id, "alice", "What should we do about this run?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+    const followUp = detail?.conversation?.followUps[0];
+    if (!followUp?.action) throw new Error("the Foreman posted no proposal");
+    return followUp;
+  }
+
+  dbTest("an Orchestrator restart re-attaches a running follow-up and records its reply once", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    const sandboxes = new Mortal(world.sb);
+    const first = factory(db, world, undefined, sandboxes);
+    const run = await untilState(first, db, world, "read");
+    await cycle(first);
+    world.results.followup = () => ({ skill: "followup", reply: "The issue has been read." });
+    const turn = world.sb.holdNextTurn("followup");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = () => sandboxes.died;
+    await first.sendFollowUp(run.id, "alice", "Has the issue been read?");
+    await first.advance(run);
+    await turn.started;
+    await awaitRecordedAgent(db, run);
+    const running = (await db.currentStep(run))!;
+    sandboxes.die();
+
+    world.clock.sleep = async (ms) => {
+      await sleep(ms);
+      await turn.finish();
+    };
+    const restarted = factory(db, world);
+    try {
+      await restarted.recover();
+      await Promise.all(restarted.inflight);
+      const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0]).toMatchObject({
+        id: running.id,
+        status: "succeeded",
+        agent_commands: running.agent_commands,
+        outcome: { reply: "The issue has been read." },
+      });
+      expect(steps[0]?.reattaches).toHaveLength(1);
+    } finally {
+      world.sb.cleanup();
+    }
+  });
+
+  dbTest.each([
+    ["stopRun", "STOPPED"],
+    ["cancelRun", "CANCELLED"],
+  ] as const)("a follow-up interrupted by %s can answer after the move", async (action, state) => {
+    const { eng, db, world, run, thread, threads } = await threadForFollowUp();
+    world.results.followup = () => ({ skill: "followup", reply: "Here is what happened." });
+    const turn = world.sb.holdNextTurn("followup");
+    world.clock.sleep = async () => world.sb.nextTurnEnd();
+    await eng.sendFollowUp(run.id, "alice", "What happened?");
+    await eng.advance(run);
+    await turn.started;
+    await awaitRecordedAgent(db, run);
+    const moved = await eng[action](run.id, run.state_seq);
+    await turn.finish();
+    await Promise.all(eng.inflight);
+    await cycle(eng);
+    const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(moved.run.state).toBe(state);
+    expect(steps.map((step) => step.status)).toEqual(["interrupted", "succeeded"]);
+    expect(detail?.conversation?.followUps).toMatchObject([{ reply: "Here is what happened." }]);
+  });
+
+  dbTest.each([true, false])(
+    "an Orchestrator restart confirms an applying approval only if it took effect (%s)",
+    async (applied) => {
+      const setup = await threadForFollowUp();
+      const { eng, db, world, run, thread, threads } = setup;
+      await proposeFollowUp(setup, { name: "cancel" });
+      const [turn] = await db.followUps(run.id);
+      await db.claimFollowUpDecision(turn!, "applying");
+      if (applied) await eng.cancelRun(run.id, run.state_seq);
+      else await cycle(eng);
+      const restarted = factory(db, world);
+      await restarted.recover();
+      const detail = await threads.read(run.factory, thread.id);
+
+      expect(detail?.run.state).toBe(applied ? "CANCELLED" : "read");
+      expect(detail?.conversation?.followUps[0]?.action).toMatchObject({
+        decision: applied ? "approved" : "failed",
+      });
+    },
+  );
+
+  dbTest("a replacement run confirms an approved Restart of an already ended run", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run, thread, threads } = setup;
+    const ended = (await eng.cancelRun(run.id, run.state_seq)).run;
+    const proposal = await proposeFollowUp({ ...setup, run: ended }, { name: "restart" });
+    const finish = vi.spyOn(db, "finishFollowUpDecision").mockResolvedValueOnce(undefined);
+    const replacement = await eng.decideFollowUp(ended.id, proposal.id, true);
+    finish.mockRestore();
+    await factory(db, world).recover();
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(replacement.run.id).not.toBe(run.id);
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+  });
+
+  dbTest("a pending Cancel proposal permits routing and cancels only with approval", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, world, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    const routing = world.sb.holdNextTurn("transition");
+    await eng.advance(run);
+    const during = await db.workflowStep(run);
+    const before = await threads.read(run.factory, thread.id);
+    if (during?.role === "foreman") await routing.started;
+    try {
+      expect(during?.role).toBe("foreman");
+      expect(before?.run.state).toBe("read");
+      expect(proposal.action).toMatchObject({ name: "cancel", decision: null });
+
+      await eng.decideFollowUp(run.id, proposal.id, true);
+      const after = await threads.read(run.factory, thread.id);
+
+      expect(after?.run.state).toBe("CANCELLED");
+      expect(after?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+    } finally {
+      if (during?.role === "foreman") await routing.finish();
+      await Promise.all(eng.inflight);
+    }
+  });
+
+  dbTest("a run moves while a proposal waits and refuses the stale approval", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, db, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    await cycle(eng);
+    await cycle(eng);
+    const moved = await db.getRun(run.id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(moved?.state).toBe("decide");
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "expired" });
+    await expect(eng.decideFollowUp(run.id, proposal.id, true)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+
+  dbTest("reject leaves the run in place and the proposal refuses a second decision", async () => {
+    const setup = await threadForFollowUp();
+    const { eng, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, { name: "cancel" });
+    const result = await eng.decideFollowUp(run.id, proposal.id, false);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(result.run.state_seq).toBe(run.state_seq);
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "rejected" });
+    await expect(eng.decideFollowUp(run.id, proposal.id, true)).rejects.toMatchObject({ kind: "wrong_state" });
+  });
+
+  dbTest.each([
+    ["stop", { name: "stop" }, "STOPPED", "read"],
+    ["rewind", { name: "rewind", stage: "read" }, "STOPPED", "read"],
+    ["rerun", { name: "rerun", stage: "read" }, "read", null],
+    ["restart", { name: "restart" }, "CANCELLED", null],
+  ] as const)("applies an approved %s proposal", async (_label, action, state, resumeState) => {
+    const setup = await threadForFollowUp();
+    const { eng, db, run, thread, threads } = setup;
+    const proposal = await proposeFollowUp(setup, action);
+    const approved = await eng.decideFollowUp(run.id, proposal.id, true);
+    const original = await db.getRun(run.id);
+    const detail = await threads.read(run.factory, thread.id);
+
+    expect(original).toMatchObject({ state, resume_state: resumeState, state_seq: run.state_seq + 1 });
+    expect(detail?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
+    if (action.name === "restart") expect(approved.run.id).not.toBe(run.id);
   });
 
   dbTest.each([

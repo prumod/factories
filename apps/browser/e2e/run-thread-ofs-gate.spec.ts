@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 
 import { Deployment } from "./deployment";
 import { signInOnGitHub } from "./sign-in-helper";
-import { ALLOWED, LEAKED_TOKEN } from "./world";
+import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN } from "./world";
 
 async function waitForGate(deployment: Deployment, runId: string): Promise<void> {
   await expect.poll(() => deployment.seed.runState(runId), { timeout: 30_000 }).toBe("AWAIT_GATE");
@@ -17,6 +17,20 @@ async function expectGatePrompt(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Decide at Release approval" }).getByRole("button")).toHaveText([
     "Send reply",
   ]);
+}
+
+async function expectGateToRefuseFollowUp(page: Page, deployment: Deployment): Promise<void> {
+  const threadId = new URL(page.url()).pathname.split("/").at(-1);
+  const followUp = await page.request.post(
+    `${deployment.url}/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/follow-ups`,
+    { data: { text: "What did you find?" } },
+  );
+  const refusal = await followUp.json();
+
+  expect(followUp.status()).toBe(423);
+  expect(refusal).toMatchObject({
+    error: "Reply to the open Gate or Question before sending a follow-up.",
+  });
 }
 
 test("a person answers a 0.1 Gate by replying in the Run Thread", async ({ page }) => {
@@ -45,6 +59,7 @@ test("a person answers a 0.1 Gate by replying in the Run Thread", async ({ page 
     await signInOnGitHub(page, ALLOWED.login);
     await page.getByRole("link", { name: "Open Thread" }).click();
     await expectGatePrompt(page);
+    await expectGateToRefuseFollowUp(page, deployment);
     const reply = page.getByRole("region", { name: "Decide at Release approval" });
 
     await reply.getByRole("textbox", { name: "Reply" }).fill(`Decline and rotate ${LEAKED_TOKEN}`);

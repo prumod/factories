@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "followup.result.schema.json",
+  "title": "The Foreman's Run Thread reply",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skill", "reply"],
+  "properties": {
+    "skill": { "const": "followup" },
+    "reply": { "type": "string", "minLength": 1, "maxLength": 16000, "pattern": "\\S" },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": { "name": { "enum": ["stop", "cancel", "restart"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "stage"],
+          "properties": {
+            "name": { "enum": ["rewind", "rerun"] },
+            "stage": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -14,7 +14,7 @@ import { parse as parseYaml } from "yaml";
 
 import type { RunWorkspace } from "@factory/api";
 
-import { approvalRoutesOf, reworkLimitOf, stageNodes } from "./blueprint.js";
+import { approvalRoutesOf, RECORD_ROLE, reworkLimitOf, stageNodes } from "./blueprint.js";
 import type { ApprovalRoutes } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { allowsValue, matcherOf } from "./matcher.js";
@@ -703,7 +703,7 @@ export class Config {
    * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
    */
   workerForRole(role: string): Worker | null {
-    if (role === "foreman" && this.blueprint?.format === "0.1") {
+    if ((role === RECORD_ROLE.transition || role === RECORD_ROLE.followup) && this.blueprint?.format === "0.1") {
       return this.workers.get(this.blueprint.worker!) ?? null;
     }
     const roles = RECORD_ROLE_WORKER_ROLES[role];
