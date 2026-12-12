@@ -513,6 +513,51 @@ dbTest.each([
   expect(run.state).toBe("DONE");
 });
 
+dbTest("an Orchestrator restart re-attaches an inline Stage in the nested driver's session", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.blueprint.stages.work.start.to = [{ stage: "implement", when: "A change is needed" }];
+  });
+  addOfsIntake(directory);
+  const world = outside(directory);
+  world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+  world.results.transition = (call) =>
+    chooseTransition(call, transitionContext(call).stage === "review" ? "end" : undefined);
+  const { db } = await freshDb();
+  const sandboxes = new Mortal(world.sb);
+  const first = factory(db, world, undefined, sandboxes);
+  try {
+    const run = await untilState(first, db, world, "implement");
+    const start = (await db.stepsForRun(run.id)).find((step) => step.role === "scope-start")!;
+    const turn = world.sb.holdNextTurn("implement");
+    world.clock.sleep = () => sandboxes.died;
+    await first.advance(run);
+    await turn.started;
+    await awaitRecordedAgent(db, run);
+    const interrupted = (await db.currentStep(run))!;
+    sandboxes.die();
+    await turn.finish();
+
+    const restarted = factory(db, world);
+    await restarted.recover();
+    const ended = await runToEnd(restarted, db, world);
+    const step = (await db.getStep(interrupted.id))!;
+    const startSession = JSON.parse(readFileSync(start.transcripts![0]!, "utf8").split("\n")[0]!).session_id;
+    const implementationSession = JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!).session_id;
+
+    expect(ended.state).toBe("DONE");
+    expect(step).toMatchObject({
+      status: "succeeded",
+      session_scope: "work",
+      agent_commands: interrupted.agent_commands,
+    });
+    expect(step.reattaches).toHaveLength(1);
+    expect(implementationSession).toBe(startSession);
+    expect(world.agentCalls.filter((call) => call.skill === "implement")).toHaveLength(1);
+  } finally {
+    world.sb.cleanup();
+  }
+});
+
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
     const dir = flatOfs((definition: Dict) => {
