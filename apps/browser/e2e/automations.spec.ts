@@ -53,16 +53,46 @@ test("each automation shows its trigger, its filters and the instruction the for
   await expect(filter(other, "Repositories")).toHaveText("example-org/example-repo, example-org/other-repo");
   await expect(filter(other, "Assignees")).toHaveText("alice, bob");
   await expect(filter(other, "Labels")).toHaveText("bug, urgent");
-  await expect(filter(other, "Excluded labels")).toHaveText("wontfix");
-  await expect(filter(other, "Excluded authors")).toHaveText("mallory");
   await expect(filter(other, "Authors")).toHaveText("Any");
-  await expect(filter(other, "Excluded assignees")).toHaveCount(0);
+  await expect(filter(other, "Excluded labels")).toHaveCount(0);
   await expect(filter(main, "Excluded labels")).toHaveCount(0);
   await expect(other).toContainText("Fix the bug the issue describes.");
 
   expect(bodies.length).toBeGreaterThan(0);
   for (const body of bodies) expect(body).not.toContain(SECRET_VALUE);
   expect(await page.content()).not.toContain(SECRET_VALUE);
+});
+
+// The fixture definition is v1alpha2, which has no not_in; a 0.1 filter's exclusions come from the endpoint.
+test("an automation's excluded values show apart from the values it matches", async ({ page }) => {
+  await page.route("**/api/dashboard/factories/e2e-factory/automations", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const automations = body.automations.map((a: { name: string; filter: Record<string, unknown> }) =>
+      a.name === "label-bug"
+        ? {
+            ...a,
+            filter: {
+              ...a.filter,
+              exclude: { repositories: [], assignees: [], labels: ["wontfix"], authors: ["mallory"] },
+            },
+          }
+        : a,
+    );
+    await route.fulfill({ response, json: { ...body, automations } });
+  });
+  await open(page);
+
+  const filter = (term: string) =>
+    automation(page, "label-bug")
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${term}$`) }) })
+      .getByRole("definition");
+  await expect(filter("Labels")).toHaveText("bug, urgent");
+  await expect(filter("Excluded labels")).toHaveText("wontfix");
+  await expect(filter("Excluded authors")).toHaveText("mallory");
+  await expect(filter("Authors")).toHaveText("Any");
+  await expect(filter("Excluded assignees")).toHaveCount(0);
 });
 
 test("each automation lists the runs it started, as recorded on the run", async ({ page }) => {

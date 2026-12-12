@@ -221,7 +221,7 @@ const second = join(definition, "automations", "label-bug");
 mkdirSync(second, { recursive: true });
 writeFileSync(
   join(second, "automation.md"),
-  `---\ntriggers:\n  - provider: github\n    event: issue_assigned\n    filter:\n      repos: [example-org/example-repo, example-org/other-repo]\n      assignees: [alice, bob]\n      labels: {in: [bug, urgent], not_in: [wontfix]}\n      authors: {not_in: [mallory]}\n---\nFix the bug the issue describes.\nThe deploy key is ${LEAKED}.\n`,
+  `---\ntriggers:\n  - provider: github\n    event: issue_assigned\n    filter:\n      repos: [example-org/example-repo, example-org/other-repo]\n      assignees: [alice, bob]\n      labels: [bug, urgent]\n---\nFix the bug the issue describes.\nThe deploy key is ${LEAKED}.\n`,
 );
 leak(
   join(definition, "automations", "issue-assigned", "automation.md"),
