@@ -74,7 +74,15 @@ import { runPrompt } from "./run-views.js";
 import { decideReattach } from "./reattach.js";
 import type { SandboxPresence } from "./reattach.js";
 import { clock, sandboxStart } from "./sandbox-runner.js";
-import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
+import {
+  approvalOf,
+  askingStep,
+  gateVerdicts,
+  NO_APPROVAL_REQUESTS,
+  requestText,
+  spentSnapshot,
+  waitStateOf,
+} from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, EventName } from "./templates.js";
 import { completedStageStep, namedOutput, readStageOutputs } from "./worker-session.js";
@@ -1367,14 +1375,18 @@ export class Engine<C extends Ctx = Ctx> {
       output === "deliverable" && outcome.verification !== undefined
         ? this.ctx.cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
         : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
+    await this.postStepComment(run, step, output, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+  }
+
+  private async postStepComment(run: Run, step: Step, output: string, key: string, body: string): Promise<void> {
     try {
-      await this.comment(run, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
+      await this.comment(run, key, body);
       // A replay that delivers what an earlier pass was refused supersedes the refusal.
       if (step.comment_undelivered) await this.db.recordCommentDelivery(step, null);
     } catch (error) {
       if (!(error instanceof CommentRejectedError)) throw error;
       const reason = this.ctx.redactor.text(error.message);
-      log.warning(`run ${run.id}: the comment on '${output}' of ${stage.id} was refused for good: ${reason}`);
+      log.warning(`run ${run.id}: the comment on '${output}' of ${step.state} was refused for good: ${reason}`);
       // Kept apart from the Worker's result: routing, the Foreman's input and the saved plan do not depend on delivery.
       await this.db.recordCommentDelivery(step, { output, reason });
     }
@@ -1772,6 +1784,31 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- mid-Stage waits (ADR 0002; waits.ts) ----
 
+  private async gateWaitThreadUrl(run: Run): Promise<string | null> {
+    const publicUrl = URL.parse(this.ctx.publicUrl ?? "");
+    if (publicUrl?.protocol !== "https:" && publicUrl?.protocol !== "http:") return null;
+    const thread = await this.db.getOrCreateRunThread(run.factory, run.id, randomUUID());
+    return thread
+      ? `${publicUrl.origin}/factories/${encodeURIComponent(run.factory)}/threads/${encodeURIComponent(thread.id)}`
+      : null;
+  }
+
+  private async postGateWaitComment(run: Run, step: Step, outcome: Dict, threadUrl: string | null): Promise<void> {
+    const name = String(outcome.gate);
+    const verdicts = gateVerdicts.safeParse(outcome.gate_verdicts);
+    const reason =
+      typeof outcome.reask_reason === "string"
+        ? outcome.reask_reason
+        : verdicts.data?.find((verdict) => verdict.name === name && verdict.opened)?.reason;
+    const body = this.ctx.cfg.emit("gate-wait", run, {
+      name,
+      prompt: String(outcome.prompt),
+      reason: reason === undefined ? undefined : this.ctx.redactor.text(reason),
+      threadUrl,
+    });
+    await this.postStepComment(run, step, `Gate ${name}`, `${run.id}:gate-wait:${run.state_seq}`, body);
+  }
+
   /**
    * A Worker's request moves the run into its wait with no sandbox running: the sandbox's snapshot is the run's wait record
    * (wait_snapshot_id), written in the move. The step's handler snapshots and releases its sandbox (sandbox-runner.ts claude)
@@ -1780,6 +1817,12 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async enterWait(run: Run, step: Step, state: string): Promise<void> {
     const out = step.outcome as Dict;
+    const gate = state === "AWAIT_GATE" && this.ctx.cfg.blueprint?.format === "0.1";
+    const comment = gate && run.ticket.source !== "question";
+    const notify = gate && this.ctx.cfg.notifyEvents.includes(state);
+    const threadUrl = comment || notify ? await this.gateWaitThreadUrl(run) : null;
+    if (comment) await this.postGateWaitComment(run, step, out, threadUrl);
+
     let snapshot: string | null = typeof out.snapshot_id === "string" ? out.snapshot_id : null;
     if (snapshot === null && step.sandbox_id) {
       snapshot = await this.ctx.sandboxes.snapshot(step.sandbox_id);
@@ -1790,10 +1833,29 @@ export class Engine<C extends Ctx = Ctx> {
         typeof out.reask_reason === "string" && out.skill === "gate"
           ? `Gate ${out.gate} reopened: ${out.reask_reason}`
           : `${step.state} asked: ${requestText(out)}`;
-      await this.move(run, state, reason, null, {
-        waiting_since: now(),
-        wait_snapshot_id: snapshot,
-      });
+      const thread = threadUrl ? `<${threadUrl}|Run Thread>` : "Run Thread";
+      const prompt = notify
+        ? this.ctx.redactor
+            .text(String(out.prompt))
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+        : "";
+      await this.move(
+        run,
+        state,
+        reason,
+        null,
+        { waiting_since: now(), wait_snapshot_id: snapshot },
+        notify
+          ? this.notice(
+              run,
+              state,
+              `Gate ${out.gate} waits for a reply in its ${thread}.\nQuestion: ${prompt}`,
+              String(run.state_seq),
+            )
+          : [],
+      );
     } catch (error) {
       if (snapshot !== null && error instanceof RunChangedError) await this.discardSnapshot(snapshot);
       throw error;

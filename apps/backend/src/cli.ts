@@ -365,6 +365,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         pushBroker,
         redactor: new Redactor(cfg.redactionPolicyPath),
         notifier,
+        publicUrl: process.env.FACTORY_PUBLIC_URL,
         threadSync,
         execute,
         reattach,

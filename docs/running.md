@@ -53,6 +53,10 @@ RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify 
 
 - The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
 - A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment from an Owner or Member (not from the factory or a bot).
+- In an Open Factory Spec 0.1 definition, a Stage can open a Gate and wait in `AWAIT_GATE`. Each visit posts one comment on the issue with the Gate's question and any reason the Worker gave. An Owner or Member replies in the Run Thread. The comment links to the thread when `FACTORY_PUBLIC_URL` is set and directs people to the factory dashboard otherwise.
+
+  To send Slack notices for Gate waits, set `FACTORY_SLACK_WEBHOOK_URL` and include `AWAIT_GATE` in the definition's `notify.events` list with `notify.adapter: slack`. When migrating a definition to 0.1, replace `NEEDS_INFO` with `AWAIT_GATE` in `notify.events` to keep receiving notices for triage clarification.
+
 - A Worker in any stage can ask a Question with options or for free text. The run waits in `AWAIT_ANSWER` with no sandbox running (a snapshot keeps the sandbox's files and the Worker's session), and its Run Thread shows the Question with a button per option and a reply box. The answer resumes the asking stage, whose Worker continues where it stopped. Set its limit with `timeouts_minutes.AWAIT_ANSWER`; the run escalates when it runs out.
 - Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
 - Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
@@ -148,6 +152,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    ```
 
    Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
+
    Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
    Optional: `FACTORY_REATTACH=0` turns re-attach off: an Orchestrator restart then interrupts every running step (see [Stop, restart, reset](#stop-restart-reset)).
