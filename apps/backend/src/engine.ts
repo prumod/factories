@@ -1784,24 +1784,29 @@ export class Engine<C extends Ctx = Ctx> {
 
   // ---- mid-Stage waits (ADR 0002; waits.ts) ----
 
-  private async postGateWaitComment(run: Run, step: Step, outcome: Dict): Promise<void> {
+  private async gateWaitThreadUrl(run: Run): Promise<string | null> {
+    const publicUrl = URL.parse(this.ctx.publicUrl ?? "");
+    if (publicUrl?.protocol !== "https:" && publicUrl?.protocol !== "http:") return null;
+    const thread = await this.db.getOrCreateRunThread(run.factory, run.id, randomUUID());
+    return thread
+      ? `${publicUrl.origin}/factories/${encodeURIComponent(run.factory)}/threads/${encodeURIComponent(thread.id)}`
+      : null;
+  }
+
+  private async postGateWaitComment(run: Run, step: Step, outcome: Dict, threadUrl: string | null): Promise<void> {
     const name = String(outcome.gate);
     const verdicts = gateVerdicts.safeParse(outcome.gate_verdicts);
     const reason =
       typeof outcome.reask_reason === "string"
         ? outcome.reask_reason
         : verdicts.data?.find((verdict) => verdict.name === name && verdict.opened)?.reason;
-    const publicUrl = URL.parse(this.ctx.publicUrl ?? "");
-    const thread =
-      publicUrl?.protocol === "https:" || publicUrl?.protocol === "http:"
-        ? await this.db.getOrCreateRunThread(run.factory, run.id, randomUUID())
-        : null;
-    const threadUrl =
-      publicUrl && thread
-        ? `${publicUrl.origin}/factories/${encodeURIComponent(run.factory)}/threads/${encodeURIComponent(thread.id)}`
-        : null;
-    const body = this.ctx.cfg.emit("gate-wait", run, { name, prompt: String(outcome.prompt), reason, threadUrl });
-    await this.postStepComment(run, step, name, `${run.id}:gate-wait:${run.state_seq}`, body);
+    const body = this.ctx.cfg.emit("gate-wait", run, {
+      name,
+      prompt: String(outcome.prompt),
+      reason: reason === undefined ? undefined : this.ctx.redactor.text(reason),
+      threadUrl,
+    });
+    await this.postStepComment(run, step, `Gate ${name}`, `${run.id}:gate-wait:${run.state_seq}`, body);
   }
 
   /**
@@ -1812,6 +1817,12 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async enterWait(run: Run, step: Step, state: string): Promise<void> {
     const out = step.outcome as Dict;
+    const gate = state === "AWAIT_GATE" && this.ctx.cfg.blueprint?.format === "0.1";
+    const comment = gate && run.ticket.source !== "question";
+    const notify = gate && this.ctx.cfg.notifyEvents.includes(state);
+    const threadUrl = comment || notify ? await this.gateWaitThreadUrl(run) : null;
+    if (comment) await this.postGateWaitComment(run, step, out, threadUrl);
+
     let snapshot: string | null = typeof out.snapshot_id === "string" ? out.snapshot_id : null;
     if (snapshot === null && step.sandbox_id) {
       snapshot = await this.ctx.sandboxes.snapshot(step.sandbox_id);
@@ -1822,16 +1833,27 @@ export class Engine<C extends Ctx = Ctx> {
         typeof out.reask_reason === "string" && out.skill === "gate"
           ? `Gate ${out.gate} reopened: ${out.reask_reason}`
           : `${step.state} asked: ${requestText(out)}`;
-      const gate = state === "AWAIT_GATE" && this.ctx.cfg.blueprint?.format === "0.1";
-      if (gate && run.ticket.source !== "question") await this.postGateWaitComment(run, step, out);
+      const thread = threadUrl ? `<${threadUrl}|Run Thread>` : "Run Thread";
+      const prompt = notify
+        ? this.ctx.redactor
+            .text(String(out.prompt))
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+        : "";
       await this.move(
         run,
         state,
         reason,
         null,
         { waiting_since: now(), wait_snapshot_id: snapshot },
-        gate
-          ? this.notice(run, state, `Gate ${out.gate} waits for a reply in its Run Thread.`, String(run.state_seq))
+        notify
+          ? this.notice(
+              run,
+              state,
+              `Gate ${out.gate} waits for a reply in its ${thread}.\nQuestion: ${prompt}`,
+              String(run.state_seq),
+            )
           : [],
       );
     } catch (error) {

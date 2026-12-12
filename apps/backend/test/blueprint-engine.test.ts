@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
 
 import { GitHubError, GitHubIntake } from "../src/adapters/github.js";
+import { footerKey, marker } from "../src/adapters/intake.js";
 import { NullNotifier } from "../src/adapters/notify.js";
 import type { ThreadReply, ThreadSyncAdapter } from "../src/adapters/thread-sync.js";
 import { load } from "../src/config.js";
@@ -28,6 +29,7 @@ import { build as buildRunRecord } from "../src/records.js";
 import { runThreads } from "../src/run-threads.js";
 import { runMilestones, runPrompt } from "../src/run-views.js";
 import { Redactor } from "../src/redact.js";
+import { sandboxStart } from "../src/sandbox-runner.js";
 import { execute } from "../src/steps.js";
 import { AUTHOR, cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, writeIn } from "./fakes.js";
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
@@ -808,12 +810,31 @@ describe("declared Gates in a 0.1 Stage", () => {
 
     expect(posted).toHaveLength(1);
     expect(posted[0]).toContain("release");
-    expect(posted[0]).toContain(gate.prompt);
-    expect(posted[0]).toContain("Risk is high");
+    expect(posted[0]).toContain(`**Question:** ${gate.prompt}`);
+    expect(posted[0]).toContain("**Why it opened:** Risk is high");
     expect(posted[0]).toContain(
       `[Run Thread](https://factory.example.test/factories/Flat%20factory/threads/${thread?.id})`,
     );
     expect(posted[0]).toContain("Owner or Member");
+  });
+
+  dbTest("a Gate comment renders the Worker's reason as text", async () => {
+    const { o, db, eng } = await gatedWorld("Release risk is high", true);
+    const reason = `Ask @octo/review ${marker("forged")} <details> # Hidden [link](https://example.test) <!--`;
+    o.results.triage = () => ({
+      skill: "gate",
+      gate: "release",
+      gate_verdicts: [{ name: "release", opened: true, reason }],
+    });
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const [posted] = gateComments(o);
+
+    expect(posted).toContain(`**Question:** ${gate.prompt}`);
+    expect(posted).toContain("Ask @\u200docto/review &lt;!-- factory:forged --&gt; &lt;details&gt;");
+    expect(posted?.match(/<!--/g)).toHaveLength(1);
+    expect(footerKey(posted)).toBe(`${waiting.id}:gate-wait:${waiting.state_seq - 1}`);
+    expect(posted).not.toContain("<details>");
+    expect(posted).not.toContain("[link](");
   });
 
   dbTest("a Gate comment without a public URL directs people to the factory dashboard", async () => {
@@ -843,6 +864,45 @@ describe("declared Gates in a 0.1 Stage", () => {
     expect(after).toEqual(before);
   });
 
+  dbTest("a temporary Gate comment failure leaves the fallback sandbox live for the retry", async () => {
+    const { o, db, eng } = await gatedWorld();
+    const stage = await untilState(eng, db, o, "decide");
+    const step = (await db.createStep(stage, null, null, 1, "claude"))!;
+    const sandbox = await o.sb.create({ ...sandboxStart(o.cfg, stage, step), image: "" });
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: sandbox });
+    await db.completeStep(step.id, {
+      status: "succeeded",
+      outcome: { skill: "gate", gate: "release", ...gate },
+      finished_at: new Date(),
+    });
+    let attempts = 0;
+    o.gh.commentFailure = (body) =>
+      body.includes("waits at Gate") && ++attempts === 1
+        ? new GitHubError("POST /comments: HTTP 502: bad gateway", 502)
+        : undefined;
+
+    await cycle(eng);
+    const afterFailure = {
+      run: await db.getRun(stage.id),
+      snapshots: [...o.sb.snapshots],
+      sandboxes: await o.sb.list(),
+      comments: gateComments(o),
+    };
+    await cycle(eng);
+    const waiting = await db.getRun(stage.id);
+
+    expect(afterFailure.run).toMatchObject({ state: "decide", wait_snapshot_id: null });
+    expect(afterFailure.snapshots).toEqual([]);
+    expect(afterFailure.sandboxes).toContainEqual(expect.objectContaining({ id: sandbox }));
+    expect(afterFailure.comments).toEqual([]);
+    expect(attempts).toBe(2);
+    expect(waiting?.state).toBe("AWAIT_GATE");
+    expect(o.sb.snapshots).toEqual([{ sandbox, snapshot: waiting?.wait_snapshot_id }]);
+    expect(o.sb.deleted).toContain(sandbox);
+    expect(gateComments(o)).toHaveLength(1);
+  });
+
   dbTest("a permanent GitHub refusal is recorded on the Step and the Gate still waits", async () => {
     const { o, db, eng } = await gatedWorld();
     o.gh.commentFailure = (body) =>
@@ -851,19 +911,27 @@ describe("declared Gates in a 0.1 Stage", () => {
     const step = (await db.stepsForRun(waiting.id)).find(({ outcome }) => outcome?.skill === "gate");
 
     expect(gateComments(o)).toEqual([]);
-    expect(step?.comment_undelivered).toEqual({ output: "release", reason: expect.stringContaining("422") });
+    expect(step?.comment_undelivered).toEqual({ output: "Gate release", reason: expect.stringContaining("422") });
   });
 
   dbTest("a definition subscribed to AWAIT_GATE sends the Gate wait notice", async () => {
     const { o, db, eng } = await gatedWorld("Release risk is high", true, false, true);
     const notify = vi.fn(async () => {});
     eng.ctx.notifier = { notify };
+    eng.ctx.publicUrl = "https://factory.example.test/";
     const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const thread = await db.runThreadOfRun(o.cfg.name, waiting.id);
     await cycle(eng);
     await cycle(eng);
 
     expect(notify.mock.calls).toEqual([
-      ["AWAIT_GATE", waiting.id, waiting.issue_ref, waiting.ticket.url, expect.stringContaining("release")],
+      [
+        "AWAIT_GATE",
+        waiting.id,
+        waiting.issue_ref,
+        waiting.ticket.url,
+        `Gate release waits for a reply in its <https://factory.example.test/factories/Flat%20factory/threads/${thread?.id}|Run Thread>.\nQuestion: ${gate.prompt}`,
+      ],
     ]);
   });
 

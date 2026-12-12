@@ -47,6 +47,16 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "grading-prompt",
 ];
 
+function escapeGateReason(reason: string): string {
+  return reason
+    .replaceAll(/[\r\n\u2028\u2029]+/g, " ")
+    .replaceAll("@", "@\u200d")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`);
+}
+
 /** Register all core-owned templates on `on`. */
 export function registerCoreTemplates(on: On): void {
   on("deliverable", ({ run, deliverable, verification }) => (
@@ -98,8 +108,14 @@ export function registerCoreTemplates(on: On): void {
         {threadUrl ? <a href={threadUrl}>Run Thread</a> : "Run Thread on the factory dashboard"}.
       </p>
       <p>An Owner or Member of the factory can reply there.</p>
-      {reason && <p>{reason}</p>}
-      <p>{prompt}</p>
+      <p>
+        <strong>Question:</strong> {prompt}
+      </p>
+      {reason && (
+        <p>
+          <strong>Why it opened:</strong> {escapeGateReason(reason)}
+        </p>
+      )}
     </>
   ));
 
