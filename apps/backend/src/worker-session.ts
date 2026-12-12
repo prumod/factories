@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { RECORD_ROLE } from "./blueprint.js";
-import type { StageAssignment } from "./blueprint.js";
+import { isTransitionRole, scopeForStep, scopeWorker, SCOPE_START_ROLE } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
 import type { Db, Run, Step } from "./db.js";
 import { waitStateOf } from "./waits.js";
@@ -12,18 +11,18 @@ export function ofsStage(ctx: StepCtx, state: string) {
   return blueprint?.format === "0.1" ? blueprint.stages.get(state) : undefined;
 }
 
-/** The flat Blueprint's root Scope owns the Foreman's session. */
-export function isInline(ctx: StepCtx, assignment: StageAssignment): boolean {
-  const blueprint = ctx.cfg.blueprint;
-  return blueprint?.format === "0.1" && assignment.worker === blueprint.worker;
+/** Null is the root Scope. Undefined means this Step runs in a separate child session. */
+export function sessionScope(ctx: StepCtx, step: Step): string | null | undefined {
+  const bp = ctx.cfg.blueprint;
+  if (bp?.format !== "0.1") return undefined;
+  const scope = scopeForStep(bp, step.state, step.role);
+  if (isTransitionRole(step.role) || ofsStage(ctx, step.state)?.worker === scopeWorker(bp, scope)) return scope;
+  return undefined;
 }
 
-/** Failed tries and other Workers do not contribute to the Foreman's session. */
-export async function loadPreviousSessionSteps(ctx: StepCtx, step: Step): Promise<Array<Step>> {
+export async function loadPreviousSessionSteps(ctx: StepCtx, step: Step, scope: string | null): Promise<Array<Step>> {
   return listStepsBefore(await ctx.db.stepsForRun(step.run_id), step).filter(
-    (prior) =>
-      prior.status === "succeeded" &&
-      (prior.role === RECORD_ROLE.transition || ofsStage(ctx, prior.state)?.worker === ctx.cfg.blueprint?.worker),
+    (prior) => prior.status === "succeeded" && sessionScope(ctx, prior) === scope,
   );
 }
 
@@ -43,7 +42,7 @@ export function readStageOutputs(outcome: Outcome): unknown {
 function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
     (prior) =>
-      prior.role !== RECORD_ROLE.transition &&
+      !isTransitionRole(prior.role) &&
       prior.status === "succeeded" &&
       prior.outcome &&
       waitStateOf(prior.outcome) === null,
@@ -61,7 +60,7 @@ function listStepsBefore(steps: Array<Step>, step: Step): Array<Step> {
 }
 
 export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<string, unknown>> {
-  if (step.role === RECORD_ROLE.transition) return {};
+  if (isTransitionRole(step.role) && step.role !== SCOPE_START_ROLE) return {};
   const instructions = ofsStage(ctx, step.state)?.inputs;
   if (instructions === undefined) return {};
   return {
@@ -75,7 +74,7 @@ export async function completedStageStep(db: Db, transition: Step): Promise<Step
     (step) =>
       step.state_seq === transition.state_seq &&
       step.try < transition.try &&
-      step.role !== RECORD_ROLE.transition &&
+      !isTransitionRole(step.role) &&
       step.status === "succeeded" &&
       step.outcome,
   );
@@ -86,7 +85,7 @@ export async function completedStageStep(db: Db, transition: Step): Promise<Step
 /** The dispatched Worker's Step records the child run and the handoff the parent receives. */
 export async function recordChildRun(ctx: StepCtx, run: Run, step: Step, outcome: Outcome): Promise<Outcome> {
   const stage = ofsStage(ctx, step.state);
-  if (!stage?.worker || stage.worker === ctx.cfg.blueprint?.worker) return outcome;
+  if (!stage?.worker || sessionScope(ctx, step) !== undefined) return outcome;
   const previous = listStepsBefore(await ctx.db.stepsForRun(run.id), step);
   const resumed = run.wait_snapshot_id
     ? previous.findLast((prior) => prior.outcome?.snapshot_id === run.wait_snapshot_id)?.outcome?.child_run

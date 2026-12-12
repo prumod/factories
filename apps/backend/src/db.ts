@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS runs (
   revert_pending JSONB,
   wait_snapshot_id TEXT,
   rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
-  rework_start_seq INTEGER
+  rework_start_seq INTEGER,
+  scope_handoff JSONB
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS steps (
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
   session_snapshot_id TEXT,
+  session_scope TEXT,
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -116,6 +118,7 @@ ALTER TABLE steps ADD COLUMN IF NOT EXISTS reattaches TIMESTAMPTZ[] NOT NULL DEF
 -- The agent commands the step started in its sandbox, oldest first: an Orchestrator restart reads their status from these.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array');
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS session_snapshot_id TEXT;
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS session_scope TEXT;
 CREATE INDEX IF NOT EXISTS steps_session_snapshots ON steps (run_id, state_seq DESC, try DESC)
   WHERE session_snapshot_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS session_snapshot_releases (
@@ -153,6 +156,7 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 -- How many send-backs each Stage has taken in the run, keyed by Stage id. A move that sends the run back raises its Stage's count in the same transaction.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_start_seq INTEGER;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS scope_handoff JSONB;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -278,6 +282,7 @@ export const RUN_JSON: ReadonlyArray<string> = [
   "feedback",
   "pr",
   "rework_counts",
+  "scope_handoff",
 ];
 export const STEP_JSON: ReadonlyArray<string> = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
@@ -306,6 +311,8 @@ export interface Run {
   rework_counts?: Record<string, number>;
   /** The state sequence of the latest 0.1 Rewind or Rerun. */
   rework_start_seq?: number | null;
+  /** A nested Scope has ended and its enclosing Scope is ready to route on its output. */
+  scope_handoff?: { stage: string; outputs: unknown } | null;
   plan: Dict | null;
   verdict: Dict | null;
   verdict_history: Array<Dict> | null;
@@ -357,6 +364,7 @@ export interface Step {
   sandbox_id: string | null;
   /** The stored Harness session this inline Stage hands back to its Scope. */
   session_snapshot_id?: string | null;
+  session_scope?: string | null;
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
   evidence: Array<string> | null;
@@ -466,7 +474,13 @@ export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "ag
 
 /** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
-  | { status: "succeeded"; outcome: Dict; finished_at: Date; session_snapshot_id?: string }
+  | {
+      status: "succeeded";
+      outcome: Dict;
+      finished_at: Date;
+      session_snapshot_id?: string;
+      session_scope?: string | null;
+    }
   | { status: "failed"; error: string; finished_at: Date; outcome?: Dict }
   | { status: "interrupted"; error: string; finished_at: Date };
 
@@ -1134,13 +1148,14 @@ export class PgDb implements Db {
     return true;
   }
 
-  /** Keep one live snapshot between Stages. Every retired reference becomes a durable release request. */
+  /** Keep each Scope’s latest snapshot between Stages and release all snapshots when the run ends. */
   private async queueSessionSnapshotReleases(c: Queryable, runId: string, state: string): Promise<void> {
     await c.query(
       `WITH retired AS MATERIALIZED (
-         SELECT id, session_snapshot_id FROM steps
-         WHERE run_id = $1 AND session_snapshot_id IS NOT NULL
-         ORDER BY state_seq DESC, try DESC OFFSET $2
+         SELECT id, session_snapshot_id FROM (
+           SELECT id, session_snapshot_id, row_number() OVER (PARTITION BY session_scope ORDER BY state_seq DESC, try DESC) AS position
+           FROM steps WHERE run_id = $1 AND session_snapshot_id IS NOT NULL
+         ) snapshots WHERE position > $2
        ), cleared AS (
          UPDATE steps SET session_snapshot_id = NULL FROM retired WHERE steps.id = retired.id
          RETURNING retired.session_snapshot_id

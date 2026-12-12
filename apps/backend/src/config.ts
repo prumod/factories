@@ -194,6 +194,7 @@ export interface FlatStage {
   /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
   reworkLimit: number | null;
   unconditionalTransition?: boolean;
+  scopeStart?: { routes: Array<BlueprintRoute>; unconditional: boolean };
   routes: Array<BlueprintRoute>;
 }
 

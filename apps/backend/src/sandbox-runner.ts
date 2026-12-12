@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import * as agy from "./agy.js";
 import * as claude from "./claude.js";
-import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
+import { assignmentFor, isTransitionRole, RECORD_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, Worker } from "./config.js";
@@ -48,7 +48,7 @@ import { finalResult, readTranscript } from "./transcript.js";
 import { NO_APPROVAL_REQUESTS } from "./waits.js";
 import {
   inputsForStage,
-  isInline,
+  sessionScope,
   loadPreviousSessionSteps,
   ofsStage,
   readSessionTranscript,
@@ -421,7 +421,6 @@ async function enterWorkerSandbox(
   ctx: StepCtx,
   run: Run,
   step: Step,
-  assignment: StageAssignment,
   image: string,
   opts: SandboxEntryOptions,
 ): Promise<{ live: LiveSandbox; sessionRestored: boolean; transcriptRecovery: boolean }> {
@@ -431,7 +430,8 @@ async function enterWorkerSandbox(
     const sid = opts.adopt ?? (await sandboxes.restore(opts.restoreFrom!, start));
     return { live: new LiveSandbox(sid, sandboxes, true), sessionRestored: false, transcriptRecovery: false };
   }
-  const previous = isInline(ctx, assignment) ? await loadPreviousSessionSteps(ctx, step) : [];
+  const scope = sessionScope(ctx, step);
+  const previous = scope === undefined ? [] : await loadPreviousSessionSteps(ctx, step, scope);
   const snapshot = previous.findLast((prior) => prior.session_snapshot_id)?.session_snapshot_id;
   const [uid, gid] = ctx.cfg.sandboxUser;
   if (opts.reattach) {
@@ -552,17 +552,9 @@ export class AgentSandbox {
 
     await ensureCurrent(ctx, step);
     const { reattach } = opts;
-    const { live, sessionRestored, transcriptRecovery } = await enterWorkerSandbox(
-      ctx,
-      run,
-      step,
-      assignment,
-      spec.image,
-      opts,
-    );
+    const { live, sessionRestored, transcriptRecovery } = await enterWorkerSandbox(ctx, run, step, spec.image, opts);
     if (reattach) {
-      const enteredAt =
-        step.role === RECORD_ROLE.transition ? (step.started_at ?? step.created_at) : run.state_entered_at;
+      const enteredAt = isTransitionRole(step.role) ? (step.started_at ?? step.created_at) : run.state_entered_at;
       startedMs = timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), enteredAt)) * 1000;
     }
     try {
@@ -594,6 +586,10 @@ export class AgentSandbox {
     );
   }
 
+  private choiceDriver(): string {
+    return this.assignment.workerRole === "foreman" ? "Foreman" : "Scope driver";
+  }
+
   /** Enter the sandbox (fresh or restored), run fn with it, and release it afterwards (idempotently). */
   static async use<T>(
     ctx: StepCtx,
@@ -605,7 +601,7 @@ export class AgentSandbox {
     const sb = await AgentSandbox.enter(ctx, run, step, opts);
     try {
       const result = await fn(sb);
-      if (opts.sessionSnapshot && isInline(ctx, sb.assignment) && !sb.live.isReleased) {
+      if (opts.sessionSnapshot && sessionScope(ctx, step) !== undefined && !sb.live.isReleased) {
         await ensureCurrent(ctx, step);
         await opts.sessionSnapshot.capture(sb.sid);
       }
@@ -763,7 +759,7 @@ export class AgentSandbox {
       const remainingS = this.remainingS();
       if (remainingS <= 0) {
         if (graceS === 0 || graced) {
-          if (kind === "transition") throw new ForemanChoiceFailure("The Foreman's choice timed out");
+          if (kind === "transition") throw new ForemanChoiceFailure(`The ${this.choiceDriver()}'s choice timed out`);
           throw new StepFailure(`${kind}: timed out waiting for the agent${after === "" ? "" : ` ${after}`}`);
         }
         graced = true;
@@ -1065,9 +1061,9 @@ export class AgentSandbox {
     if (waitSkill !== null) {
       if (kind === "transition") {
         if (waitSkill === "approval") {
-          throw new ForemanChoiceFailure("The Foreman requested approval during a Transition choice");
+          throw new ForemanChoiceFailure(`The ${this.choiceDriver()} requested approval during a Transition choice`);
         }
-        const reason = "The Foreman asked a Question during a Transition choice";
+        const reason = `The ${this.choiceDriver()} asked a Question during a Transition choice`;
         const question = QuestionWaitSchema.safeParse(result);
         const prompt = question.success ? this.ctx.redactor.text(question.data.prompt).trim().slice(0, 500) : "";
         throw new ForemanChoiceFailure(prompt ? `${reason}. ${prompt}` : reason);

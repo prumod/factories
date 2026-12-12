@@ -29,7 +29,7 @@ import { AUTHOR, cannedAgent, FakeGitHub, makeRemote, remoteSha, sh, tmp, writeI
 import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { variant, stageOf, nested } from "./engine-definition.js";
-import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+import { flatOfs, nestedOfs, writeOfsFile } from "./ofs-definition.js";
 import { write, REDACTION } from "./helpers.js";
 import { awaitRecordedAgent, Mortal } from "./reattach-harness.js";
 import { GH_TOKEN, usePostgres } from "./step-harness.js";
@@ -326,6 +326,62 @@ Implement the assigned issue.
 `,
   );
 }
+
+dbTest("the nested driver runs two implement–review reworks and hands final outputs to the Foreman", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.blueprint.start.to = "read";
+    definition.blueprint.stages.read = { worker: "driver", prompt: "Read.", to: "work" };
+    definition.blueprint.stages.work.start.to = [{ stage: "implement", when: "The ticket needs a change" }];
+  });
+  addOfsIntake(directory);
+  const routing: Array<Dict> = [];
+  let reviews = 0;
+  const { db, run } = await play(directory, (outside) => {
+    outside.results.triage = () => TRIAGE;
+    implementEachRound(outside);
+    outside.results.stage = () => ({
+      skill: "stage",
+      summary: "Reviewed",
+      outputs: { review: ++reviews },
+    });
+    outside.results.transition = (call) => {
+      const context = transitionContext(call);
+      routing.push(context);
+      return chooseTransition(call, context.stage === "review" ? (reviews < 3 ? "implement" : "end") : undefined);
+    };
+  });
+  const steps = await db.stepsForRun(run.id);
+  const sessions = steps
+    .filter((step) => step.outcome?.skill === "transition")
+    .map((step) => JSON.parse(readFileSync(step.transcripts![0]!, "utf8").split("\n")[0]!).session_id);
+
+  expect(await history(db, run)).toEqual([
+    "RECEIVED",
+    "read",
+    "work",
+    "implement",
+    "review",
+    "implement",
+    "review",
+    "implement",
+    "review",
+    "work",
+    "verify",
+    "OPEN_PR",
+    "DONE",
+  ]);
+  expect(routing.map(({ stage }) => stage)).toEqual(["start", "review", "review", "review", "work"]);
+  expect(steps.filter((step) => step.outcome?.skill === "transition").map(({ model }) => model)).toEqual([
+    "builder-model",
+    "builder-model",
+    "builder-model",
+    "builder-model",
+    "test-model",
+  ]);
+  expect(sessions.slice(0, 4)).toEqual(Array(4).fill(sessions[0]));
+  expect(sessions[4]).toBe("session-sb-1");
+  expect(routing.at(-1)?.outputs).toEqual({ review: 3 });
+});
 
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {

@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 import { QUEUED_STATE } from "@factory/api/chat";
 
 import { withOperatorComments } from "./adapters/intake.js";
-import { assignmentFor, RECORD_ROLE, stageOf } from "./blueprint.js";
+import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
 import { now } from "./db.js";
@@ -45,7 +45,7 @@ import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 import { waitReplyOf } from "./waits.js";
-import { completedStageStep, readStageOutputs, recordChildRun } from "./worker-session.js";
+import { completedStageStep, readStageOutputs, recordChildRun, sessionScope } from "./worker-session.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
 export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
@@ -211,15 +211,26 @@ export const doStage = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntry
   );
 
 async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions): Promise<Dict> {
-  const starting = step.state === QUEUED_STATE;
   const blueprint = ctx.cfg.blueprint!;
-  const stage = starting ? null : stageOf(blueprint, step.state);
-  const routes = stage?.routes ?? ctx.cfg.startTransitions(run.automation);
-  if (!routes) throw new StepFailure("the Blueprint declares no start Transitions");
-  const finished = stage === null ? null : await completedStageStep(ctx.db, step);
-  const outputs = finished === null ? null : readStageOutputs(finished.outcome!);
-  const workerPrompt = ctx.cfg.workers.get(blueprint.worker!)?.prompt ?? "";
-  const prompt = ctx.cfg.emit("transition-prompt", run, { stage: stage?.id ?? null, workerPrompt });
+  const stage = step.state === QUEUED_STATE ? null : stageOf(blueprint, step.state);
+  const startingScope = step.role === SCOPE_START_ROLE;
+  const starting = stage === null || startingScope;
+  const routes = startingScope
+    ? stage?.scopeStart?.routes
+    : (stage?.routes ?? ctx.cfg.startTransitions(run.automation));
+  if (!routes) throw new StepFailure("the Scope declares no start Transitions");
+  const outputs = starting
+    ? null
+    : run.scope_handoff?.stage === stage.id
+      ? run.scope_handoff.outputs
+      : readStageOutputs((await completedStageStep(ctx.db, step)).outcome!);
+  const assignment = assignmentFor(ctx.cfg, step.state, step.role);
+  const workerPrompt = ctx.cfg.workers.get(assignment.worker!)?.prompt ?? "";
+  const prompt = ctx.cfg.emit("transition-prompt", run, {
+    stage: starting ? null : stage.id,
+    workerPrompt,
+    scope: startingScope ? stage?.id : undefined,
+  });
   return AgentSandbox.use(
     ctx,
     run,
@@ -230,7 +241,7 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
         await workspace.checkout(run.head_sha ?? (await freshBase(workspace)));
         await sandbox.loadInputs(workspace, {
           "ticket.json": await ticket(ctx, run),
-          "transition.json": { stage: stage?.id ?? "start", outputs, routes },
+          "transition.json": { stage: starting ? "start" : stage.id, outputs, routes },
         });
       }
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
@@ -1076,7 +1087,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   log.info(`step ${stepId} (${step.state}) started`);
   try {
     await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
-    const transition = step.role === RECORD_ROLE.transition;
+    const transition = isTransitionRole(step.role);
     const handler = transition ? doTransition : handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
@@ -1092,7 +1103,9 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
         status: "succeeded",
         outcome,
         finished_at: now(),
-        ...(snapshot === undefined ? {} : { session_snapshot_id: snapshot }),
+        ...(snapshot === undefined
+          ? {}
+          : { session_snapshot_id: snapshot, session_scope: sessionScope(ctx, step) ?? null }),
       })
     ) {
       sessionSnapshot.recorded();

@@ -8,7 +8,7 @@ import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
 import { Redactor } from "../src/redact.js";
 import { ROOT, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
-import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+import { flatOfs, nestedOfs, writeOfsFile } from "./ofs-definition.js";
 
 test("loads a flat OFS definition and validates it through the CLI entry point", () => {
   const root = flatOfs();
@@ -134,18 +134,6 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
       definition.blueprint.stages.verify.prompt.file = "../other.md";
     },
     /verify.*prompt.file.*inside/,
-  ],
-  [
-    "nested Scope",
-    (definition) => {
-      definition.blueprint.stages.implement = {
-        worker: "builder",
-        to: "verify",
-        start: { to: "build" },
-        stages: { build: { worker: "builder", prompt: "Build.", to: "end" } },
-      };
-    },
-    /nested Scopes are not supported yet/,
   ],
   [
     "Gate",
@@ -473,3 +461,153 @@ test("reads omitted settings and policies from the core defaults", () => {
   expect(factory.runner("linux").egress).toEqual(["example.net"]);
   expect(redactor.text("remove private-value")).toBe("remove [REDACTED]");
 });
+
+test("loads a nested Scope with globally named Stages and allows disconnected entry targets", () => {
+  const root = nestedOfs((definition) => {
+    definition.blueprint.stages.work.stages.inspect = { worker: "builder", prompt: "Inspect.", to: "end" };
+    definition.timeouts_minutes = { inspect: 10 };
+  });
+  writeOfsFile(
+    root,
+    "automations/inspect/automation.md",
+    `---
+stage: inspect
+triggers: [{ provider: schedule, event: cron_fired, schedule: { cron: "@daily" } }]
+---
+Inspect the work.
+`,
+  );
+  const checked = validate(root);
+  const factory = load(root);
+  expect(checked.returncode, checked.stderr).toBe(0);
+  expect(factory.entryStage("inspect")).toBe("inspect");
+  expect(factory.blueprint?.stages.get("implement")).toMatchObject({ id: "implement", parent: "work" });
+});
+
+test.each<[string, (definition: Dict) => void, RegExp]>([
+  [
+    "a repeated Stage name across Scopes",
+    (definition) => {
+      const { work, verify } = definition.blueprint.stages;
+      work.stages.verify = { ...verify };
+    },
+    /Stage name 'verify'.*unique/,
+  ],
+  [
+    "the Foreman staffing a nested Scope",
+    (definition) => {
+      definition.blueprint.stages.work.worker = "driver";
+    },
+    /Foreman.*nested Scope/,
+  ],
+  [
+    "direct worker containment",
+    (definition) => {
+      definition.blueprint.stages.work.stages.inner = {
+        worker: "builder",
+        start: { to: "extra" },
+        stages: {
+          extra: { worker: "builder", prompt: "Work.", to: "end" },
+        },
+        to: "end",
+      };
+    },
+    /worker containment cycle/i,
+  ],
+  [
+    "indirect worker containment across branches",
+    (definition) => {
+      const { work } = definition.blueprint.stages;
+      work.stages.inner = {
+        worker: "reviewer",
+        start: { to: "extra" },
+        stages: {
+          extra: { worker: "reviewer", prompt: "Work.", to: "end" },
+        },
+        to: "end",
+      };
+      definition.blueprint.stages.other = {
+        worker: "reviewer",
+        start: { to: "again" },
+        stages: {
+          again: {
+            worker: "builder",
+            start: { to: "last" },
+            stages: {
+              last: { worker: "builder", prompt: "Work.", to: "end" },
+            },
+            to: "end",
+          },
+        },
+        to: "end",
+      };
+    },
+    /worker containment cycle/i,
+  ],
+  [
+    "a nested start targeting a parent's Stage",
+    (definition) => {
+      definition.blueprint.stages.work.start.to = [
+        { stage: "implement", when: "First" },
+        { stage: "verify", when: "Other" },
+      ];
+    },
+    /work.*start.to.*'verify'.*sibling/,
+  ],
+  [
+    "a nested start targeting end",
+    (definition) => {
+      definition.blueprint.stages.work.start.to = "end";
+    },
+    /work.*start.to.*'end'.*sibling/,
+  ],
+  [
+    "a nested Transition targeting a parent's Stage",
+    (definition) => {
+      definition.blueprint.stages.work.stages.implement.to = "verify";
+    },
+    /implement.*'verify'.*sibling/,
+  ],
+  [
+    "a root Transition targeting the inside of a Scope",
+    (definition) => {
+      definition.blueprint.stages.verify.to = "review";
+    },
+    /verify.*'review'.*sibling/,
+  ],
+  [
+    "a nested end that is unreachable",
+    (definition) => {
+      definition.blueprint.stages.work.stages.review.to = "implement";
+    },
+    /work.*end is not reachable from start/,
+  ],
+  [
+    "a nested Stage name containing a slash",
+    (definition) => {
+      definition.blueprint.stages.work.stages["a/b"] = definition.blueprint.stages.work.stages.review;
+    },
+    /work\/stages.*a\/b/,
+  ],
+  [
+    "a reserved name inside a Scope",
+    (definition) => {
+      definition.blueprint.stages.work.stages.foreman = definition.blueprint.stages.work.stages.review;
+    },
+    /work\/stages.*foreman/,
+  ],
+  [
+    "a nested Scope missing its start",
+    (definition) => {
+      delete definition.blueprint.stages.work.start;
+    },
+    /work.*start/,
+  ],
+  [
+    "a nested Scope declaring a leaf prompt",
+    (definition) => {
+      definition.blueprint.stages.work.prompt = "Ambiguous.";
+    },
+    /work.*must NOT/,
+  ],
+])("rejects %s", (_name, edit, reason) => rejects(nestedOfs(edit), reason));

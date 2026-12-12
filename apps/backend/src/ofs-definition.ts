@@ -86,18 +86,17 @@ function checkedPrompt(root: string, stage: string, file: string): string {
   return path;
 }
 
-function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; path?: string } {
+function flatStage(root: string, id: string, raw: Dict, parent: string | null): { stage: FlatStage; path?: string } {
   if (!STAGE_NAME_PATTERN.test(id)) throw new Error(`Stage name '${id}' is not supported yet`);
-  if (raw.stages) throw new Error(`blueprint stage '${id}': nested Scopes are not supported yet`);
   if (raw.gates) throw new Error(`blueprint stage '${id}': Gates are not supported yet`);
-  const path = typeof raw.prompt === "string" ? undefined : checkedPrompt(root, id, raw.prompt.file);
+  const path = typeof raw.prompt === "object" ? checkedPrompt(root, id, raw.prompt.file) : undefined;
   return {
     ...(path === undefined ? {} : { path }),
     stage: {
       id,
       leafId: id,
       label: raw.displayName ?? id,
-      parent: null,
+      parent,
       kind: "work",
       worker: raw.worker,
       prompt: path === undefined ? raw.prompt : readFileSync(path, "utf8").trim(),
@@ -109,6 +108,11 @@ function flatStage(root: string, id: string, raw: Dict): { stage: FlatStage; pat
       reworkLimit: reworkLimitOf(id, raw),
       unconditionalTransition: typeof raw.to === "string",
       routes: routesOf(raw.to),
+      ...(raw.start === undefined
+        ? {}
+        : {
+            scopeStart: { routes: routesOf(raw.start.to), unconditional: typeof raw.start.to === "string" },
+          }),
     },
   };
 }
@@ -144,35 +148,81 @@ function checkSkillReferences(root: string, workerFile: string, skills: Readonly
   }
 }
 
-function checkBlueprint(
-  root: string,
+function readStages(root: string, raw: Dict, parent: string | null = null): Array<ReturnType<typeof flatStage>> {
+  return Object.entries(raw).flatMap(([name, entry]) => [
+    flatStage(root, name, entry, parent),
+    ...(entry.stages === undefined ? [] : readStages(root, entry.stages, name)),
+  ]);
+}
+
+function checkScope(
+  name: string | null,
   start: ReadonlyArray<BlueprintRoute>,
-  stages: ReadonlyMap<string, FlatStage>,
-  workers: ReadonlyMap<string, OfsMarkdown>,
+  siblings: ReadonlyMap<string, FlatStage>,
 ): void {
+  const label = name === null ? "blueprint" : `blueprint Scope '${name}'`;
   for (const { to } of start) {
-    if (ofsTarget(stages, to)?.kind !== "stage") {
-      throw new Error(`blueprint.start.to target '${to}' must be a sibling stage`);
-    }
+    if (!siblings.has(to)) throw new Error(`${label}.start.to target '${to}' must be a sibling stage`);
   }
-  for (const { id, worker, routes, skills } of stages.values()) {
-    const assigned = workers.get(worker!);
-    if (!assigned) throw new Error(`blueprint stage '${id}' references unknown worker '${worker}'`);
-    checkSkillReferences(root, assigned.path, skills, `blueprint Stage '${id}'`);
+  for (const { id, routes } of siblings.values()) {
     for (const { to } of routes) {
-      if (!ofsTarget(stages, to))
+      if (!ofsTarget(siblings, to, name))
         throw new Error(`blueprint stage '${id}' target '${to}' is not a sibling stage or an outcome`);
     }
   }
 
   const pending = new Set(start.map(({ to }) => to));
   for (const id of pending) {
-    for (const { to } of stages.get(id)!.routes) {
+    for (const { to } of siblings.get(id)!.routes) {
       if (to === "end") return;
-      if (stages.has(to)) pending.add(to);
+      if (siblings.has(to)) pending.add(to);
     }
   }
-  throw new Error("blueprint end is not reachable from start");
+  throw new Error(`${label} end is not reachable from start`);
+}
+
+function checkWorkerContainment(contained: ReadonlyMap<string, ReadonlyArray<string>>): void {
+  const checked = new Set<string>();
+  const visiting = new Set<string>();
+  function visit(worker: string): void {
+    if (visiting.has(worker)) throw new Error(`worker containment cycle through '${worker}'`);
+    if (checked.has(worker)) return;
+    visiting.add(worker);
+    contained.get(worker)?.forEach(visit);
+    visiting.delete(worker);
+    checked.add(worker);
+  }
+  [...contained.keys()].forEach(visit);
+}
+
+function checkBlueprint(
+  root: string,
+  blueprint: Blueprint,
+  start: Array<BlueprintRoute>,
+  workers: ReadonlyMap<string, OfsMarkdown>,
+): void {
+  const siblings = new Map<string | null, Map<string, FlatStage>>();
+  const contained = new Map<string, Array<string>>();
+  for (const stage of blueprint.stages.values()) {
+    const { id, worker, parent, scopeStart, skills } = stage;
+    const assigned = workers.get(worker!);
+    if (!assigned) throw new Error(`blueprint stage '${id}' references unknown worker '${worker}'`);
+    if ((parent !== null || scopeStart) && worker === blueprint.worker)
+      throw new Error(`the Foreman cannot staff nested Scope stage '${id}'`);
+    checkSkillReferences(root, assigned.path, skills, `blueprint Stage '${id}'`);
+    const group = siblings.get(parent) ?? new Map<string, FlatStage>();
+    group.set(id, stage);
+    siblings.set(parent, group);
+    if (scopeStart) {
+      const driver = (parent === null ? blueprint.worker : blueprint.stages.get(parent)?.worker)!;
+      contained.set(driver, [...(contained.get(driver) ?? []), worker!]);
+    }
+  }
+  checkWorkerContainment(contained);
+  checkScope(null, start, siblings.get(null)!);
+  for (const { id, scopeStart } of blueprint.stages.values()) {
+    if (scopeStart) checkScope(id, scopeStart.routes, siblings.get(id)!);
+  }
 }
 
 export function ofsWorkerSettings(defaults: Dict, defaultRunner: string, worker: Dict = {}): WorkerDefaults {
@@ -303,10 +353,22 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   if (runners.size === 0) throw new Error("runners/: a definition without a Runner is not supported yet");
   checkWorkers(raw, workers, runners);
   const start = routesOf(raw.blueprint.start.to);
-  const rawStages: Dict = raw.blueprint.stages;
-  const leaves = Object.entries(rawStages).map(([id, stage]) => flatStage(root, id, stage));
-  const stages = new Map(leaves.map(({ stage }) => [stage.id, stage]));
-  checkBlueprint(root, start, stages, workers);
+  const nodes = readStages(root, raw.blueprint.stages);
+  const stages = new Map<string, FlatStage>();
+  for (const { stage } of nodes) {
+    if (stages.has(stage.id)) throw new Error(`Stage name '${stage.id}' must be globally unique`);
+    stages.set(stage.id, stage);
+  }
+  const blueprint: Blueprint = {
+    format: "0.1",
+    worker: raw.blueprint.worker,
+    entry: start[0]!.to,
+    ...(Array.isArray(raw.blueprint.start.to) ? { startTransitions: start } : {}),
+    stages,
+    order: [...stages.keys()],
+    approvals: {},
+  };
+  checkBlueprint(root, blueprint, start, workers);
   for (const state of Object.keys(raw.timeouts_minutes ?? {})) {
     if (!stages.has(state) && !coreTimeoutStates.has(state)) {
       throw new Error(`${path}: timeouts_minutes names unknown Stage or core state '${state}'`);
@@ -333,15 +395,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
         readAutomation(coreDir, file, stages),
       ]),
     ),
-    blueprint: {
-      format: "0.1",
-      worker: raw.blueprint.worker,
-      entry: start[0]!.to,
-      ...(Array.isArray(raw.blueprint.start.to) ? { startTransitions: start } : {}),
-      stages,
-      order: [...stages.keys()],
-      approvals: {},
-    },
-    promptFiles: leaves.flatMap(({ path: file }) => (file === undefined ? [] : [relative(root, file)])),
+    blueprint,
+    promptFiles: nodes.flatMap(({ path: file }) => (file === undefined ? [] : [relative(root, file)])),
   };
 }

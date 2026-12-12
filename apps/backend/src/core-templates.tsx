@@ -288,7 +288,7 @@ export function registerCoreTemplates(on: On): void {
         )}
         <StageSkills skills={stage.skills} />
         {factory.blueprint?.format === "0.1" ? (
-          <p>Report the Stage result. The Foreman chooses the Transition.</p>
+          <p>Report the Stage result. The enclosing Scope’s driver chooses the Transition.</p>
         ) : (
           <Routes routes={stage.routes} />
         )}
@@ -296,10 +296,10 @@ export function registerCoreTemplates(on: On): void {
     );
   });
 
-  on("transition-prompt", ({ stage, workerPrompt }) => (
+  on("transition-prompt", ({ stage, workerPrompt, scope }) => (
     <>
       {workerPrompt}
-      <h2>{stage === null ? "Choose where the run starts" : `Choose the Transition after ${stage}`}</h2>
+      <h2>{stage === null ? `Choose where ${scope ?? "the run"} starts` : `Choose the Transition after ${stage}`}</h2>
       <p>
         Read <code>/workspace/.factory/transition.json</code> for the Stage outputs and the declared Transitions. For a
         start choice, read <code>/workspace/.factory/ticket.json</code> for the issue. Evaluate the <code>when</code>{" "}

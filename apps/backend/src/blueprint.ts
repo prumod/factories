@@ -222,9 +222,9 @@ export function selectRoute(stage: Pick<FlatStage, "id" | "routes">, chosen: unk
 }
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
-export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
+export function nextOf(bp: Blueprint, route: BlueprintRoute, parent: string | null = null): Next {
   if (bp.format === "0.1") {
-    const next = ofsTarget(bp.stages, route.to);
+    const next = ofsTarget(bp.stages, route.to, parent);
     if (next) return next;
   } else {
     if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
@@ -234,10 +234,11 @@ export function nextOf(bp: Blueprint, route: BlueprintRoute): Next {
 }
 
 /** OFS outcomes with a matching sibling stage take that stage; `end` always completes the scope. */
-export function ofsTarget(stages: ReadonlyMap<string, FlatStage>, target: string): Next | null {
+export function ofsTarget(stages: ReadonlyMap<string, FlatStage>, target: string, parent: string | null): Next | null {
   if (target === "end") return { kind: "terminal", outcome: "done" };
-  if (stages.has(target)) return { kind: "stage", id: target };
-  if (target === "escalated" || target === "rejected") return { kind: "terminal", outcome: target };
+  if (stages.get(target)?.parent === parent) return { kind: "stage", id: target };
+  if (parent === null && (target === "escalated" || target === "rejected"))
+    return { kind: "terminal", outcome: target };
   return null;
 }
 
@@ -265,6 +266,21 @@ const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   GRADER: "grade",
   CUSTOM: "stage",
 };
+
+export const SCOPE_START_ROLE = "scope-start";
+
+export function isTransitionRole(role: string | null | undefined): boolean {
+  return role === RECORD_ROLE.transition || role === SCOPE_START_ROLE;
+}
+
+/** The Scope whose driver would choose this Step's Transition, or run its Stage inline. */
+export function scopeForStep(bp: Blueprint, state: string, role?: string | null): string | null {
+  return role === SCOPE_START_ROLE ? state : (bp.stages.get(state)?.parent ?? null);
+}
+
+export function scopeWorker(bp: Blueprint, scope: string | null): string | undefined {
+  return scope === null ? bp.worker : bp.stages.get(scope)?.worker;
+}
 
 /** The `role` a step records, and a run record names, for each kind of result. */
 export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
@@ -316,7 +332,7 @@ export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment 
     referenced: [...stage.skills, ...(file?.skills ?? [])],
   });
   // A gate's result only picks a route from the gate's own routes, whatever role its Worker has: never a triage or a verdict.
-  return stage.kind === "gate" ? { ...a, kind: "stage" } : a;
+  return stage.kind === "gate" || stage.scopeStart ? { ...a, kind: "stage" } : a;
 }
 
 /** The grading phase's state: a core phase between verification and the PR, never a stage of the blueprint. */
@@ -328,11 +344,12 @@ export function assignmentFor(
   state: string,
   role?: string | null,
 ): StageAssignment {
-  if (role === RECORD_ROLE.transition) {
-    const name = cfg.blueprint?.format === "0.1" ? cfg.blueprint.worker : undefined;
-    const foreman = name === undefined ? undefined : cfg.workers.get(name);
-    if (!foreman) throw new Error("the Blueprint has no Foreman to pick the Transition");
-    return { ...assignment(cfg, state, foreman, {}), kind: "transition" };
+  if (isTransitionRole(role)) {
+    const bp = cfg.blueprint;
+    const name = bp?.format === "0.1" ? scopeWorker(bp, scopeForStep(bp, state, role)) : undefined;
+    const driver = name === undefined ? undefined : cfg.workers.get(name);
+    if (!driver) throw new Error("the Scope has no Worker to pick the Transition");
+    return { ...assignment(cfg, state, driver, {}), kind: "transition" };
   }
   if (state === GRADE_STATE) return assignGrader(cfg);
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");
