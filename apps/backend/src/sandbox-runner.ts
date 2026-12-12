@@ -48,6 +48,7 @@ import { finalResult, readTranscript } from "./transcript.js";
 import { NO_APPROVAL_REQUESTS } from "./waits.js";
 import {
   inputsForStage,
+  stageOutputInstructions,
   sessionScope,
   loadPreviousSessionSteps,
   ofsStage,
@@ -949,7 +950,12 @@ export class AgentSandbox {
   }
 
   private declaresOutputs(): boolean {
-    return this.assignment.kind !== "transition" && ofsStage(this.ctx, this.step.state)?.outputs !== undefined;
+    const stage = ofsStage(this.ctx, this.step.state);
+    return (
+      this.assignment.kind !== "transition" &&
+      stage !== undefined &&
+      stageOutputInstructions(this.ctx.cfg.blueprint!, stage) !== undefined
+    );
   }
 
   /**

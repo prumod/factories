@@ -1171,7 +1171,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async onTransition(run: Run, step: Step): Promise<void> {
-    const { route, reason } = step.outcome!;
+    const { route, reason, outputs } = step.outcome!;
     if (run.state === QUEUED_STATE || step.role === SCOPE_START_ROLE) {
       const parent = step.role === SCOPE_START_ROLE ? run.state : null;
       const routes =
@@ -1185,7 +1185,8 @@ export class Engine<C extends Ctx = Ctx> {
       run.scope_handoff?.stage === stage.id
         ? { outputs: run.scope_handoff.outputs }
         : (await completedStageStep(this.db, step)).outcome!;
-    await this.takeTransition(run, stage, outcome, route, reason);
+    const scopeResult = route === "end" && stage.parent !== null ? outputs : undefined;
+    await this.takeTransition(run, stage, outcome, route, reason, scopeResult);
   }
 
   private async takeTransition(
@@ -1194,15 +1195,16 @@ export class Engine<C extends Ctx = Ctx> {
     outcome: Dict,
     route: string,
     reason: string,
+    outputs = readStageOutputs(outcome),
   ): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
-    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason);
+    if (kind === "plan") return this.onPlan(run, stage, { ...outcome, route }, reason, outputs);
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
     if (kind === "triage" && outcome.decision === "accept") await this.postDeliverable(run, outcome);
     const feedback = kind === "verify" ? { source: "verifier", verdict: outcome } : undefined;
-    await this.go(judged, stage, picked, reason, { feedback, outputs: readStageOutputs(outcome) });
+    await this.go(judged, stage, picked, reason, { feedback, outputs });
   }
 
   private async postDeliverable(run: Run, outcome: Dict): Promise<void> {
@@ -1235,14 +1237,20 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async onPlan(run: Run, stage: FlatStage, out: Dict, reason = "plan ready"): Promise<void> {
+  private async onPlan(
+    run: Run,
+    stage: FlatStage,
+    out: Dict,
+    reason = "plan ready",
+    outputs = readStageOutputs(out),
+  ): Promise<void> {
     // The route is checked before the run waits for a person, so an approval always has somewhere to go.
     const picked = await this.pick(run, stage, out.route);
     if (!picked) return;
     await this.db.updateRun(run.id, { plan: out });
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
-      await this.go(run, stage, picked, reason, { outputs: readStageOutputs(out) });
+      await this.go(run, stage, picked, reason, { outputs });
     } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,

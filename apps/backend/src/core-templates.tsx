@@ -206,9 +206,11 @@ export function registerCoreTemplates(on: On): void {
               Read outputs from earlier Stages in <code>/workspace/.factory/stage-inputs.json</code>.
             </p>
           </>
-        ) : (
-          ""
-        )}
+        ) : stage.nested ? (
+          <p>
+            Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> if that file is present.
+          </p>
+        ) : null}
         {stage.outputs ? (
           <>
             <h3>Outputs</h3>
@@ -296,7 +298,7 @@ export function registerCoreTemplates(on: On): void {
     );
   });
 
-  on("transition-prompt", ({ stage, workerPrompt, scope }) => (
+  on("transition-prompt", ({ stage, workerPrompt, scope, scopeOutputs = [] }) => (
     <>
       {workerPrompt}
       <h2>{stage === null ? `Choose where ${scope ?? "the run"} starts` : `Choose the Transition after ${stage}`}</h2>
@@ -306,6 +308,19 @@ export function registerCoreTemplates(on: On): void {
         conditions in declaration order. Write the target of the first matching Transition as <code>route</code> and
         explain your choice in <code>reason</code>.
       </p>
+      {scope !== undefined && (
+        <p>
+          Read the Scope inputs in <code>/workspace/.factory/stage-inputs.json</code> if that file is present.
+        </p>
+      )}
+      {scopeOutputs.length > 0 && (
+        <>
+          <p>
+            If you choose <code>end</code>, write the Scope result in <code>outputs</code>.
+          </p>
+          {scopeOutputs.join("\n\n")}
+        </>
+      )}
       <p>Questions belong inside a Stage. If you need a person to decide, choose a declared escalation Transition.</p>
     </>
   ));

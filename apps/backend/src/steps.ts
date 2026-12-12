@@ -45,7 +45,14 @@ import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 import { waitReplyOf } from "./waits.js";
-import { completedStageStep, readStageOutputs, recordChildRun, sessionScope } from "./worker-session.js";
+import {
+  completedStageStep,
+  readStageOutputs,
+  recordChildRun,
+  scopeOutputInstructions,
+  sessionScope,
+  stageOutputInstructions,
+} from "./worker-session.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
 export type { AgentTurnOptions, SandboxEntryOptions, StepAgentOutcome, WaitRequest } from "./sandbox-runner.js";
@@ -107,7 +114,9 @@ export function stageContext(
   a: StageAssignment,
   over: { verification?: Verification | null; enforced?: Array<EnforcedRule> } = {},
 ): StageContext {
-  const stage = stageOf(ctx.cfg.blueprint!, a.stage);
+  const blueprint = ctx.cfg.blueprint!;
+  const stage = stageOf(blueprint, a.stage);
+  const outputs = stageOutputInstructions(blueprint, stage);
   const file = ctx.cfg.stages.get(stage.id) ?? ctx.cfg.stages.get(stage.leafId);
   const worker = a.worker === null ? undefined : ctx.cfg.workers.get(a.worker);
   return {
@@ -118,7 +127,8 @@ export function stageContext(
     workerPrompt: worker?.prompt ?? "",
     instructions: stage.prompt ?? file?.body ?? "",
     ...(stage.inputs === undefined ? {} : { inputs: stage.inputs }),
-    ...(stage.outputs === undefined ? {} : { outputs: stage.outputs }),
+    ...(blueprint.format === "0.1" && stage.parent !== null ? { nested: true } : {}),
+    ...(outputs === undefined ? {} : { outputs }),
     verification: over.verification ?? null,
     enforced: over.enforced ?? [],
     routes: stage.routes,
@@ -230,6 +240,7 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
     stage: starting ? null : stage.id,
     workerPrompt,
     scope: startingScope ? stage?.id : undefined,
+    scopeOutputs: starting ? [] : scopeOutputInstructions(blueprint, stage),
   });
   return AgentSandbox.use(
     ctx,

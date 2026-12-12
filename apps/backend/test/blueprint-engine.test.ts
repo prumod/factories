@@ -439,6 +439,80 @@ dbTest.each([
   expect(await history(db, run)).toEqual(["RECEIVED", "work", "implement", "review", state]);
 });
 
+dbTest.each([
+  ["unconditional", false],
+  ["conditional", true],
+] as const)("a Scope passes its inputs to the first Stage after an %s start", async (_start, conditional) => {
+  const directory = nestedOfs((definition) => {
+    const { work } = definition.blueprint.stages;
+    definition.blueprint.start.to = "read";
+    definition.blueprint.stages.read = {
+      worker: "driver",
+      prompt: "Read.",
+      outputs: "Ticket constraints.",
+      to: "work",
+    };
+    work.inputs = "Use the ticket constraints from read.";
+    if (conditional) {
+      work.stages.implement.inputs = "Check the changes against those constraints.";
+      work.start.to = [{ stage: "implement", when: "A change is needed" }];
+    }
+  });
+  addOfsIntake(directory);
+  let inputs: Dict | undefined;
+  const { run } = await play(directory, (world) => {
+    world.results.triage = () => ({ ...TRIAGE, outputs: { constraints: ["Preserve addition"] } });
+    world.results.implement = (call) => {
+      inputs = JSON.parse(readFileSync(join(call.root, "workspace/.factory/stage-inputs.json"), "utf8"));
+      return implementOk(call);
+    };
+    world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+    world.results.transition = (call) =>
+      chooseTransition(call, transitionContext(call).stage === "review" ? "end" : undefined);
+  });
+
+  expect(inputs?.instructions).toContain("Use the ticket constraints from read.");
+  expect(inputs?.instructions).toBe(
+    conditional
+      ? "Use the ticket constraints from read.\n\nCheck the changes against those constraints."
+      : "Use the ticket constraints from read.",
+  );
+  expect(inputs?.stages.read).toEqual({ constraints: ["Preserve addition"] });
+  expect(run.state).toBe("DONE");
+});
+
+dbTest.each([
+  ["a routing choice", true],
+  ["an unconditional end", false],
+] as const)("the Scope returns the result produced at %s", async (_description, conditional) => {
+  const directory = nestedOfs((definition) => {
+    const { review } = definition.blueprint.stages.work.stages;
+    delete review.outputs;
+    if (!conditional) review.to = "end";
+  });
+  addOfsIntake(directory);
+  const result = { findings: ["Ready for verification"] };
+  let parentOutputs: unknown;
+  let closingPrompt: string | undefined;
+  const { run } = await play(directory, (world) => {
+    world.results.stage = (call) => {
+      if (!conditional) closingPrompt = call.command;
+      return { skill: "stage", summary: "Reviewed", ...(conditional ? {} : { outputs: result }) };
+    };
+    world.results.transition = (call) => {
+      const { stage, outputs } = transitionContext(call);
+      if (stage === "work") parentOutputs = outputs;
+      if (stage !== "review") return chooseTransition(call);
+      closingPrompt = call.command;
+      return { ...chooseTransition(call, "end"), outputs: result };
+    };
+  });
+
+  expect(closingPrompt).toContain("The final review findings.");
+  expect(parentOutputs).toEqual(result);
+  expect(run.state).toBe("DONE");
+});
+
 describe("a run walks a flat Open Factory Spec Blueprint", () => {
   dbTest("the Foreman reads review outputs and chooses the next Stage in its own session", async () => {
     const dir = flatOfs((definition: Dict) => {

@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { isTransitionRole, scopeForStep, scopeWorker, SCOPE_START_ROLE } from "./blueprint.js";
+import type { Blueprint, FlatStage } from "./config.js";
 import type { StepCtx } from "./ctx.js";
-import type { Db, Run, Step } from "./db.js";
+import type { Db, Run, RunState, Step } from "./db.js";
 import { waitStateOf } from "./waits.js";
 
 type Outcome = NonNullable<Step["outcome"]>;
@@ -59,13 +60,54 @@ function listStepsBefore(steps: Array<Step>, step: Step): Array<Step> {
     .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
 }
 
+/** Scope inputs follow the entry path, even when a Scope starts directly in another Scope. */
+function scopeEntryInputs(
+  blueprint: Blueprint,
+  parent: string | null,
+  states: Array<RunState>,
+  index: number,
+): Array<string> {
+  if (parent === null || states[index]?.state !== parent) return [];
+  const scope = blueprint.stages.get(parent)!;
+  return [
+    ...scopeEntryInputs(blueprint, scope.parent, states, index - 1),
+    ...(scope.inputs === undefined ? [] : [scope.inputs]),
+  ];
+}
+
 export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<string, unknown>> {
   if (isTransitionRole(step.role) && step.role !== SCOPE_START_ROLE) return {};
-  const instructions = ofsStage(ctx, step.state)?.inputs;
-  if (instructions === undefined) return {};
+  const blueprint = ctx.cfg.blueprint;
+  const stage = ofsStage(ctx, step.state);
+  if (!stage || !blueprint) return {};
+  const entryInputs =
+    stage.parent === null
+      ? []
+      : scopeEntryInputs(blueprint, stage.parent, await ctx.db.states(step.run_id), step.state_seq - 2);
+  const instructions = [...entryInputs, stage.inputs].filter((input) => input !== undefined);
+  if (instructions.length === 0) return {};
   return {
-    "stage-inputs.json": buildStageInputs(instructions, listStepsBefore(await ctx.db.stepsForRun(step.run_id), step)),
+    "stage-inputs.json": buildStageInputs(
+      instructions.join("\n\n"),
+      listStepsBefore(await ctx.db.stepsForRun(step.run_id), step),
+    ),
   };
+}
+
+/** A turn taking `end` supplies outputs for every enclosing Scope that ends without another turn. */
+export function scopeOutputInstructions(blueprint: Blueprint, stage: FlatStage): Array<string> {
+  if (blueprint.format !== "0.1" || stage.parent === null || !stage.routes.some(({ to }) => to === "end")) return [];
+  const scope = blueprint.stages.get(stage.parent)!;
+  return [
+    ...(scope.outputs === undefined ? [] : [scope.outputs]),
+    ...(scope.unconditionalTransition ? scopeOutputInstructions(blueprint, scope) : []),
+  ];
+}
+
+export function stageOutputInstructions(blueprint: Blueprint, stage: FlatStage): string | undefined {
+  const scope = stage.unconditionalTransition ? scopeOutputInstructions(blueprint, stage) : [];
+  const instructions = [stage.outputs, ...scope].filter((output) => output !== undefined);
+  return instructions.length === 0 ? undefined : instructions.join("\n\n");
 }
 
 export async function completedStageStep(db: Db, transition: Step): Promise<Step> {
