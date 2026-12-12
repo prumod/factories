@@ -1,5 +1,5 @@
 /** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
@@ -9,8 +9,6 @@ import * as config from "../src/config.js";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
 import type { CommandResult, CreateSandbox, RunOptions } from "../src/ctx.js";
-import { chatServices, FactoryChatAgent } from "../src/chat.js";
-import type { ChatServices } from "../src/chat-routes.js";
 import type { DashboardServices, DashboardSettings } from "../src/dashboard.js";
 import {
   cmdRunRecord,
@@ -33,13 +31,11 @@ const addFormats = addFormatsModule.default;
 
 type Dict = Record<string, any>;
 
-/** A folder of two factories: the factory-test definition (the chat's), and a copy of it named `second`. The repo ships one factory. */
+/** A folder of two factories: the factory-test definition, and a copy of it named `second`. The repo ships one factory. */
 function twoDefinitions(): string {
   const dir = tmp("two-definitions-");
   cpSync(ENGINE_DEF, join(dir, "factory-test"), { recursive: true });
   cpSync(ENGINE_DEF, join(dir, "second"), { recursive: true });
-  const chatFactory = join(dir, "factory-test", "factory.yaml");
-  writeFileSync(chatFactory, readFileSync(chatFactory, "utf8").replace(/^name: .*$/m, "$&\nchat: true"));
   const second = join(dir, "second", "factory.yaml");
   writeFileSync(second, readFileSync(second, "utf8").replace(/^name: .*$/m, "name: second"));
   return dir;
@@ -83,14 +79,7 @@ function captureIo(): Io & { out_: Array<string>; err_: Array<string> } {
 }
 
 const saved: Dict = {};
-const KEYS = [
-  "ANTHROPIC_API_KEY",
-  "FACTORY_SLACK_WEBHOOK_URL",
-  "FACTORY_SECRETS_DIR",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CONFIG_DIR",
-  "COPILOTKIT_TELEMETRY_DISABLED",
-];
+const KEYS = ["ANTHROPIC_API_KEY", "FACTORY_SLACK_WEBHOOK_URL", "FACTORY_SECRETS_DIR", "CLAUDE_CODE_OAUTH_TOKEN"];
 let secrets: string;
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
@@ -199,7 +188,6 @@ describe("serve", () => {
         return { notify: async () => undefined };
       },
       dashboard: () => ({ missing: ["FACTORY_PUBLIC_URL"] }),
-      chat: (cfgs, settings, db) => chatServices(cfgs, settings, db),
       dashboardServer: async () => {
         throw new Error("the dashboard is off in these tests");
       },
@@ -336,17 +324,10 @@ describe("serve", () => {
     return got[0]!;
   }
 
-  test("the dashboard gets the engine's operator actions and the chat, which runs in its own Claude config dir in the data dir", async () => {
-    const dataDir = tmp("factory-data-");
-    const dir = join(dataDir, "chat", "claude");
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
-    const served = await servedDashboard(dataDir);
+  test("the dashboard gets the engine's operator actions", async () => {
+    const served = await servedDashboard();
     expect(typeof served.actions.approveRun).toBe("function");
-    expect(served.chat?.agent).toBeInstanceOf(FactoryChatAgent);
-    expect(typeof served.chat?.history.load).toBe("function");
-    // Created, and set for the Agent SDK's in-process session reads.
-    expect(existsSync(dir)).toBe(true);
-    expect(process.env.CLAUDE_CONFIG_DIR).toBe(dir);
+    expect(typeof served.actions.retryRun).toBe("function");
   });
 
   test("with several definitions, the dashboard's operator action goes to the engine of the run's own factory", async () => {
@@ -373,39 +354,6 @@ describe("serve", () => {
     const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
     expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "implement" });
     expect(db.runs.get("run-second")!.state).toBe("implement");
-  });
-
-  test("the chat is the services' chat, so a test backend can serve one without a model", async () => {
-    const abort = new AbortController();
-    abort.abort();
-    const { svc } = services({ order: [], db: new CliDb(), abort });
-    const fake = {
-      history: { load: async () => ({ headId: null, messages: [] }), append: async () => undefined },
-      agent: {},
-    } as unknown as ChatServices;
-    const asked: Array<unknown> = [];
-    svc.dashboard = () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings;
-    svc.chat = (cfgs, _settings, db) => (asked.push([cfgs.map((c) => c.name), db]), fake);
-    const got: Array<DashboardServices> = [];
-    svc.dashboardServer = async (_s, served) => (got.push(served), { close: () => undefined } as any);
-    await cmdServe(svc, abort.signal);
-    expect(got[0]!.chat).toBe(fake);
-    // One chat for every factory the process runs.
-    expect(asked).toEqual([[[load(ENGINE_DEF).name], expect.anything()]]);
-  });
-
-  test("the chat's deployment sets CopilotKit's telemetry off, not its route factory", async () => {
-    delete process.env.COPILOTKIT_TELEMETRY_DISABLED;
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-x";
-    await servedDashboard();
-    expect(process.env.COPILOTKIT_TELEMETRY_DISABLED).toBe("true");
-  });
-
-  test("without the subscription token the dashboard runs without the chat", async () => {
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    const served = await servedDashboard();
-    expect(served.chat).toBeUndefined();
-    expect(typeof served.actions.retryRun).toBe("function");
   });
 
   test("a Slack webhook turns the notifier on", async () => {
@@ -485,7 +433,6 @@ describe("the repository registry", () => {
       sandboxes: () => new LocalSandboxes(() => undefined),
       notifier: () => ({ notify: async () => undefined }),
       dashboard: () => ({ factories: [], dataDir: tmp("factory-data-") }) as unknown as DashboardSettings,
-      chat: () => ({ history: {}, agent: {} }) as unknown as ChatServices,
       dashboardServer: async (_s, services) => (got.push(services), { close: () => undefined } as any),
       api: async () => ({ close: () => undefined }) as any,
     };
@@ -493,7 +440,7 @@ describe("the repository registry", () => {
     return { code, services: got[0]!, registrationsRead };
   }
 
-  test("starts with no definition in the image: only the dashboard runs, with the registry and no chat yet", async () => {
+  test("starts with no definition in the image: only the dashboard runs, with the registry", async () => {
     const { code, services } = await served({
       cfgs: () => {
         throw new config.NoDefinitionsError("no factory definition in the image");
@@ -501,7 +448,6 @@ describe("the repository registry", () => {
     });
     expect(code).toBe(0);
     expect(services.registry).toBeDefined();
-    expect(services.chat).toBeUndefined();
   });
 
   test("an image with no definition and no registry still refuses to start", async () => {

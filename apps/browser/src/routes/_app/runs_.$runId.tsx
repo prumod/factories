@@ -37,7 +37,10 @@ function RunPage() {
   const selected = run ? findTry(run, tryId) : null;
   return (
     <>
-      <PageHeader parent={{ label: "Runs", to: "/runs" }} title={run ? `#${run.issue.number}` : "Run"} />
+      <PageHeader
+        parent={{ label: "Runs", to: "/runs" }}
+        title={run?.kind === "question" ? "Question" : run ? `#${run.issue.number}` : "Run"}
+      />
       {error && !run && (
         <div className="px-6 py-10 text-sm text-muted-foreground">
           {error instanceof NotFound ? "There is no run with this id." : "The run could not be loaded. Retrying…"}

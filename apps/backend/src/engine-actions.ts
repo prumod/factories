@@ -1,18 +1,18 @@
 /**
- * Operator actions on runs: the dashboard UI and Foreman/Run Thread chat call these through RunActions.
+ * Operator actions on runs: the dashboard UI and Foreman proposals call these through RunActions.
  * Each action validates the run's state (and optional stateSeq), applies the state move through
  * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
  */
 import { createHash } from "node:crypto";
-import type { RunWorkspace } from "@factory/api";
+import type { NewRunRequest, RunWorkspace } from "@factory/api";
 import {
   ACTION_STATES,
   isPermanentTerminalState,
   isResumableState,
   isWaitState,
   RESUMABLE_STATES,
-} from "@factory/api/chat";
-import type { RunAction } from "@factory/api/chat";
+} from "@factory/api/run-states";
+import type { RunAction } from "@factory/api/run-states";
 
 import { operatorComment } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
@@ -51,7 +51,11 @@ export class RunActionError extends Error {
   }
 }
 
-/** The operator actions an engine offers (the dashboard and its chat call them). */
+function assertRunCanStartAgain(source: unknown): void {
+  if (source === "question") throw new RunActionError("invalid", "Submit a new question to start another run.");
+}
+
+/** The operator actions an engine offers (the dashboard and Foreman proposals call them). */
 export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
@@ -77,6 +81,7 @@ export interface OperatorRunActions {
 }
 
 export interface RunActions extends OperatorRunActions {
+  createOperatorRun(factory: string, author: string, request: NewRunRequest): Promise<RunActionOutcome>;
   sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome>;
   decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome>;
 }
@@ -88,7 +93,7 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   announce(run: Run, state: string, reason: string | null): Promise<void>;
   startRun(
     t: Ticket,
-    automation: string,
+    automation: string | null,
     afterRunId?: string,
     workspace?: RunWorkspace,
     approvalId?: string,
@@ -169,6 +174,11 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     return engine;
   }
   return {
+    createOperatorRun: async (factory, author, request) => {
+      const engine = engines.find((candidate) => candidate.ctx.cfg.name === factory);
+      if (!engine) throw new RunActionError("not_found", `no such factory ${factory}`);
+      return engine.createOperatorRun(author, request);
+    },
     sendFollowUp: async (runId, author, text) => (await engineOf(runId)).sendFollowUp(runId, author, text),
     decideFollowUp: async (runId, id, approve) => (await engineOf(runId)).decideFollowUp(runId, id, approve),
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
@@ -201,16 +211,19 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     return run;
   }
 
-  /** The run, if it is in a state `action` accepts (@factory/api/chat ACTION_STATES); otherwise a RunActionError. */
-  async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
+  function assertRunInState(run: Run, action: RunAction): void {
     const states = ACTION_STATES[action];
-    const run = await loadRun(runId);
     if (!states.includes(run.state)) {
       throw new RunActionError(
         "wrong_state",
-        `cannot ${action} run ${runId}: it is in ${run.state}, not ${states.join(" or ")}`,
+        `cannot ${action} run ${run.id}: it is in ${run.state}, not ${states.join(" or ")}`,
       );
     }
+  }
+
+  async function loadRunInState(runId: string, action: RunAction): Promise<Run> {
+    const run = await loadRun(runId);
+    assertRunInState(run, action);
     return run;
   }
 
@@ -386,7 +399,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     },
 
     async retryRun(runId, note) {
-      const run = await loadRunInState(runId, "retry");
+      const run = await loadRun(runId);
+      assertRunCanStartAgain(run.ticket.source);
+      assertRunInState(run, "retry");
       const match = (await ctx.intake.poll()).find(([, t]) => t.ref === run.issue_ref);
       if (!match) {
         throw new RunActionError(
@@ -579,9 +594,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
 
     async restartRun(runId, stateSeq, workspace, approvalId) {
       const run = await loadRun(runId);
+      assertRunCanStartAgain(run.ticket.source);
       assertStateSeq(run, "restart", stateSeq);
       const ticket = run.ticket as Ticket;
-      const automation = run.automation ?? "";
+      const automation = ctx.cfg.blueprint?.format === "0.1" ? run.automation : (run.automation ?? "");
       host.assertTicket(ticket);
       let fresh: Run | null;
       if (isPermanentTerminalState(run.state)) {

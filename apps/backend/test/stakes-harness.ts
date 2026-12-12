@@ -137,7 +137,7 @@ export function onPostgres(w: World, db: PgDb, dir: string): Staked {
     gitRemote: w.ctx.gitRemote,
   });
   const newRun = async (id: string, ticket = w.run.ticket) => {
-    await db.createRun(id, w.run.factory, ticket, "v", w.run.automation!);
+    await db.createRun(id, w.run.factory, ticket, "v", w.run.automation);
     await db.move(id, "implement", "plan ready", 1, { plan: PLAN_OK });
     return (await db.getRun(id))!;
   };
@@ -441,6 +441,7 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
     {
       db: s.w.ctx.db,
       actions: {
+        createOperatorRun: refuse,
         sendFollowUp: refuse,
         decideFollowUp: refuse,
         answerRun: refuse,

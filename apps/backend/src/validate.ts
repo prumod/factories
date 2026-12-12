@@ -15,7 +15,7 @@ import addFormatsModule from "ajv-formats";
 import { YAMLParseError } from "yaml";
 
 import { approvalRouteProblems, isTerminalOutcome, reworkLimitProblem, stageNodes } from "./blueprint.js";
-import { FRONT_MATTER, loadYaml } from "./config.js";
+import { FRONT_MATTER, loadYaml, removedDashboardChatProblem } from "./config.js";
 import type { Dict } from "./config.js";
 import { readOfsDefinition } from "./ofs-definition.js";
 import { cronProblems, timezoneProblem } from "./cron.js";
@@ -246,6 +246,11 @@ export class Checker {
     if (doc === null) return null;
     if (typeof doc === "object" && !Array.isArray(doc)) {
       const obj = doc as Dict;
+      const chatProblem = removedDashboardChatProblem(obj);
+      if (chatProblem !== null) {
+        this.err(path, chatProblem);
+        return null;
+      }
       if (obj.schemaVersion === "v1alpha1") {
         this.err(path, "schemaVersion 'v1alpha1' is not supported; migrate to schemaVersion: v1alpha2");
       }
@@ -591,14 +596,6 @@ export class Checker {
 
   /** `name` in factory.yaml, once run() has read it. */
   factoryName: string | null = null;
-  /** `chat` in factory.yaml, once run() has read it. */
-  chat = false;
-  private isOfs = false;
-
-  get requiresChatDefinition(): boolean {
-    return !this.isOfs;
-  }
-
   run(): number {
     const path = join(this.root, "factory.yaml");
     if (isFile(path)) {
@@ -610,7 +607,6 @@ export class Checker {
         if (!(error instanceof YAMLParseError)) throw error;
       }
       if (doc?.schemaVersion === "0.1") {
-        this.isOfs = true;
         try {
           const definition = readOfsDefinition(this.root, CORE, text);
           this.factoryName = definition.raw.name;
@@ -630,7 +626,6 @@ export class Checker {
     this.checkLegacyDirs();
     const factory = this.factory();
     this.factoryName = typeof factory?.name === "string" ? factory.name : null;
-    this.chat = factory?.chat === true;
     const runners = this.runners();
     const repoSkills = this.skills(join(this.root, "skills"), false);
     const workers = this.workers(factory, runners, repoSkills);
@@ -667,15 +662,11 @@ export function main(
   if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
   let code = 0;
   const names = new Map<string, string>();
-  const chatDefs: Array<string> = [];
-  let requiresChatDefinition = false;
   for (const def of defs) {
     const rel = relative(dir, def);
     io.out(`definition ${rel}`);
     const checker = new Checker(def, io.out, io.err);
     code = Math.max(code, checker.run());
-    if (checker.chat) chatDefs.push(rel);
-    requiresChatDefinition ||= checker.requiresChatDefinition;
     const name = checker.factoryName;
     if (name === null) continue;
     const other = names.get(name);
@@ -684,17 +675,6 @@ export function main(
       code = 1;
     }
     names.set(name, def);
-  }
-  if (defs.length > 1) {
-    if (requiresChatDefinition && chatDefs.length === 0) {
-      io.err("INVALID no definition sets chat: true; set it in one factory.yaml");
-      code = 1;
-    } else if (chatDefs.length > 1) {
-      io.err(
-        `INVALID more than one definition sets chat: true (${chatDefs.join(", ")}); set it in only one factory.yaml`,
-      );
-      code = 1;
-    }
   }
   return code;
 }

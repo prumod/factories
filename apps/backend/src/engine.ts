@@ -14,6 +14,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { NewRunRequest } from "@factory/api";
 import type { RunThreadPrompt, RunWorkspace } from "@factory/api";
 import {
   ATTENTION_STATES,
@@ -29,7 +30,7 @@ import {
   QUEUED_STATE,
   RESUMABLE_STATES,
   TERMINAL_STATES,
-} from "@factory/api/chat";
+} from "@factory/api/run-states";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
@@ -59,7 +60,7 @@ import { assignmentFor } from "./blueprint.js";
 import type { Next } from "./blueprint.js";
 import type { BlueprintRoute, Config, FlatStage, Harness } from "./config.js";
 import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
-import { now, runningSinceS } from "./db.js";
+import { MAX_FOLLOW_UP_ATTEMPTS, now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
 import { createEngineBus } from "./event-subscribers.js";
 import { dispatchPending, notificationEvent } from "./events.js";
@@ -67,7 +68,7 @@ import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { OperatorRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
-import { ForemanThread } from "./foreman-thread.js";
+import { ForemanThread, MAX_FOLLOW_UP_LENGTH } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
 import { decideReattach } from "./reattach.js";
@@ -75,7 +76,7 @@ import type { SandboxPresence } from "./reattach.js";
 import { clock, sandboxStart } from "./sandbox-runner.js";
 import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
-import type { EventData, RunEvent } from "./templates.js";
+import type { EventData, EventName } from "./templates.js";
 import { completedStageStep, namedOutput, readStageOutputs } from "./worker-session.js";
 
 export { routeRunActions, RunActionError, type RunActionOutcome, type RunActions };
@@ -84,7 +85,7 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-/** Re-exported from the shared run-state descriptor (@factory/api/chat). */
+/** Re-exported from the shared run-state descriptor (@factory/api/run-states). */
 export { ATTENTION_STATES, CORE_PHASES, looksLikeStepState, RESUMABLE_STATES };
 export const WAIT_STATES: ReadonlyArray<string> = FIXED_WAIT_STATES;
 export const TERMINAL: ReadonlyArray<string> = TERMINAL_STATES;
@@ -545,7 +546,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.startRun(t, automation, last?.id ?? null);
     }
     for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
-      if (run.state === "OPEN_PR" || run.state === "STOPPED") continue;
+      if (run.ticket.source === "question" || run.state === "OPEN_PR" || run.state === "STOPPED") continue;
       try {
         if (!openRefs.has(run.issue_ref)) {
           const t = await this.ctx.intake.get(run.issue_ref);
@@ -624,7 +625,7 @@ export class Engine<C extends Ctx = Ctx> {
    */
   private async startRun(
     t: Ticket,
-    automation: string,
+    automation: string | null,
     after?: string | null,
     workspace: RunWorkspace = this.ctx.cfg.newRunWorkspace,
     approvalId?: string,
@@ -644,6 +645,50 @@ export class Engine<C extends Ctx = Ctx> {
     );
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
+  }
+
+  async createOperatorRun(author: string, request: NewRunRequest): Promise<RunActionOutcome> {
+    const { cfg, db, intake, redactor } = this.ctx;
+    if (cfg.blueprint?.format !== "0.1") {
+      throw new RunActionError("invalid", "New run requires an Open Factory Spec 0.1 factory.");
+    }
+    if (request.kind === "task") {
+      await this.followTarget();
+      const ticket = await intake.get(`${cfg.currentTargetRepo}#${request.issue}`);
+      if (ticket.state !== "open") throw new RunActionError("invalid", "Choose an open issue.");
+      const last = await db.runForIssue(ticket.ref, cfg.name);
+      if (last && !isTerminalState(last.state))
+        throw new RunActionError("wrong_state", "This issue already has an open run.");
+      const run = await this.startRun(ticket, null, last?.id ?? null);
+      if (!run) throw new RunActionError("wrong_state", "A new run for this issue already started.");
+      return { run };
+    }
+
+    const text = request.text.trim();
+    if (!text || text.length > MAX_FOLLOW_UP_LENGTH) throw new RunActionError("invalid", "Enter a question.");
+    const runId = this.newRunId();
+    const question = redactor.text(text);
+    const ticket: Ticket = {
+      source: "question",
+      ref: `question:${runId}`,
+      repo: "",
+      number: 1,
+      title: cut(question.split("\n", 1)[0]!, 120),
+      body: question,
+      url: `urn:factory:question:${runId}`,
+      author: redactor.text(author),
+      labels: [],
+      state: "open",
+      created_at: now().toISOString(),
+      comments: [],
+    };
+    this.assertTicket(ticket);
+    return {
+      run: await db.createQuestionRun(
+        { runId, factory: cfg.name, ticket, version: cfg.version, automation: null },
+        { id: randomUUID(), author: ticket.author, text: question },
+      ),
+    };
   }
 
   /** The ticket as a run stores it: its title, body and comments redacted, like every other stored text. */
@@ -1029,6 +1074,29 @@ export class Engine<C extends Ctx = Ctx> {
     const ofs = blueprint?.format === "0.1";
     const latest = ofs ? await this.db.currentStep(run) : undefined;
     const workflow = latest?.follow_up_id ? await this.db.workflowStep(run) : latest;
+    if (run.ticket.source === "question" && state === QUEUED_STATE) {
+      if (!ofs) {
+        await this.move(run, "ESCALATED", "question runs require an Open Factory Spec 0.1 factory");
+        return;
+      }
+      const turn = (await this.db.followUps(run.id))[0];
+      if (turn?.step?.status === "succeeded") {
+        await this.move(run, "DONE", "answered by the Foreman");
+      } else if (!turn || turn.failure_count >= MAX_FOLLOW_UP_ATTEMPTS) {
+        await this.move(run, "ESCALATED", "the Foreman could not answer the question");
+      } else {
+        await this.foreman.advance(
+          run,
+          latest ?? null,
+          null,
+          (step) => this.start(step),
+          async () => (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs"),
+        );
+      }
+      return;
+    }
+    if (run.ticket.source === "question" && (state === "STOPPED" || state === "CANCELLED" || state === "ESCALATED"))
+      return;
     if (ofs && desc.lifecycle !== "Queued") {
       const canStart = async () =>
         isAgentState(this.ctx.cfg, state) || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs");
@@ -1942,7 +2010,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
-  markdown<N extends RunEvent>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
+  markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
 }

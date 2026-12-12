@@ -1,11 +1,11 @@
 /**
  * The run read model: the runs as the dashboard shows them (the Runs list and the run page, the HTTP
- * API) and as the chat's read tools see them (chat.ts). Everything stored passes through the redactor
- * first. Depends on the database and the run data directory only, so both the dashboard and the chat
+ * API) and as the Foreman's read tools see them. Everything stored passes through the redactor
+ * first. Depends on the database and the run data directory only, so both the dashboard and the Foreman
  * can use it.
  */
 import { z } from "zod";
-import { open, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
 import type {
@@ -23,7 +23,7 @@ import type {
   TryToolCalls,
   WorkspaceEvent,
 } from "@factory/api";
-import { isTerminalState } from "@factory/api/chat";
+import { isTerminalState } from "@factory/api/run-states";
 
 import { gateOfWait, isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { GateView } from "./blueprint.js";
@@ -35,7 +35,7 @@ import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
 import { approvalOf, askingStep, gateVerdicts, questionOf, requestText } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
-import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
+import { readTranscript, toolCalls as transcriptToolCalls } from "./transcript.js";
 import type { EventRow } from "./events.js";
 import { pullRequestOf, pushOf } from "./push-broker.js";
 import { readStageOutputs } from "./worker-session.js";
@@ -75,6 +75,7 @@ export function summary(run: Run, redact: (text: string) => string): RunSummary 
       : null;
   return {
     id: run.id,
+    ...(run.ticket.source === "question" ? { kind: "question" as const } : {}),
     factory: run.factory,
     issue: { ref: redact(run.issue_ref), number: ticket.number, title: redact(ticket.title), url: redact(ticket.url) },
     state: run.state,
@@ -533,32 +534,13 @@ function detail(
 }
 
 /**
- * The runs as the dashboard shows them: the Runs list and the run page (the HTTP API), and the chat's
- * read tools. Everything stored passes through the redactor first.
+ * The dashboard's Runs list and run details.
  */
 export interface RunViews {
   /** Every run, newest first. */
   runs(): Promise<Array<RunSummary>>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
-  /** How a try's stored transcript ends (transcript.ts transcriptEnd), redacted; null without a transcript. */
-  transcriptEnd(runId: string, tryId: string): Promise<{ finished: boolean; text: string } | null>;
-}
-
-/** How much of a transcript's end transcriptEnd reads: the last lines of a try, whatever the file's size. */
-const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
-
-/** The last `bytes` of a file. */
-async function tail(path: string, size: number, bytes: number): Promise<string> {
-  const file = await open(path, "r");
-  try {
-    const length = Math.min(size, bytes);
-    const buffer = Buffer.alloc(length);
-    await file.read(buffer, 0, length, size - length);
-    return buffer.toString("utf8");
-  } finally {
-    await file.close();
-  }
 }
 
 /** One loaded factory as the views need it. */
@@ -681,15 +663,6 @@ export function runViews(
         await db.attachmentsForRun(run.id),
         { ...disclosure(run.factory), toolCalls },
       );
-    },
-    async transcriptEnd(runId, tryId) {
-      const run = await db.getRun(runId);
-      const step = run && (await db.stepsForRun(runId)).find((s) => s.id === tryId);
-      const file = step && (await recordedFiles(settings.dataDir, runId, step)).transcript;
-      if (!run || !file) return null;
-      // A tail that starts mid-line: transcriptEnd skips the partial first line.
-      const end = transcriptEnd(readTranscript(step.provider, await tail(file.path, file.size, TRANSCRIPT_TAIL_BYTES)));
-      return end && { finished: end.finished, text: disclosure(run.factory).redact(end.text) };
     },
   };
 }

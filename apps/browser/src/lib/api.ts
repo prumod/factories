@@ -16,6 +16,7 @@ import type {
   DefinitionFileContent,
   DefinitionList,
   FactoryList,
+  NewRunRequest,
   FactorySettings,
   RegisterRepositoryRequest,
   RepositoryList,
@@ -37,7 +38,7 @@ import type {
   StopRunRequest,
   TryTranscript,
 } from "@factory/api";
-import type { RunAction } from "@factory/api/chat";
+import type { RunAction } from "@factory/api/run-states";
 
 export const DASHBOARD_API = "/api/dashboard";
 
@@ -172,7 +173,7 @@ export type RunActionResponse =
   | { ok: true; result: RunActionResult }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
-/** The actions a Run Thread's controls send: the chat's approval set, and a blueprint gate's route button and reply. */
+/** Operator actions available from a Run Thread. */
 export type RunThreadAction = RunAction | "route" | "reply";
 
 /**
@@ -253,6 +254,21 @@ async function runStepAction(
 
 export const rewindRun = (id: string, body: RewindRunRequest) => runStepAction(id, "rewind", body);
 export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id, "rerun", body);
+
+export async function createRun(factory: string, request: NewRunRequest): Promise<RunActionResult> {
+  const response = await fetch(`${DASHBOARD_API}${of(factory)}/runs`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  if (response.status === 401) throw new SignedOut("Sign in again to continue.");
+  if (!response.ok) {
+    const { error } = (await response.json().catch(() => ({}))) as Partial<ApiError>;
+    throw new Refused(response.status, error ?? "Could not start the run.");
+  }
+  return (await response.json()) as RunActionResult;
+}
 
 export function followUpUrl(factory: string, threadId: string): string {
   return `${DASHBOARD_API}${of(factory)}/threads/${encodeURIComponent(threadId)}/follow-ups`;

@@ -1,4 +1,4 @@
-/** A factory's chat: its Run Threads, newest first. */
+/** A factory's Run Threads, newest first. */
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 
@@ -8,14 +8,14 @@ import { api } from "@/lib/api";
 import { startTime } from "@/lib/format";
 import { threadPage } from "@/lib/paths";
 
-export const Route = createFileRoute("/_app/factories/$factory/chat")({ component: FactoryChat });
+export const Route = createFileRoute("/_app/factories/$factory/threads")({ component: FactoryThreads });
 
-function FactoryChat() {
+function FactoryThreads() {
   const { factory } = Route.useParams();
   const { data, error } = useQuery({ queryKey: ["threads", factory], queryFn: () => api.threads(factory) });
   return (
     <>
-      <PageHeader factory={factory} title="Chat" />
+      <PageHeader factory={factory} title="Threads" />
       <div className="px-6 py-5">
         {error && <p className="text-sm text-muted-foreground">The threads could not be loaded.</p>}
         {data?.threads.length === 0 && (
@@ -29,8 +29,10 @@ function FactoryChat() {
                   {...threadPage(factory, thread.id)}
                   className="min-w-0 flex-1 truncate font-medium hover:underline"
                 >
-                  {thread.run.issue.title}{" "}
-                  <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+                  {thread.run.issue.title}
+                  {thread.run.kind !== "question" && (
+                    <span className="font-normal text-muted-foreground"> #{thread.run.issue.number}</span>
+                  )}
                 </Link>
                 <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
                 <time dateTime={thread.createdAt} className="shrink-0 text-xs text-muted-foreground">

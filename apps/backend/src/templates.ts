@@ -10,7 +10,7 @@ import type { ResultKind } from "./blueprint.js";
 import type { Config, StageGate, Worker } from "./config.js";
 import type { Run } from "./db.js";
 
-/** What every event carries: the run and the whole loaded definition (one factory folder). An event of no run (RunlessEvent) carries only the definition. */
+/** What every event carries: the run and the whole loaded definition (one factory folder). */
 export interface EventBase {
   run: Run;
   /** factory.yaml settings (e.g. `protectedPaths`, `testCommand`, `targetRepo`, `limit("max_fix_attempts")`, `raw`), workers and automations. */
@@ -116,7 +116,7 @@ export interface EventData {
     scope?: string | undefined;
     scopeOutputs?: Array<string>;
   };
-  "foreman-reply-prompt": { workerPrompt: string };
+  "foreman-reply-prompt": { workerPrompt: string; question: boolean };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
   /**
@@ -132,24 +132,10 @@ export interface EventData {
   "session-recovery-prompt": { transcript: string };
   /** The Grading phase prompt. The v1alpha2 GRADER Worker supplies its own prompt. */
   "grading-prompt": { worker: Worker | undefined };
-  /**
-   * The dashboard chat model's system prompt. A chat belongs to no run: the payload has no `run`.
-   * One chat serves every factory the process runs (`factories`, in definition order); the
-   * definition with `chat: true` (or the only definition) writes its prompt.
-   */
-  "chat-prompt": { factories: ReadonlyArray<Config> };
-  /** What the chat model is told, after its system prompt, in the Run Thread of `run`. */
-  "run-thread-prompt": Record<string, never>;
 }
 
 export type EventName = keyof EventData;
-/** Events that belong to no run. */
-export type RunlessEvent = "chat-prompt";
-/** Events about one run: Config.emit renders them. */
-export type RunEvent = Exclude<EventName, RunlessEvent>;
-/** What a handler of event N receives. */
-export type EventPayload<N extends EventName> = (N extends RunlessEvent ? Omit<EventBase, "run"> : EventBase) &
-  EventData[N];
+export type EventPayload<N extends EventName> = EventBase & EventData[N];
 /** A handler returns the event's text as Markdown (JSX). */
 export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
@@ -177,6 +163,4 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "restart-prompt",
   "session-recovery-prompt",
   "grading-prompt",
-  "chat-prompt",
-  "run-thread-prompt",
 ];

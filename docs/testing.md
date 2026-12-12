@@ -8,8 +8,7 @@ Read this before adding or changing a test, or before choosing how to verify a c
 |---|---|---|---|---|
 | Backend unit and application tests (Vitest, `apps/backend/test/`) | `bun run --cwd apps/backend test` | every PR | the owned code, local `git`, the filesystem | GitHub (`FakeGitHub`), OpenSandbox (`LocalSandboxes`), Claude (`cannedAgent`), Postgres (`MemDb`) |
 | Backend database tests (same files; `dbTest` blocks) | `bun run test` | every PR | the above plus a throwaway Postgres | the same unmanaged services |
-| Dashboard E2E (Playwright, `apps/browser/e2e/`) | `bun run e2e` | every PR | Chromium, the built dashboard, `cmdServe`, Postgres | GitHub (`startGitHubFake`), the chat model (`fakeChatAgent`) |
-| Live chat E2E (`apps/browser/e2e-live/`) | `bun run e2e:live` | before finishing a change to chat, its prompt or the agent SDK | the real Claude model | GitHub |
+| Dashboard E2E (Playwright, `apps/browser/e2e/`) | `bun run e2e` | every PR | Chromium, the built dashboard, `cmdServe`, Postgres | GitHub (`startGitHubFake`), the Harness |
 
 ## Rules
 
@@ -35,6 +34,5 @@ Read this before adding or changing a test, or before choosing how to verify a c
 
 ## Planned
 
-- Contract suites for the rest of `MemDb` against `PgDb`. `apps/backend/test/stakes.test.ts` already runs its stakes behavior against both stores (`describe.each(STORES)`); `engine-db.test.ts` and `chat-store.test.ts` run against `PgDb` only. Extend the `STORES` pattern so step tests cannot pass against a stale in-memory copy.
+- Contract suites for the rest of `MemDb` against `PgDb`. `apps/backend/test/stakes.test.ts` already runs its stakes behavior against both stores (`describe.each(STORES)`); `engine-db.test.ts` runs against `PgDb` only. Extend the `STORES` pattern so step tests cannot pass against a stale in-memory copy.
 - `FakeGitHub` against the `GitHub` adapter. Only the `GitHubApi` type ties them together today; `adapters.test.ts` tests each with its own assertions.
-- `fakeChatAgent` against the real agent's event order. `chat-agent.test.ts` asserts the real agent's events and never imports the fake. `LIVE_CHAT_SCRIPTED=1` runs the live spec on the fake, a manual cross-check outside CI.

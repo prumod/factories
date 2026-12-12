@@ -55,7 +55,8 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
     <section aria-label="Run summary" className="border-b px-6 py-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h2 className="text-lg font-semibold">
-          {run.issue.title} <span className="font-normal text-muted-foreground">#{run.issue.number}</span>
+          {run.issue.title}{" "}
+          {run.kind !== "question" && <span className="font-normal text-muted-foreground">#{run.issue.number}</span>}
         </h2>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <RunLifecycleButtons
@@ -93,24 +94,28 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
             {duration(total)}
           </span>
         </Fact>
-        <Fact label="Fix attempts">{fixAttempts(run.fixAttempts)}</Fact>
-        <Fact label="Links">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <ExternalLink href={run.issue.url} label={`Issue #${run.issue.number}`} icon={CircleDot}>
-              #{run.issue.number}
-            </ExternalLink>
-            {run.branch && (
-              <ExternalLink href={run.branch.url} label={`Branch ${run.branch.name}`} icon={GitBranch}>
-                {run.branch.name}
-              </ExternalLink>
-            )}
-            {run.pr && (
-              <ExternalLink href={run.pr.url} label={`PR #${run.pr.number}`} icon={GitPullRequest}>
-                #{run.pr.number}
-              </ExternalLink>
-            )}
-          </span>
-        </Fact>
+        {run.kind !== "question" && (
+          <>
+            <Fact label="Fix attempts">{fixAttempts(run.fixAttempts)}</Fact>
+            <Fact label="Links">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <ExternalLink href={run.issue.url} label={`Issue #${run.issue.number}`} icon={CircleDot}>
+                  #{run.issue.number}
+                </ExternalLink>
+                {run.branch && (
+                  <ExternalLink href={run.branch.url} label={`Branch ${run.branch.name}`} icon={GitBranch}>
+                    {run.branch.name}
+                  </ExternalLink>
+                )}
+                {run.pr && (
+                  <ExternalLink href={run.pr.url} label={`PR #${run.pr.number}`} icon={GitPullRequest}>
+                    #{run.pr.number}
+                  </ExternalLink>
+                )}
+              </span>
+            </Fact>
+          </>
+        )}
       </dl>
       {run.end?.reason && (
         <p className={cn("mt-4 flex items-start gap-2 rounded-md border border-current/30 px-3 py-2 text-sm", tone)}>

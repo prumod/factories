@@ -25,6 +25,7 @@ import type {
   DeclineRunRequest,
   DeletedStakeHistory,
   FactoryList,
+  NewRunRequest,
   RegisterRepositoryRequest,
   RepositoryList,
   ReplyRunRequest,
@@ -59,9 +60,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import { z } from "zod";
 
 import { listen } from "./api.js";
-import type { RunAction } from "@factory/api/chat";
-import { chatRoutes } from "./chat-routes.js";
-import type { ChatServices } from "./chat-routes.js";
+import type { RunAction } from "@factory/api/run-states";
 import { assignmentFor, GRADE_STATE, RECORD_ROLE } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { Config, Worker } from "./config.js";
@@ -247,8 +246,6 @@ export function dashboardFromDeployment(
 
 /** Where the dashboard's JSON API lives. */
 export const DASHBOARD_API = "/api/dashboard";
-/** Where the chat's routes live: the AG-UI agent endpoint and the history. */
-export const CHAT_API = `${DASHBOARD_API}/chat`;
 /** The SPA's shell: TanStack Start's SPA build writes it next to the assets. */
 const SHELL = "_shell.html";
 /** How long a session lasts. */
@@ -348,7 +345,6 @@ export type DashboardDb = Pick<
   | "stakeGradeHistory"
   | "runThreads"
   | "runThread"
-  | "runThreadById"
   | "runThreadOfRun"
   | "getOrCreateRunThread"
   | "followUps"
@@ -410,8 +406,6 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
 export interface DashboardServices {
   db: DashboardDb & AccessStore;
   actions: RunActions;
-  /** The chat's backend; without it the chat's routes answer 404. Read on every request: the process replaces it when a factory starts (cli.ts). */
-  chat?: ChatServices;
   /** The owner's registry of repositories; without it the registry's routes answer 404. */
   registry?: Registry;
   /** The owner's connect flow for GitHub accounts; without it its routes answer 404. */
@@ -532,13 +526,16 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   }
 
   /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
-  async function act(c: Context, action: () => Promise<RunActionOutcome>) {
+  async function act(c: Context, action: () => Promise<RunActionOutcome>, status: 200 | 201 = 200) {
     try {
       const { run, recorded } = await action();
-      return c.json({
-        run: summary(run, disclosure(run.factory).redact),
-        ...(recorded === undefined ? {} : { recorded }),
-      } satisfies RunActionResult);
+      return c.json(
+        {
+          run: summary(run, disclosure(run.factory).redact),
+          ...(recorded === undefined ? {} : { recorded }),
+        } satisfies RunActionResult,
+        status,
+      );
     } catch (error) {
       if (error instanceof RunActionError) return c.json({ error: error.message }, ACTION_REFUSAL[error.kind]);
       throw error;
@@ -671,7 +668,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.redirect("/signed-out", 303);
   });
 
-  // Every state-changing API route (the operator actions, the chat's history and agent endpoint): a form
+  // Every state-changing API route (including operator actions): a form
   // POST from another site carries the operator's cookie, so csrf() refuses one whose Origin is not ours.
   // A JSON POST from another site needs a CORS preflight, which only this origin passes.
   app.use(`${DASHBOARD_API}/*`, csrf({ origin: settings.publicUrl }));
@@ -755,7 +752,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   app.get(`${DASHBOARD_API}/factories`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     return c.json({
-      factories: settings.factories.map((f) => ({ name: f.name })),
+      factories: settings.factories.map((f) => ({
+        name: f.name,
+        ...(f.definition.blueprint?.format === "0.1" ? { blueprintFormat: "0.1" as const } : {}),
+      })),
       registrations: (await registry?.registered()) ?? [],
     } satisfies FactoryList);
   });
@@ -869,6 +869,21 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ runs: await views.runs() } satisfies RunList);
   });
 
+  const newRunBody = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("task"), issue: z.number().int().positive() }),
+    z.object({ kind: z.literal("question"), text: z.string().trim().min(1).max(MAX_FOLLOW_UP_LENGTH) }),
+  ]) satisfies z.ZodType<NewRunRequest>;
+
+  app.post(`${F}/runs`, async (c) => {
+    const user = await session(c);
+    if (!user) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const parsed = newRunBody.safeParse(await jsonBody(c, {}));
+    if (!parsed.success) return badRequest(c, "Enter an issue number or a question.");
+    return act(c, () => actions.createOperatorRun(factory.name, user.login, parsed.data), 201);
+  });
+
   app.get(`${DASHBOARD_API}/runs/:id`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const run = await views.run(c.req.param("id"));
@@ -900,8 +915,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
   });
 
-  // Operator actions: the chat's approval cards call them once the operator clicks Approve.
-  // The gate actions (route, reply) act on a blueprint gate's wait, whose ID is the stage's: they are not in the chat's approval set.
+  // Gate actions (route, reply) target a blueprint gate's wait by its Stage ID.
   const runActions: Record<RunAction | "route" | "reply", (c: Context, id: string) => Promise<Response>> = {
     approve: async (c, id) => {
       const parsed = approveBodySchema.safeParse(await jsonBody(c));
@@ -1003,29 +1017,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       return act(c, () => invoke(c.req.param("id"), parsed.data.step, parsed.data.stateSeq, parsed.data.revert));
     });
   }
-
-  // The chat: its history and its AG-UI agent endpoint (chat-routes.ts), behind the same sign-in. The routes
-  // follow services.chat: the process builds a new chat when a factory starts, and a request meets the current one.
-  const runThread = async (id: string) => {
-    const thread = await db.runThreadById(id);
-    return (
-      thread && {
-        factory: thread.run.factory,
-        state: thread.run.state,
-        foremanSession:
-          settings.factories.find((factory) => factory.name === thread.run.factory)?.definition.blueprint?.format ===
-          "0.1",
-      }
-    );
-  };
-  let mounted: { chat: ChatServices; routes: { fetch(request: Request): Response | Promise<Response> } } | undefined;
-  app.use(`${CHAT_API}/*`, async (c, next) => {
-    const chat = services.chat;
-    if (!chat) return next();
-    if (mounted?.chat !== chat)
-      mounted = { chat, routes: chatRoutes(CHAT_API, chat, { user: session, runThread, origin: settings.publicUrl }) };
-    return mounted.routes.fetch(c.req.raw);
-  });
 
   app.get(`${F}/threads`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
@@ -1210,6 +1201,13 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   });
   // Paths that are never pages: the shell must not answer them.
   for (const prefix of ["/api", "/auth", "/healthz"]) app.all(`${prefix}/*`, notFound).all(prefix, notFound);
+
+  // Retired pages return 404 before the SPA shell can claim them.
+  app
+    .get("/chat", notFound)
+    .get("/chat/*", notFound)
+    .get("/factories/:factory/chat", notFound)
+    .get("/factories/:factory/chat/*", notFound);
 
   // The browser app: its files, and the shell for every other page (the SPA routes it).
   const { staticDir } = settings;

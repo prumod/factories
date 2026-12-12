@@ -6,6 +6,7 @@ import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "
 import { Zap } from "lucide-react";
 import { useMemo } from "react";
 
+import { NewRunDialog } from "@/components/new-run-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
@@ -46,15 +47,19 @@ const columns = [
           {r.issue.title}
         </Link>
         <div className="flex gap-3 text-xs text-muted-foreground">
-          <a
-            href={r.issue.url}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Issue #${r.issue.number}`}
-            className="hover:text-foreground hover:underline"
-          >
-            #{r.issue.number}
-          </a>
+          {r.kind === "question" ? (
+            <span>Question</span>
+          ) : (
+            <a
+              href={r.issue.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Issue #${r.issue.number}`}
+              className="hover:text-foreground hover:underline"
+            >
+              #{r.issue.number}
+            </a>
+          )}
           {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
           {r.pr && (
             <a
@@ -106,7 +111,7 @@ function Duration({ run }: { run: RunSummary }) {
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter, factory } = Route.useSearch();
-  const { factories } = useFactoryList();
+  const { factories, ofsFactories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
   const runs = useMemo(
@@ -117,7 +122,10 @@ function Runs() {
 
   return (
     <>
-      <PageHeader title="Runs" />
+      <PageHeader
+        title="Runs"
+        action={ofsFactories.length > 0 && <NewRunDialog factories={ofsFactories} selectedFactory={factory} />}
+      />
       <div className="px-6 py-4">
         <select
           aria-label="Filter by factory"

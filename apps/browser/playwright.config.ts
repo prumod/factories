@@ -1,7 +1,6 @@
 /**
  * The dashboard's end-to-end suite: Chromium against the real backend serving the built app.
  * Run it from the repo root with `bun run e2e` (it builds both apps and starts a throwaway Postgres).
- * The chat with the real model is a separate check: playwright.live.config.ts.
  */
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -21,11 +20,7 @@ const SEEDING = [
   "automations.spec.ts",
   "stakes.spec.ts",
   "contrast.spec.ts",
-  "chat-approvals.spec.ts",
-  "chat.spec.ts",
-  "chat-tabs.spec.ts",
   "run-threads.spec.ts",
-  "run-thread-chat.spec.ts",
   "run-threads-attention.spec.ts",
   "run-thread-gates.spec.ts",
   "blueprint-gates.spec.ts",

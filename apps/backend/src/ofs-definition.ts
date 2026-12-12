@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
-import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api/chat";
+import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api/run-states";
 
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, StageGate, WorkerDefaults } from "./config.js";

@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 import { Fragment } from "react";
 
 /** A screen above this one in the header. */
 type Parent =
   | { label: string; to: "/runs" }
-  | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/chat"; params: { factory: string } };
+  | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/threads"; params: { factory: string } };
 
 /** The bar on top of every screen, like the reference dashboard's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
 export function PageHeader({
@@ -13,11 +14,13 @@ export function PageHeader({
   factory,
   parent,
   heading = true,
+  action,
 }: {
   title: string;
   factory?: string;
   parent?: Parent;
   heading?: boolean;
+  action?: ReactNode;
 }) {
   const crumbs = [
     factory && <span className="text-muted-foreground">{factory}</span>,
@@ -40,6 +43,7 @@ export function PageHeader({
         </Fragment>
       ))}
       {heading ? <h1 className="font-semibold">{title}</h1> : <span className="font-semibold">{title}</span>}
+      {action && <div className="ml-auto">{action}</div>}
     </header>
   );
 }

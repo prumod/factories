@@ -25,6 +25,14 @@ import * as agy from "./agy.js";
 import * as claude from "./claude.js";
 import { assignmentFor, isTransitionRole, RECORD_ROLE, SCOPE_START_ROLE } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
+import {
+  FACTORY_MCP_COMMAND,
+  FACTORY_MCP_CONFIG,
+  FACTORY_MCP_DATA,
+  FACTORY_MCP_SERVER,
+  factoryMcpConfig,
+  factoryRunSnapshot,
+} from "./factory-read-tools.js";
 import { DATA_DIR } from "./config.js";
 import type { SandboxSpec, StageGate, Worker } from "./config.js";
 import type {
@@ -709,7 +717,7 @@ export class AgentSandbox {
         "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
     );
     if (r.exitCode !== 0) throw new StepFailure(`could not load inputs into sandbox: ${tail(r.stderr, 400)}`);
-    for (const cmd of this.spec.setup) {
+    for (const cmd of this.run.ticket.source === "question" ? [] : this.spec.setup) {
       // runners/<name>.yaml setupCommands
       r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
       if (r.exitCode !== 0) {
@@ -748,6 +756,54 @@ export class AgentSandbox {
     const output = this.ctx.redactor.text(((await this.fetch(path)) ?? Buffer.alloc(0)).toString("utf8"));
     await this.sh(`rm -f ${path}`);
     return { exitCode: r.exitCode, output };
+  }
+
+  private async withFactoryMcp<T>(turn: (config?: string) => Promise<T>): Promise<T> {
+    const blueprint = this.ctx.cfg.blueprint;
+    if (!this.step.follow_up_id || blueprint?.format !== "0.1" || this.assignment.worker !== blueprint.worker) {
+      return turn();
+    }
+    let config: string | undefined;
+    let agyRegistrationAttempted = false;
+    try {
+      try {
+        if (this.agentBegan()) {
+          // A re-attached turn may still be using its original snapshot.
+          if (await this.fetch(FACTORY_MCP_CONFIG)) config = FACTORY_MCP_CONFIG;
+        } else {
+          await this.putInputs({
+            "factory-read-server.mjs": readFileSync(join(this.ctx.cfg.coreDir, "dist/factory-read-server.mjs"), "utf8"),
+            "factory-runs.json": JSON.stringify(await factoryRunSnapshot(this.ctx)),
+            "factory-mcp.json": JSON.stringify(factoryMcpConfig),
+          });
+          if (this.assignment.provider === "agy") {
+            agyRegistrationAttempted = true;
+            const added = await this.sh(
+              `agy mcp add factory ${FACTORY_MCP_COMMAND} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`,
+              agy.env(),
+            );
+            if (added.exitCode !== 0) throw new Error("agy refused MCP registration");
+          } else {
+            config = FACTORY_MCP_CONFIG;
+          }
+        }
+      } catch (error) {
+        log.warning(`Foreman turn proceeding without factory read tools: ${this.ctx.redactor.text(String(error))}`);
+      }
+      return await turn(config);
+    } finally {
+      await this.clearFactoryMcp(agyRegistrationAttempted);
+    }
+  }
+
+  private async clearFactoryMcp(removeAgyRegistration: boolean): Promise<void> {
+    const results = await Promise.allSettled([
+      ...(removeAgyRegistration ? [this.sh("agy mcp remove factory", agy.env())] : []),
+      this.sh(`rm -f ${FACTORY_MCP_CONFIG} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`),
+    ]);
+    if (results.some((result) => result.status === "rejected" || result.value.exitCode !== 0)) {
+      log.warning("could not completely clean up factory read tools");
+    }
   }
 
   /** Seconds left of the step's state timeout. */
@@ -806,12 +862,15 @@ export class AgentSandbox {
     resume: boolean,
     envs: Record<string, string>,
     restartPrompt: string | undefined,
+    mcpConfig?: string,
   ): Promise<number> {
     const { kind } = this.assignment;
     const latest = this.commands.at(-1);
     const collect = this.attachPending && latest !== undefined;
     this.attachPending = false;
-    let command = collect ? latest : await this.startAgent(prompt, resume, envs, (latest?.turn ?? 0) + 1);
+    let command = collect
+      ? latest
+      : await this.startAgent(prompt, resume, envs, { turn: (latest?.turn ?? 0) + 1, mcpConfig });
     let end = await this.awaitAgent(command, collect ? "after an Orchestrator restart" : "");
     while (end.kind === "dead") {
       if (!this.reattached) throw new StepFailure(`${kind}: the agent's turn ended without an exit code`);
@@ -825,7 +884,11 @@ export class AgentSandbox {
       if (this.remainingS() <= 0) {
         throw new StepFailure(`${kind}: the step's time is spent, so the dead agent is not relaunched`);
       }
-      command = await this.startAgent(this.resultPrompt(restartPrompt), true, envs, command.turn, relaunches + 1);
+      command = await this.startAgent(this.resultPrompt(restartPrompt), true, envs, {
+        turn: command.turn,
+        relaunch: relaunches + 1,
+        mcpConfig,
+      });
       end = await this.awaitAgent(command, "after its relaunch");
     }
     return end.exitCode;
@@ -840,15 +903,14 @@ export class AgentSandbox {
     prompt: string,
     resume: boolean,
     envs: Record<string, string>,
-    turn: number,
-    relaunch = 0,
+    { turn, relaunch = 0, mcpConfig }: { turn: number; relaunch?: number; mcpConfig?: string },
   ): Promise<AgentCommand> {
     const { kind, model, effort } = this.assignment;
     const earlier = this.commands;
     await this.recordCommands([...earlier, { id: null, turn, relaunch }]);
     let id: string;
     try {
-      id = await this.live.startCommand(claude.command(prompt, model, undefined, effort, resume), {
+      id = await this.live.startCommand(claude.command(prompt, model, undefined, effort, resume, mcpConfig), {
         uid: this.uid,
         gid: this.gid,
         envs,
@@ -1055,30 +1117,15 @@ export class AgentSandbox {
     );
   }
 
-  /**
-   * Run the step's agent (Claude Code or `agy`); store the redacted transcript; return a typed StepAgentOutcome.
-   * `prompt` is the step's rendered stage prompt; the core adds the step protocol.
-   * Continuing a session (`--continue`) is enabled automatically when restored from a snapshot or on `round > 1`.
-   * If the Worker submits an Approval request or Question, the sandbox is snapshotted and released here before returning `wait`.
-   */
-  async claude(prompt: string, opts: AgentTurnOptions = {}): Promise<StepAgentOutcome> {
-    const { kind, model, provider } = this.assignment;
-    const role = RECORD_ROLE[kind];
-    const round = opts.round ?? 1;
-    const resume = opts.continueSession ?? (this.restored || this.sessionRestored || round > 1);
-    // Claude's command removes the previous result itself; `agy` removes it here first.
-    if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
-    const timeout = Math.max(300, this.remainingS() - 120);
-    const recovery =
-      this.transcriptRecovery && !resume
-        ? this.ctx.cfg.emit("session-recovery-prompt", this.run, { transcript: SESSION_TRANSCRIPT })
-        : "";
-    const fullPrompt = this.resultPrompt(recovery ? `${recovery}\n\n${prompt}` : prompt);
-
-    let r: CommandResult;
-    let transcriptFile: string;
-    let stderrFile: string;
+  private async runAgentTurn(
+    prompt: string,
+    resume: boolean,
+    restartPrompt: string | undefined,
+    mcpConfig?: string,
+  ): Promise<{ result: CommandResult; transcriptFile: string; stderrFile: string }> {
+    const { kind, model, effort, provider } = this.assignment;
     if (provider === "agy") {
+      const timeout = Math.max(300, this.remainingS() - 120);
       const authPath = this.credentials.agyAuthFile();
       if (!existsSync(authPath)) {
         throw new StepFailure(`agy OAuth token file not found at ${authPath} (set FACTORY_AGY_AUTH_FILE)`);
@@ -1100,7 +1147,8 @@ export class AgentSandbox {
         throw new StepFailure(`${kind}: failed to stage agy auth: ${tail(staged.stderr, 300)}`);
       }
       try {
-        r = await this.sh(agy.command(fullPrompt, model, this.assignment.effort, resume), agy.env(), timeout);
+        const result = await this.sh(agy.command(prompt, model, effort, resume), agy.env(), timeout);
+        return { result, transcriptFile: agy.TRANSCRIPT_FILE, stderrFile: agy.STDERR_FILE };
       } finally {
         await this.sh(
           `rm -f ${claude.shellQuote(agy.SANDBOX_AUTH_STAGE)} "$HOME/${agy.SANDBOX_AUTH_REL}"`,
@@ -1108,18 +1156,42 @@ export class AgentSandbox {
           30,
         ).catch(() => undefined);
       }
-      transcriptFile = agy.TRANSCRIPT_FILE;
-      stderrFile = agy.STDERR_FILE;
-    } else {
-      const gateway = this.credentials.claudeGateway?.();
-      const token = this.credentials.claudeOauthToken() ?? "";
-      if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
-      const exitCode = await this.claudeTurn(fullPrompt, resume, claude.env(token, gateway), opts.restartPrompt);
-      r = { exitCode, stdout: "", stderr: "" };
-      transcriptFile = claude.TRANSCRIPT_FILE;
-      stderrFile = claude.STDERR_FILE;
     }
+    const gateway = this.credentials.claudeGateway?.();
+    const token = this.credentials.claudeOauthToken() ?? "";
+    if (!gateway && !token) throw new StepFailure("CLAUDE_CODE_OAUTH_TOKEN is not set");
+    const exitCode = await this.claudeTurn(prompt, resume, claude.env(token, gateway), restartPrompt, mcpConfig);
+    return {
+      result: { exitCode, stdout: "", stderr: "" },
+      transcriptFile: claude.TRANSCRIPT_FILE,
+      stderrFile: claude.STDERR_FILE,
+    };
+  }
 
+  /**
+   * Run the step's agent (Claude Code or `agy`); store the redacted transcript; return a typed StepAgentOutcome.
+   * `prompt` is the step's rendered stage prompt; the core adds the step protocol.
+   * Continuing a session (`--continue`) is enabled automatically when restored from a snapshot or on `round > 1`.
+   * If the Worker submits an Approval request or Question, the sandbox is snapshotted and released here before returning `wait`.
+   */
+  async claude(prompt: string, opts: AgentTurnOptions = {}): Promise<StepAgentOutcome> {
+    const { kind, provider } = this.assignment;
+    const role = RECORD_ROLE[kind];
+    const round = opts.round ?? 1;
+    const resume = opts.continueSession ?? (this.restored || this.sessionRestored || round > 1);
+    // Claude's command removes the previous result itself; `agy` removes it here first.
+    if (resume && provider === "agy") await this.sh(`rm -f ${claude.RESULT_FILE}`);
+    const recovery =
+      this.transcriptRecovery && !resume
+        ? this.ctx.cfg.emit("session-recovery-prompt", this.run, { transcript: SESSION_TRANSCRIPT })
+        : "";
+    const fullPrompt = this.resultPrompt(recovery ? `${recovery}\n\n${prompt}` : prompt);
+
+    const {
+      result: r,
+      transcriptFile,
+      stderrFile,
+    } = await this.withFactoryMcp((config) => this.runAgentTurn(fullPrompt, resume, opts.restartPrompt, config));
     const transcript = this.ctx.redactor.bytes((await this.fetch(transcriptFile)) ?? Buffer.alloc(0));
     const stderr = this.ctx.redactor.bytes((await this.fetch(stderrFile)) ?? Buffer.alloc(0));
     // Every session of the step goes to one transcript (and one stderr file), in order: the dashboard shows a step's

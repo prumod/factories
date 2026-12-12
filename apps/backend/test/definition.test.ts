@@ -37,6 +37,16 @@ function otherOrg(tmp: string): string {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("definition", () => {
+  test("refuses to load a v1alpha2 definition with the removed chat key", () => {
+    const dir = copyDefinition(tmpPath());
+    const path = join(dir, "factory.yaml");
+    write(path, `${read(path)}\nchat: true\n`);
+
+    expect(() => config.load(dir)).toThrow(
+      "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
+    );
+  });
+
   test("test_states_map_to_workers_by_worker_role", () => {
     const cfg = config.load(ENGINE_DEF);
     const byState: Record<string, string> = {};
@@ -331,15 +341,7 @@ describe("definition: gaps the Python tests do not cover", () => {
 });
 
 describe("templates", () => {
-  test("the chat's system prompt is the core's chat-prompt template, rendered without a run for every factory", () => {
-    const cfg = config.load(copyEngineDefinition());
-    const prompt = cfg.chatPrompt([cfg, config.load(ENGINE_DEF)]);
-    expect(prompt).toContain(cfg.targetRepo);
-    // One line per factory the chat covers.
-    expect(prompt.match(new RegExp(`- \`${cfg.name}\`: issues of ${cfg.targetRepo}`, "g"))).toHaveLength(2);
-  });
-
-  test("the chat runs on the definition's default model", () => {
+  test("the definition exposes its default model", () => {
     expect(config.load(DEF).defaultModel).toBe("claude-sonnet-5-5");
   });
 
@@ -366,8 +368,6 @@ describe("templates", () => {
         "restart-prompt",
         "session-recovery-prompt",
         "grading-prompt",
-        "chat-prompt",
-        "run-thread-prompt",
       ].sort(),
     );
   });

@@ -3,7 +3,7 @@
  * Worker, Runner, Skills and settings of a stage. Every lookup fails closed: a stage, Worker, Runner or Skill the definition does
  * not declare throws, and a value that matches no declared route chooses nothing.
  */
-import { GATE_WAIT_PREFIX } from "@factory/api/chat";
+import { GATE_WAIT_PREFIX } from "@factory/api/run-states";
 
 import type { Blueprint, BlueprintRoute, Config, FlatStage, Harness, StagePrompt, Worker } from "./config.js";
 

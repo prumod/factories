@@ -6,8 +6,8 @@
   "additionalProperties": false,
   "required": ["source", "ref", "repo", "number", "title", "body", "url", "author", "labels", "created_at", "comments"],
   "properties": {
-    "source": {"enum": ["github", "board", "schedule"]},
-    "ref": {"type": "string", "pattern": "^([^/]+/[^#]+#[0-9]+|board:[A-Za-z0-9._-]+|schedule:[A-Za-z0-9._-]+:[0-9]{8}T[0-9]{4}Z)$"},
+    "source": {"enum": ["github", "board", "schedule", "question"]},
+    "ref": {"type": "string", "pattern": "^([^/]+/[^#]+#[0-9]+|board:[A-Za-z0-9._-]+|question:[A-Za-z0-9._-]+|schedule:[A-Za-z0-9._-]+:[0-9]{8}T[0-9]{4}Z)$"},
     "repo": {"type": "string"},
     "repo_id": {"type": "integer", "minimum": 1},
     "number": {"type": "integer", "minimum": 1},

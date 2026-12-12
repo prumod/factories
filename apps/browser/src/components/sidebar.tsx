@@ -5,7 +5,7 @@
  */
 import type { CurrentUser, RegisteredRepository } from "@factory/api";
 import { Link } from "@tanstack/react-router";
-import { Blocks, Inbox, KeyRound, LogOut, SquarePen, Users, Zap } from "lucide-react";
+import { Blocks, Inbox, KeyRound, LogOut, Users, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
@@ -17,7 +17,7 @@ import { useFactoryList } from "@/lib/factories";
 import { cn } from "@/lib/utils";
 
 type FactoryScreen =
-  | "/factories/$factory/chat"
+  | "/factories/$factory/threads"
   | "/factories/$factory/workers"
   | "/factories/$factory/automations"
   | "/factories/$factory/stakes"
@@ -29,13 +29,12 @@ interface Item {
   /** Workspace screens have one; the factory's screens do not (as in the reference dashboard). */
   icon?: LucideIcon;
   /** The route of a built screen. Items without one are shown greyed out and are not links. */
-  to?: "/access" | "/chat" | "/runs" | FactoryScreen;
+  to?: "/access" | "/runs" | FactoryScreen;
   /** Shown only to the deployment owner. */
   ownerOnly?: boolean;
 }
 
 const WORKSPACE: Array<Item> = [
-  { label: "New Chat", icon: SquarePen, to: "/chat" },
   { label: "Inbox", icon: Inbox },
   { label: "Access", icon: Users, to: "/access", ownerOnly: true },
   { label: "Runs", icon: Zap, to: "/runs" },
@@ -44,7 +43,7 @@ const WORKSPACE: Array<Item> = [
 ];
 
 const FACTORY: Array<Item> = [
-  { label: "Chat", to: "/factories/$factory/chat" },
+  { label: "Threads", to: "/factories/$factory/threads" },
   { label: "Workers", to: "/factories/$factory/workers" },
   { label: "Automations", to: "/factories/$factory/automations" },
   { label: "Stakes", to: "/factories/$factory/stakes" },

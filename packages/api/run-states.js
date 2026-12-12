@@ -1,21 +1,4 @@
 /**
- * The dashboard chat's tool contract, shared by the dashboard (apps/browser), the backend
- * (apps/backend/src/chat.ts, chat-routes.ts) and the E2E suite's scripted agent
- * (apps/backend/test/e2e/fake-chat-agent.ts). Names and shapes only: what the tools do, in words
- * the model reads, is the core's chat prompt (core-templates.tsx). Types: chat.d.ts.
- */
-
-/** The chat agent's id in the AG-UI routes: <base>/agent/CHAT_AGENT/run. */
-export const CHAT_AGENT = "factory";
-
-/** The read tools, which run on the server, in an in-process MCP server of this name. */
-export const READ_TOOL_SERVER = "factory";
-/** The read tools' own names, without READ_TOOL_PREFIX. */
-export const READ_TOOL_NAMES = ["list_runs", "get_run", "why_escalated"];
-/** A read tool as a tool call names it: mcp__<server>__<tool>. */
-export const READ_TOOL_PREFIX = `mcp__${READ_TOOL_SERVER}__`;
-
-/**
  * The states each operator action accepts a run in. The engine (apps/backend/src/engine.ts) refuses
  * the action in any other state; the dashboard's card warns before the operator approves it there.
  */
@@ -26,9 +9,6 @@ export const ACTION_STATES = {
   "request-changes": ["AWAIT_PLAN_APPROVAL"],
   retry: ["ESCALATED", "REJECTED"],
 };
-
-/** The request header that names the factory a Run Thread is used through (chat-routes.ts). */
-export const RUN_THREAD_FACTORY_HEADER = "X-Run-Thread-Factory";
 
 /** The state a newly created run enters while waiting for an execution slot. */
 export const QUEUED_STATE = "RECEIVED";
@@ -42,9 +22,6 @@ export const CORE_PHASES = ["GRADE", "OPEN_PR"];
  * until the person responds (ADR 0002).
  */
 export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "AWAIT_ANSWER", "AWAIT_APPROVAL", "AWAIT_GATE"];
-
-/** Alias for FIXED_WAIT_STATES: fixed wait states that lock Run Thread chat. */
-export const RUN_THREAD_GATES = FIXED_WAIT_STATES;
 
 /** The prefix of a blueprint gate's wait state: `gate:` and the gate's Stage ID (apps/backend/src/blueprint.ts gateWaitOf). */
 export const GATE_WAIT_PREFIX = "gate:";
@@ -74,9 +51,6 @@ export const isFixedWait = (state) => FIXED_WAIT_STATES.includes(state);
 
 /** Whether a run state is a wait state (fixed wait or blueprint gate `gate:<stage>`). */
 export const isWaitState = (state) => isFixedWait(state) || isGateWait(state);
-
-/** Whether a run state is a gate's wait: one of RUN_THREAD_GATES, or a blueprint gate's `gate:<stage>`. */
-export const isRunThreadGate = isWaitState;
 
 /** Whether a run state is a resumable state (STOPPED or ESCALATED). */
 export const isResumableState = (state) => RESUMABLE_STATES.includes(state);
@@ -187,51 +161,3 @@ export const canContinueRun = (state, resumeState) =>
 
 /** Whether Cancel is allowed in this run state: any state that is not permanently terminal. */
 export const canCancelRunState = (state) => !isPermanentTerminalState(state);
-
-/**
- * The action tools, which the browser declares and runs after the operator approves: each one's
- * dashboard action (POST /api/dashboard/runs/:id/<action>) and parameters (JSON Schema).
- */
-export const ACTION_TOOLS = {
-  answer_run: {
-    action: "answer",
-    pinsStateSeq: true,
-    parameters: {
-      type: "object",
-      properties: { run_id: { type: "string" }, answer: { type: "string" } },
-      required: ["run_id", "answer"],
-    },
-  },
-  approve_run: {
-    action: "approve",
-    pinsStateSeq: true,
-    parameters: { type: "object", properties: { run_id: { type: "string" } }, required: ["run_id"] },
-  },
-  decline_run: {
-    action: "decline",
-    pinsStateSeq: true,
-    parameters: {
-      type: "object",
-      properties: { run_id: { type: "string" }, note: { type: "string" } },
-      required: ["run_id", "note"],
-    },
-  },
-  request_changes_run: {
-    action: "request-changes",
-    pinsStateSeq: true,
-    parameters: {
-      type: "object",
-      properties: { run_id: { type: "string" }, feedback: { type: "string" } },
-      required: ["run_id", "feedback"],
-    },
-  },
-  retry_run: {
-    action: "retry",
-    pinsStateSeq: false,
-    parameters: {
-      type: "object",
-      properties: { run_id: { type: "string" }, note: { type: "string" } },
-      required: ["run_id"],
-    },
-  },
-};

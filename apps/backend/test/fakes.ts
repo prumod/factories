@@ -3,7 +3,7 @@
  * (commands run in a local directory that stands in for the sandbox's root), Claude Code (a
  * callback that writes the result file), and a git remote on disk.
  */
-import { isTerminalState } from "@factory/api/chat";
+import { isTerminalState } from "@factory/api/run-states";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";

@@ -6,7 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACTION_STATES } from "@factory/api/chat";
+import { ACTION_STATES } from "@factory/api/run-states";
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -392,8 +392,6 @@ describe("store", () => {
     for (const c of cols) (byTable[c.table_name] ??= []).push(c.column_name);
     expect(Object.keys(byTable).sort()).toEqual([
       "access_requests",
-      "chat_messages",
-      "chat_session_bindings",
       "code_host_connections",
       "connection_drafts",
       "downtime",

@@ -29,8 +29,6 @@ import * as config from "./config.js";
 import { NoDefinitionsError } from "./config.js";
 import type { Config } from "./config.js";
 import type { EngineCtx, SandboxClient, StepCtx } from "./ctx.js";
-import { chatFromDeployment, chatServices } from "./chat.js";
-import type { ChatServices } from "./chat-routes.js";
 import { connectOnDemand, createConnector } from "./connections.js";
 import { dashboardFromDeployment, serveDashboard } from "./dashboard.js";
 import type { DashboardServices, DashboardSettings } from "./dashboard.js";
@@ -142,11 +140,6 @@ export interface Services {
   board?(): BoardHandle;
   /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfgs: Array<Config>): DashboardSettings | { missing: Array<string> };
-  /**
-   * The dashboard's chat (chat.ts): one for every factory, on the first factory's model and chat
-   * prompt; or the names of the deployment settings it lacks. A test backend swaps in a fake agent.
-   */
-  chat(cfgs: Array<Config>, dashboard: DashboardSettings, db: Db): ChatServices | { missing: Array<string> };
   /** Start the health check (port 8080, internal); resolves when it listens. */
   api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
   /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
@@ -172,7 +165,6 @@ export const realServices: Services = {
   notifier: (url) => new SlackNotifier(url),
   board: () => createBoardClient(),
   dashboard: (cfgs) => dashboardFromDeployment(cfgs, { env: process.env }),
-  chat: (cfgs, dashboard, db) => chatServices(cfgs, dashboard, db),
   api: (db, ready) => serveApi(db, ready),
   dashboardServer: (settings, services) => serveDashboard(settings, services),
 };
@@ -187,21 +179,6 @@ export const processIo: Io = {
   err: (t) => void process.stderr.write(t),
 };
 
-/**
- * What a start derives from the definitions `cfgs` beyond the engines: the dashboard's settings and,
- * when the deployment sets them, the chat's system prompt, which renders a template that validation
- * does not type-check. Startup, first boot and the poller's build all call this, so a folder is
- * accepted only if a start can build everything from it. It throws when the definitions cannot
- * build them. It has no side effects: building the chat itself (svc.chat) also creates its config
- * dir and sets environment variables, so a poll checks only the prompt, which that build renders.
- */
-function deriveStart(svc: Services, cfgs: Array<Config>): DashboardSettings | { missing: Array<string> } {
-  const dashboard = svc.dashboard(cfgs);
-  // No factory yet (a deployment that starts with nothing registered): no chat to derive.
-  if (!("missing" in dashboard) && cfgs.length > 0) chatFromDeployment(cfgs, process.env, dashboard.dataDir);
-  return dashboard;
-}
-
 /** The config of a fetched folder that holds one factory. */
 function loadOne(svc: Services, from: FetchedDefinitions): Config {
   const cfgs = svc.configs([from]);
@@ -209,12 +186,10 @@ function loadOne(svc: Services, from: FetchedDefinitions): Config {
   return cfgs[0]!;
 }
 
-/** Why `cfg` cannot join the factories that `running` holds by name or by chat role: a newcomer never takes either from a running factory. Null when it can. */
+/** Why `cfg` cannot join the factories that `running` holds by name. Null when it can. */
 export function clash(running: ReadonlyArray<Config>, cfg: Config): string | null {
   if (running.some((c) => c.name === cfg.name))
     return `the factory name ${cfg.name} is already used by a running factory`;
-  const chatting = running.find((c) => c.chat);
-  if (cfg.chat && chatting) return `chat: true is already set by the running factory ${chatting.name}`;
   return null;
 }
 
@@ -234,7 +209,7 @@ function startingConfigs(
     if (!noneIsFine || !(error instanceof NoDefinitionsError)) throw error;
     cfgs = [];
   }
-  return { cfgs, dashboard: deriveStart(svc, cfgs) };
+  return { cfgs, dashboard: svc.dashboard(cfgs) };
 }
 
 /** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
@@ -468,7 +443,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               const clashing = clash(live, cfg);
               if (clashing !== null) return clashing;
               try {
-                deriveStart(svc, [...live, cfg]);
+                svc.dashboard([...live, cfg]);
                 return null;
               } catch (error) {
                 return errorMessage(error);
@@ -490,32 +465,21 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
                 const others = live.filter((c) => c !== cfg);
                 const clashing = clash(others, next);
                 if (clashing !== null) throw new Error(clashing);
-                deriveStart(svc, [...others, next]);
+                svc.dashboard([...others, next]);
               });
             },
           },
         });
         services.registry = createRegistry({ db, app, states: () => poller!.states, afterRegister: poller.sync });
       } else log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
-      /** The dashboard's factory list and the chat's settings, derived again from the factories that run. */
+      /** Refresh the dashboard's factory list from the running engines. */
       function refreshDashboard(): void {
         if ("missing" in dashboard) return;
         const next = svc.dashboard(live);
         if ("missing" in next) return;
         dashboard.factories.splice(0, dashboard.factories.length, ...next.factories);
-        const chat = svc.chat(live, dashboard, db);
-        if ("missing" in chat) delete services.chat;
-        else services.chat = chat;
       }
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
-      else {
-        if (live.length === 0) log.info("dashboard chat off: no factory runs yet");
-        else {
-          const chat = svc.chat(live, dashboard, db);
-          if ("missing" in chat) log.warning(`dashboard chat off: missing ${chat.missing.join(", ")}`);
-          else services.chat = chat;
-        }
-      }
       for (const engine of engines) await engine.recover();
       // The dashboard listens once recovery has run, so an operator action (Answer, Approve, ...) cannot start a step beside a
       // re-attached one. An action goes to the engine of the run's factory.

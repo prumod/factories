@@ -82,18 +82,18 @@ async function threadOf(page: Page, runId: string): Promise<string> {
 const milestones = (page: Page) => page.getByRole("list", { name: "Run milestones" }).getByRole("listitem");
 const prompt = (page: Page) => page.getByRole("region", { name: "Prompt" });
 
-test("a run that asks for information gets a thread with its milestones and questions, in its factory's chat", async ({
+test("a run that asks for information gets a thread with its milestones and questions, in its factory's thread list", async ({
   page,
 }) => {
   const id = await seed.add(needsInfoRun(301, "Which endpoint?"));
   await signIn(page, "/runs");
   const threadId = await threadOf(page, id);
 
-  await page.goto(`/factories/${FACTORY_NAME}/chat`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads`);
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Which endpoint\?/]);
   await page.getByRole("link", { name: /Which endpoint\?/ }).click();
 
-  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/chat/${threadId}`);
+  await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/threads/${threadId}`);
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → NEEDS_INFO.*unclear/]);
   await expect(prompt(page)).toContainText("Which endpoint should it use?");
   await expect(prompt(page)).toContainText("[REDACTED]");
@@ -114,7 +114,7 @@ test("a run that waits for plan approval gets a thread with its plan", async ({ 
   await signIn(page, "/runs");
   const threadId = await threadOf(page, id);
 
-  await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${threadId}`);
   await expect(milestones(page)).toHaveText([
     /^RECEIVED/,
     /^RECEIVED → plan/,
@@ -140,7 +140,7 @@ test("an escalated run gets a thread with the reason it escalated", async ({ pag
   await signIn(page, "/runs");
   const threadId = await threadOf(page, id);
 
-  await page.goto(`/factories/${FACTORY_NAME}/chat/${threadId}`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${threadId}`);
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → ESCALATED/]);
   await expect(prompt(page)).toContainText("VERIFY step failed: [REDACTED] expired");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
@@ -163,7 +163,7 @@ test("runs that move on without a person get no thread", async ({ page }) => {
     { factory: FACTORY_NAME, runId: working },
   );
   expect(lookup.thread).toBeNull();
-  await page.goto(`/factories/${FACTORY_NAME}/chat`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads`);
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveText([/Needs an answer/]);
   await page.goto(`/runs/${working}`);
   await expect(page.getByRole("button", { name: "Create Thread" })).toBeVisible();
@@ -185,7 +185,7 @@ test("a run that already has a thread shows its next gate in that thread, withou
   });
   await signIn(page, `/runs/${id}`);
   await page.getByRole("button", { name: "Create Thread" }).click();
-  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]+$/);
+  await expect(page).toHaveURL(/\/threads\/[A-Za-z0-9_-]+$/);
   const threadUrl = page.url();
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/]);
   await expect(prompt(page)).toHaveCount(0);
@@ -196,7 +196,7 @@ test("a run that already has a thread shows its next gate in that thread, withou
     timeout: 30_000,
   });
   await expect(prompt(page)).toContainText("Which endpoint should it use?");
-  await page.goto(`/factories/${FACTORY_NAME}/chat`);
+  await page.goto(`/factories/${FACTORY_NAME}/threads`);
   await expect(page.getByRole("list", { name: "Run Threads" }).getByRole("listitem")).toHaveCount(1);
   await page.goto(threadUrl);
   await expect(prompt(page)).toContainText("Which endpoint should it use?");

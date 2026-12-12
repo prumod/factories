@@ -3,7 +3,7 @@
  *
  * factory.yaml, workers/<name>/worker.md, stages/<name>.md, automations/<name>/automation.md,
  * runners/<name>.yaml, skills/<name>/SKILL.md, policies/, and optional stakes/.
- * Code host messages, PR bodies, dashboard chat prompt, and Run Thread scoping prompt
+ * Code host messages, PR bodies, and Worker prompts
  * are owned by the core (src/core-templates.tsx). The definition is the only input
  * that carries organization or person data; nothing here overrides it.
  */
@@ -25,7 +25,7 @@ import { render } from "./template.js";
 import { loadStakes } from "./stakes.js";
 import type { Stake } from "./stakes.js";
 import { coreHandlers } from "./core-templates.js";
-import type { EventData, RunEvent } from "./templates.js";
+import type { EventData, EventName } from "./templates.js";
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {
@@ -508,7 +508,7 @@ export class Config {
   }
 
   /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
-  routingLabels(automation: string): Array<string> {
+  routingLabels(automation: string | null): Array<string> {
     return [
       ...new Set(
         this.githubTriggers()
@@ -519,17 +519,10 @@ export class Config {
   }
 
   /** Emit `event` for `run` with its data; returns the text its handler renders. */
-  emit<N extends RunEvent>(event: N, run: Run, data: EventData[N]): string {
+  emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
     if (handler === undefined) throw new Error(`no handler for event "${event}"`);
     return render(() => handler({ run, factory: this, ...data }));
-  }
-
-  /** The dashboard chat model's system prompt for a chat over `factories`: the chat-prompt event, which belongs to no run. */
-  chatPrompt(factories: ReadonlyArray<Config>): string {
-    const handler = this.handlers.get("chat-prompt");
-    if (handler === undefined) throw new Error(`no handler for event "chat-prompt"`);
-    return render(() => handler({ factory: this, factories }));
   }
 
   /** `workerDefaults` in factory.yaml: what a worker (or a stage with none) takes where it sets nothing itself. */
@@ -693,11 +686,6 @@ export class Config {
 
   get waitForChecks(): boolean {
     return truthy(this.raw.wait_for_ci_checks ?? true);
-  }
-
-  /** True when this definition supplies the dashboard chat's model and system prompt. */
-  get chat(): boolean {
-    return this.raw.chat === true;
   }
 
   /**
@@ -984,13 +972,22 @@ function loadLegacyDefinition(cfg: Config): void {
   }
 }
 
+export function removedDashboardChatProblem(doc: Dict | null): string | null {
+  return doc?.schemaVersion === "v1alpha2" && Object.hasOwn(doc, "chat")
+    ? "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml."
+    : null;
+}
+
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
-  const text = read(join(root, "factory.yaml"));
+  const path = join(root, "factory.yaml");
+  const text = read(path);
   const doc = loadYaml(text) as Dict;
+  const chatProblem = removedDashboardChatProblem(doc);
+  if (chatProblem !== null) throw new Error(`${path}: ${chatProblem}`);
   const ofs = doc?.schemaVersion === "0.1" ? readOfsDefinition(root, coreDir, text) : null;
   if (!ofs && doc?.schemaVersion !== "v1alpha2") {
-    throw new Error(`${join(root, "factory.yaml")}: schemaVersion must be "0.1" or "v1alpha2"`);
+    throw new Error(`${path}: schemaVersion must be "0.1" or "v1alpha2"`);
   }
   const raw = ofs
     ? {

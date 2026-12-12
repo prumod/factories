@@ -25,7 +25,14 @@ export function shellQuote(s: string): string {
  * continues the sandbox's last session. It removes the previous result file, then replaces its shell with Claude (`exec`),
  * so the command's status is Claude's own: its exit code, or the signal that killed it.
  */
-export function command(prompt: string, model: string, maxTurns = 80, effort?: string, resume = false): string {
+export function command(
+  prompt: string,
+  model: string,
+  maxTurns = 80,
+  effort?: string,
+  resume = false,
+  mcpConfig?: string,
+): string {
   const args = [
     "claude",
     "-p",
@@ -33,6 +40,7 @@ export function command(prompt: string, model: string, maxTurns = 80, effort?: s
     prompt,
     ...(model === "" ? [] : ["--model", model]),
     ...(effort ? ["--effort", effort] : []),
+    ...(mcpConfig ? ["--mcp-config", mcpConfig] : []),
     "--output-format",
     "stream-json",
     "--verbose",

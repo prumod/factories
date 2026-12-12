@@ -6,7 +6,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { RunActionDecision } from "@/components/assistant-ui/run-actions";
+import { RunActionDecision } from "@/components/run-action-decision";
 import { followUpUrl, postFollowUp } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 

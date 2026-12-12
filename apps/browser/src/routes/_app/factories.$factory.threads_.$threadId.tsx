@@ -1,21 +1,19 @@
-/** A Run Thread inside its factory's chat: its Foreman conversation with the run's milestones between the messages, or an Events-only log. */
+/** A Run Thread with milestones, Foreman messages, and controls for open waits. */
 import type { RunMilestone, RunThreadDetail } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 
-import { ChatConversation } from "@/components/assistant-ui/conversation";
 import { ForemanComposer, ForemanMessage, ForemanProposal } from "@/components/foreman-conversation";
 import { PageHeader } from "@/components/page-header";
 import { RunStateBadge } from "@/components/run-state";
 import { isGatePrompt, RunThreadGate } from "@/components/run-thread-gate";
 import { RunThreadPromptCard } from "@/components/run-thread-prompt";
 import { api, NotFound } from "@/lib/api";
-import { useFactoryList } from "@/lib/factories";
 import { startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
 
-export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
+export const Route = createFileRoute("/_app/factories/$factory/threads_/$threadId")({ component: RunThreadPage });
 
 function milestoneText(milestone: RunMilestone) {
   switch (milestone.kind) {
@@ -73,8 +71,8 @@ function EventLine({ milestone }: { milestone: RunMilestone }) {
 function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
   return (
     <ol aria-label="Run milestones">
-      {milestones.map((m, i) => (
-        <Divider key={`${m.kind}-${m.at}-${i}`} milestone={m} />
+      {milestones.map((milestone, index) => (
+        <Divider key={`${milestone.kind}-${milestone.at}-${index}`} milestone={milestone} />
       ))}
     </ol>
   );
@@ -124,14 +122,14 @@ function ForemanConversation({
         ),
       },
     ]),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  ].sort((first, second) => Date.parse(first.at) - Date.parse(second.at));
 
   return (
     <>
       <ol aria-label="Run milestones and conversation" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {entries.map(({ node }) => node)}
       </ol>
-      {gate ?? <ForemanComposer thread={thread} />}
+      {gate ?? ((thread.run.kind !== "question" || thread.run.state === "DONE") && <ForemanComposer thread={thread} />)}
     </>
   );
 }
@@ -144,11 +142,6 @@ function RunThreadPage() {
     refetchInterval: 5000,
   });
   const [eventsOnly, setEventsOnly] = useState(false);
-  const { factories } = useFactoryList();
-  const renderMilestones = useCallback(
-    (milestones: ReadonlyArray<RunMilestone>) => <Dividers milestones={milestones} />,
-    [],
-  );
   const gate =
     thread && isGatePrompt(thread.prompt) ? (
       <RunThreadGate
@@ -166,8 +159,8 @@ function RunThreadPage() {
     <div className="flex h-full flex-col">
       <PageHeader
         factory={factory}
-        parent={{ label: "Chat", to: "/factories/$factory/chat", params: { factory } }}
-        title={thread ? `#${thread.run.issue.number}` : "Thread"}
+        parent={{ label: "Threads", to: "/factories/$factory/threads", params: { factory } }}
+        title={thread?.run.kind === "question" ? "Question" : thread ? `#${thread.run.issue.number}` : "Thread"}
         heading={false}
       />
       {error && (
@@ -180,7 +173,9 @@ function RunThreadPage() {
           <div className="flex items-start justify-between gap-4">
             <h1 className="text-lg font-semibold">
               {thread.run.issue.title}{" "}
-              <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+              {thread.run.kind !== "question" && (
+                <span className="font-normal text-muted-foreground">#{thread.run.issue.number}</span>
+              )}
             </h1>
             <RunStateBadge stateClass={thread.run.stateClass} state={thread.run.state} />
           </div>
@@ -206,29 +201,23 @@ function RunThreadPage() {
       )}
       {thread && eventsOnly && (
         <ol aria-label="Run events" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          {thread.milestones.map((m, i) => (
-            <EventLine key={`${m.kind}-${m.at}-${i}`} milestone={m} />
+          {thread.milestones.map((milestone, index) => (
+            <EventLine key={`${milestone.kind}-${milestone.at}-${index}`} milestone={milestone} />
           ))}
         </ol>
       )}
-      {/* Hidden, not unmounted: a reply that is streaming and the operator's draft outlive the toggle. */}
-      {thread && (
+      {/* Hidden, not unmounted: The operator's draft outlives the toggle. */}
+      {thread && (thread.conversation || !eventsOnly) && (
         <div className={eventsOnly ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
           {thread.conversation ? (
-            <ForemanConversation thread={thread} conversation={thread.conversation} gate={gate} />
+            <ForemanConversation key={thread.id} thread={thread} conversation={thread.conversation} gate={gate} />
           ) : (
-            <ChatConversation
-              threadId={thread.id}
-              factories={factories}
-              runThread={{
-                factory,
-                runId: thread.runId,
-                issue: thread.run.issue.number,
-                milestones: thread.milestones,
-                renderMilestones,
-                ...(gate ? { closed: "This run is waiting at a gate.", gate } : {}),
-              }}
-            />
+            <>
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+                <Dividers milestones={thread.milestones} />
+              </div>
+              {gate}
+            </>
           )}
         </div>
       )}

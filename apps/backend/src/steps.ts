@@ -5,7 +5,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isTerminalState, QUEUED_STATE } from "@factory/api/chat";
+import { isTerminalState, QUEUED_STATE } from "@factory/api/run-states";
 
 import { withOperatorComments } from "./adapters/intake.js";
 import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./blueprint.js";
@@ -318,7 +318,8 @@ async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntr
   const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
   if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
   const foreman = ctx.cfg.workers.get(ctx.cfg.blueprint!.worker!)!;
-  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt });
+  const question = run.ticket.source === "question";
+  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt, question });
   return AgentSandbox.use(
     ctx,
     run,
@@ -354,7 +355,8 @@ async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntr
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
       if (turn.kind !== "result") throw new StepFailure("a Foreman follow-up must return a reply");
       const discarded = await restoreFollowUpRepo(sandbox, digest);
-      return discarded ? { ...turn.result, repo_changes_discarded: true } : turn.result;
+      const result = question ? { skill: "followup", reply: turn.result.reply } : turn.result;
+      return discarded ? { ...result, repo_changes_discarded: true } : result;
     },
     entry,
   );
@@ -1029,7 +1031,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   });
   // The PR carries the routing label(s) that started the run: the issue's labels that are in
   // the automation's `labels` filter (adding a label the PR already has is a no-op).
-  const filterLabels = ctx.cfg.routingLabels(run.automation!);
+  const filterLabels = ctx.cfg.routingLabels(run.automation);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0)
     await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });

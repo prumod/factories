@@ -346,15 +346,6 @@ export class Seed {
     return rows.map((r) => r.value.body);
   }
 
-  /** How many chat messages are stored for a thread, under any login's history key. */
-  async chatMessageCount(threadId: string): Promise<number> {
-    const row = await this.db.one<{ n: number }>(
-      "SELECT count(*)::int AS n FROM chat_messages WHERE thread_id LIKE '%:' || $1",
-      threadId,
-    );
-    return row!.n;
-  }
-
   /** A raw thread row, past the app's get-or-create: what the database's own constraints must refuse. */
   async bindThread(id: string, factory: string, runId: string): Promise<void> {
     await this.db.q("INSERT INTO run_threads (id, factory, run_id) VALUES ($1, $2, $3)", id, factory, runId);

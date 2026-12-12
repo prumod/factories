@@ -2,7 +2,7 @@
  * The registry poller: on the definitions poll interval it reads the registrations, fetches and validates
  * each repository's factory folder on its default branch (definition-source.ts) and has the process start
  * a valid factory's engine, in the running process. Nothing else stops and no step in progress is
- * interrupted. A new factory that clashes with a running one by name, or by `chat: true`, is refused and
+ * interrupted. A new factory that clashes with a running one by name is refused and
  * the running factory keeps both. Registrations are read oldest first, so registration order decides.
  * The poller only decides and remembers what it found of each repository; the process starts the engine.
  */

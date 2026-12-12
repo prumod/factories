@@ -108,7 +108,7 @@ const PROMPT_EVENTS = [
   "session-recovery-prompt",
   "grading-prompt",
 ] as const;
-type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number] | "chat-prompt">;
+type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
 const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   deliverable: [
     { deliverable: "A CSV button.", verification: "Click it." },
@@ -132,7 +132,6 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
-  "run-thread-prompt": [{}],
   "pr-body": [
     prData,
     { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" },
@@ -164,7 +163,10 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
     [cfg, { stage: null, workerPrompt: "Drive the run." }],
     [cfg, { stage: "verify", workerPrompt: "Drive the run." }],
   ],
-  "foreman-reply-prompt": [[cfg, { workerPrompt: "Drive the run." }]],
+  "foreman-reply-prompt": [
+    [cfg, { workerPrompt: "Drive the run.", question: false }],
+    [cfg, { workerPrompt: "Drive the run.", question: true }],
+  ],
   "stage-prompt": [
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("plan") }],
@@ -215,8 +217,6 @@ for (const [event, list] of Object.entries(PROMPT_DATA)) {
       (TEMPLATES[`${event} #${i + 1}`] = (run) => handler(event as EventName)({ run, factory, ...data })),
   );
 }
-// The chat prompt belongs to no run: every kind of run renders the same text.
-TEMPLATES["chat-prompt #1"] = () => handler("chat-prompt")({ factory: cfg, factories: [cfg, bare] });
 
 const PROBLEMS: Array<[string, RegExp]> = [
   ["a leaked JavaScript value", /\b(undefined|null|NaN)\b|\[object Object\]/],

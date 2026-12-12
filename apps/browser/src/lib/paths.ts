@@ -10,10 +10,10 @@ export function workerPage(
   return { to: "/factories/$factory/workers/$name", params: { factory, name } };
 }
 
-/** Where a Run Thread lives: inside its factory's chat. */
+/** Where a factory's Run Thread lives. */
 export function threadPage(
   factory: string,
   threadId: string,
-): { to: "/factories/$factory/chat/$threadId"; params: { factory: string; threadId: string } } {
-  return { to: "/factories/$factory/chat/$threadId", params: { factory, threadId } };
+): { to: "/factories/$factory/threads/$threadId"; params: { factory: string; threadId: string } } {
+  return { to: "/factories/$factory/threads/$threadId", params: { factory, threadId } };
 }
