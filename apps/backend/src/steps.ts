@@ -144,7 +144,12 @@ export function stageContext(
 function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageContext): string {
   const reply = sb.restored ? waitReplyOf(run.feedback) : null;
   if (reply === null) return ctx.cfg.emit("stage-prompt", run, { stage });
-  return ctx.cfg.emit("wait-reply-prompt", run, { stage, request: reply.request, reply: reply.reply });
+  return ctx.cfg.emit("wait-reply-prompt", run, {
+    stage,
+    request: reply.request,
+    reply: reply.reply,
+    ...(reply.gate ? { gate: reply.gate.name } : {}),
+  });
 }
 
 /** What a step's agent is told when it died inside a re-attached sandbox and is relaunched with its session continued. */
@@ -193,7 +198,8 @@ async function doRead(
       if (await sb.needsInputs())
         await sb.loadInputs(ws, { "ticket.json": await ticket(ctx, run), ...(await extra(run)) });
       const stage = stageContext(ctx, sb.assignment);
-      const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
+      const result = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
+      const turn = result.kind === "wait" ? result : ((await sb.completionGate(result.result)) ?? result);
       return turn.kind === "wait" ? waitStepOutcome(turn.wait, turn.snapshotId) : turn.result;
     },
     entry,
@@ -229,11 +235,9 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
     ? stage?.scopeStart?.routes
     : (stage?.routes ?? ctx.cfg.startTransitions(run.automation));
   if (!routes) throw new StepFailure("the Scope declares no start Transitions");
-  const outputs = starting
-    ? null
-    : run.scope_handoff?.stage === stage.id
-      ? run.scope_handoff.outputs
-      : readStageOutputs((await completedStageStep(ctx.db, step)).outcome!);
+  const handoff = !starting && run.scope_handoff?.stage === stage.id ? run.scope_handoff : undefined;
+  const finished = starting || handoff ? undefined : (await completedStageStep(ctx.db, step)).outcome!;
+  const outputs = finished ? readStageOutputs(finished) : (handoff?.outputs ?? null);
   const assignment = assignmentFor(ctx.cfg, step.state, step.role);
   const workerPrompt = ctx.cfg.workers.get(assignment.worker!)?.prompt ?? "";
   const prompt = ctx.cfg.emit("transition-prompt", run, {
@@ -252,7 +256,12 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
         await workspace.checkout(run.head_sha ?? (await freshBase(workspace)));
         await sandbox.loadInputs(workspace, {
           "ticket.json": await ticket(ctx, run),
-          "transition.json": { stage: starting ? "start" : stage.id, outputs, routes },
+          "transition.json": {
+            stage: starting ? "start" : stage.id,
+            outputs,
+            ...(finished?.gates ? { gates: finished.gates } : {}),
+            routes,
+          },
         });
       }
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
@@ -487,6 +496,8 @@ export async function runImplement(
         doneCheck = { command: check, rounds, failing };
       }
 
+      const gate = await sb.completionGate(implement);
+      if (gate) return gate;
       const commitResult = await sb.sh(COMMIT_AND_BUNDLE, {
         STEP_COMMIT_MESSAGE: cut(implement.commit_message, 500),
         STEP_START_SHA: start,
@@ -644,6 +655,8 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
       // A check whose code was missing runs now, after the agent's turn has ended: the verdict never drops a check.
       if (ctx.cfg.testCommand && testExit === null) testExit = await runTestCommand(sb, ctx.cfg.testCommand);
       if (check !== null && checkExit === null) checkExit = (await sb.doneCheck(check)).exitCode;
+      const gate = await sb.completionGate(turn.result);
+      if (gate) return gate;
       const verdict = turn.result;
       const files = new Map<string, string>([
         ["test-command-output.txt", "/workspace/.factory/evidence/test-command-output.txt"],
@@ -1106,7 +1119,11 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       ...sandboxEntry(run, step),
       sessionSnapshot,
     });
-    if (!transition) outcome = await recordChildRun(ctx, run, step, outcome);
+    if (!transition) {
+      const reply = waitReplyOf(run.feedback);
+      if (reply?.stage === step.state && reply.gates) outcome = { ...outcome, gates: reply.gates };
+      outcome = await recordChildRun(ctx, run, step, outcome);
+    }
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
     const snapshot = sessionSnapshot.id;
     if (

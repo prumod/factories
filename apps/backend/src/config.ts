@@ -71,6 +71,7 @@ const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
   AWAIT_APPROVAL: 7 * 24 * 60,
   AWAIT_ANSWER: 7 * 24 * 60,
+  AWAIT_GATE: 7 * 24 * 60,
 };
 
 /** yaml.safe_load: duplicate keys are allowed (the last wins), as in PyYAML. */
@@ -177,6 +178,13 @@ export interface BlueprintRoute {
   label?: string;
 }
 
+export interface StageGate {
+  name: string;
+  when?: string;
+  prompt: string;
+  outputs: string;
+}
+
 export interface FlatStage {
   id: string;
   leafId: string;
@@ -195,6 +203,7 @@ export interface FlatStage {
   reworkLimit: number | null;
   unconditionalTransition?: boolean;
   scopeStart?: { routes: Array<BlueprintRoute>; unconditional: boolean };
+  gates?: Array<StageGate>;
   routes: Array<BlueprintRoute>;
 }
 

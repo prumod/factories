@@ -38,10 +38,10 @@ export const CORE_PHASES = ["GRADE", "OPEN_PR"];
 
 /**
  * The fixed states in which a run waits on a person: a Run Thread's messages do not go to the Foreman there. AWAIT_ANSWER
- * and AWAIT_APPROVAL are mid-Stage waits: a Worker's Question or Approval request, with the sandbox snapshotted and released
+ * AWAIT_APPROVAL, and AWAIT_GATE are mid-Stage waits, with the sandbox snapshotted and released
  * until the person responds (ADR 0002).
  */
-export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "AWAIT_ANSWER", "AWAIT_APPROVAL"];
+export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "AWAIT_ANSWER", "AWAIT_APPROVAL", "AWAIT_GATE"];
 
 /** Alias for FIXED_WAIT_STATES: fixed wait states that lock Run Thread chat. */
 export const RUN_THREAD_GATES = FIXED_WAIT_STATES;

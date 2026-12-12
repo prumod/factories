@@ -28,6 +28,7 @@ export type RunThreadGateState =
   | "NEEDS_INFO"
   | "AWAIT_PLAN_APPROVAL"
   | "AWAIT_ANSWER"
+  | "AWAIT_GATE"
   | "AWAIT_APPROVAL"
   | `gate:${string}`;
 export declare const RUN_THREAD_GATES: ReadonlyArray<string>;

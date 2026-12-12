@@ -180,6 +180,14 @@ export type RunMilestone =
       reason: string | null;
     }
   | {
+      kind: "gate_verdict";
+      at: string;
+      stage: string;
+      name: string;
+      opened: boolean;
+      reason: string;
+    }
+  | {
       kind: "pull_request";
       at: string;
       number: number;

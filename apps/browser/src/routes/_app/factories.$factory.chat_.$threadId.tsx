@@ -17,11 +17,14 @@ import { runPage } from "@/lib/paths";
 export const Route = createFileRoute("/_app/factories/$factory/chat_/$threadId")({ component: RunThreadPage });
 
 function milestoneText(milestone: RunMilestone) {
-  return milestone.kind === "state"
-    ? milestone.from
-      ? `${milestone.from} → ${milestone.to}`
-      : milestone.to
-    : `PR #${milestone.number} opened`;
+  switch (milestone.kind) {
+    case "state":
+      return milestone.from ? `${milestone.from} → ${milestone.to}` : milestone.to;
+    case "gate_verdict":
+      return `${milestone.stage} · Gate ${milestone.name} ${milestone.opened ? "opened" : "skipped"}`;
+    case "pull_request":
+      return `PR #${milestone.number} opened`;
+  }
 }
 
 /** Conversation View: a horizontal divider between the thread's messages. */
@@ -31,7 +34,7 @@ function Divider({ milestone }: { milestone: RunMilestone }) {
       <div role="separator" className="flex items-center gap-3">
         <span className="h-px flex-1 bg-border" />
         <span className="max-w-[70%] truncate">
-          {milestone.kind === "state" ? (
+          {milestone.kind !== "pull_request" ? (
             <>
               <span className="font-mono">{milestoneText(milestone)}</span>
               {milestone.reason && <span> · {milestone.reason}</span>}
@@ -56,7 +59,7 @@ function EventLine({ milestone }: { milestone: RunMilestone }) {
   return (
     <li className="font-mono text-xs leading-6">
       <time dateTime={milestone.at}>{startTime(milestone.at)}</time> {milestoneText(milestone)}
-      {milestone.kind === "state" && milestone.reason ? ` — ${milestone.reason}` : ""}
+      {milestone.kind !== "pull_request" && milestone.reason ? ` — ${milestone.reason}` : ""}
     </li>
   );
 }
