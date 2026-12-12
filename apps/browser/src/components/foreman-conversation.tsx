@@ -86,8 +86,6 @@ export function ForemanComposer({ thread }: { thread: ThreadTarget }) {
   });
   return (
     <form
-      action={endpoint}
-      method="post"
       className="grid gap-2 border-t px-6 py-3"
       onSubmit={(event) => {
         event.preventDefault();

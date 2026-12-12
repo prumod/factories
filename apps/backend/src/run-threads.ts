@@ -7,8 +7,9 @@ import { readFile } from "node:fs/promises";
 
 import type { ForemanFollowUp, ForemanMessage, RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
-import { gateView, RECORD_ROLE } from "./blueprint.js";
+import { gateView, isTransitionRole, scopeForStep } from "./blueprint.js";
 import type { Config } from "./config.js";
+import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { Db, FollowUpTurn, RunThread, Step } from "./db.js";
 import { disclosureOf, recordedFiles, runMilestones, runPrompt, summary, TRANSCRIPT_LIMIT_BYTES } from "./run-views.js";
 import type { RunViews, RunViewSettings } from "./run-views.js";
@@ -72,14 +73,16 @@ function threadSummary(thread: RunThread, redact: (text: string) => string): Run
 function followUpView(turn: FollowUpTurn, stateSeq: number, redact: (text: string) => string): ForemanFollowUp {
   const result = turn.step?.status === "succeeded" ? turn.step.outcome : null;
   const action = result?.action;
+  const failed = turn.failure_count >= MAX_FOLLOW_UP_ATTEMPTS;
+  const finishedAt = result || failed ? turn.step?.finished_at : null;
   return {
     id: turn.id,
     at: turn.created_at.toISOString(),
     author: turn.author,
     text: redact(turn.text),
     reply: result ? redact(result.reply) : null,
-    answeredAt: turn.step?.finished_at ?? null,
-    failed: turn.step?.status === "failed",
+    answeredAt: finishedAt ? new Date(finishedAt).toISOString() : null,
+    failed,
     action: action
       ? { ...action, decision: turn.decision ?? (turn.step?.state_seq === stateSeq ? null : "expired") }
       : null,
@@ -110,9 +113,9 @@ async function foremanMessages(
 ): Promise<Array<ForemanMessage>> {
   const messages = await Promise.all(
     steps.flatMap((step) => {
-      const foreman =
-        step.role === RECORD_ROLE.transition || definition.stages.get(step.state)?.worker === definition.worker;
-      return foreman && !step.follow_up_id ? [readForemanMessages(settings, step, redact)] : [];
+      if (step.follow_up_id || scopeForStep(definition, step.state, step.role) !== null) return [];
+      const foreman = isTransitionRole(step.role) || definition.stages.get(step.state)?.worker === definition.worker;
+      return foreman ? [readForemanMessages(settings, step, redact)] : [];
     }),
   );
   return messages.flat();

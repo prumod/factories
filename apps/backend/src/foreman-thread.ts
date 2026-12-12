@@ -5,12 +5,19 @@ import { isWaitState } from "@factory/api/chat";
 
 import { RECORD_ROLE, assignmentFor } from "./blueprint.js";
 import type { Ctx } from "./ctx.js";
-import type { Run, Step } from "./db.js";
+import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
+import type { FollowUpTurn, Run, Step } from "./db.js";
 import { RunActionError } from "./engine-actions.js";
 import type { OperatorRunActions, RunActionOutcome } from "./engine-actions.js";
 import { waitReplyOf, waitStateOf } from "./waits.js";
 
 export const MAX_FOLLOW_UP_LENGTH = 16_000;
+
+function readyToRetry(turn: FollowUpTurn): boolean {
+  if (turn.step?.status !== "failed" || !turn.step.finished_at) return true;
+  const backoffMs = 1000 * 2 ** (turn.failure_count - 1);
+  return Date.now() >= Date.parse(turn.step.finished_at) + backoffMs;
+}
 
 export class ForemanThread {
   private readonly deciding = new Set<string>();
@@ -29,6 +36,9 @@ export class ForemanThread {
 
   async send(runId: string, author: string, rawText: string): Promise<RunActionOutcome> {
     const run = await this.run(runId);
+    if (run.state === "AWAIT_GATE" || run.state === "AWAIT_ANSWER") {
+      throw new RunActionError("waiting", "Reply to the open Gate or Question before sending a follow-up.");
+    }
     const text = rawText.trim();
     if (!text || text.length > MAX_FOLLOW_UP_LENGTH) throw new RunActionError("invalid", "invalid follow-up text");
     await this.ctx.db.addFollowUp(run.id, randomUUID(), author, this.ctx.redactor.text(text));
@@ -94,8 +104,10 @@ export class ForemanThread {
       return false;
     const turns = await this.ctx.db.followUps(run.id);
     if (turns.some((turn) => turn.decision === "applying")) return true;
-    const pending = turns.find((turn) => turn.step?.status !== "succeeded" && turn.step?.status !== "failed");
-    if (pending && (await canStart())) {
+    const pending = turns.find(
+      (turn) => turn.step?.status !== "succeeded" && turn.failure_count < MAX_FOLLOW_UP_ATTEMPTS,
+    );
+    if (pending && readyToRetry(pending) && (await canStart())) {
       const current = latest?.follow_up_id === pending.id && latest.status === "pending" ? latest : null;
       const role = RECORD_ROLE.followup;
       const { model, provider } = assignmentFor(this.ctx.cfg, run.state, role);

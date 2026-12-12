@@ -23,6 +23,8 @@ function milestoneText(milestone: RunMilestone) {
       return milestone.from ? `${milestone.from} → ${milestone.to}` : milestone.to;
     case "gate_verdict":
       return `${milestone.stage} · Gate ${milestone.name} ${milestone.opened ? "opened" : "skipped"}`;
+    case "follow_up_discarded":
+      return "Repository changes from the follow-up were discarded";
     case "pull_request":
       return `PR #${milestone.number} opened`;
   }
@@ -120,7 +122,7 @@ function ForemanConversation({
         ),
       },
     ]),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   return (
     <>

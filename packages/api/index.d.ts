@@ -187,6 +187,7 @@ export type RunMilestone =
       opened: boolean;
       reason: string;
     }
+  | { kind: "follow_up_discarded"; at: string; reason: null }
   | {
       kind: "pull_request";
       at: string;

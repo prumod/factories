@@ -43,7 +43,7 @@ export interface RunActionOutcome {
 /** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
 export class RunActionError extends Error {
   constructor(
-    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed",
+    readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed" | "waiting",
     message: string,
   ) {
     super(message);

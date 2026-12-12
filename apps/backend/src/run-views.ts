@@ -286,14 +286,24 @@ export function runMilestones(
     milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
   }
   const verdictsBySequence = new Map<number, Array<RunMilestone>>();
+  const discardedBySequence = new Map<number, Array<RunMilestone>>();
   for (const step of steps) {
     const verdicts = gateMilestones(step, redact);
     if (verdicts.length > 0) verdictsBySequence.set(step.state_seq, verdicts);
+    if (step.follow_up_id && step.outcome?.repo_changes_discarded === true && step.finished_at) {
+      const milestones = discardedBySequence.get(step.state_seq) ?? [];
+      discardedBySequence.set(step.state_seq, [
+        ...milestones,
+        { kind: "follow_up_discarded", at: step.finished_at.toISOString(), reason: null },
+      ]);
+    }
   }
   // The initial RECEIVED move is sequence 1. PR milestones do not advance it.
   let sequence = 0;
   return milestones.flatMap((milestone) =>
-    milestone.kind === "state" ? [milestone, ...(verdictsBySequence.get(++sequence) ?? [])] : [milestone],
+    milestone.kind === "state"
+      ? [milestone, ...(verdictsBySequence.get(++sequence) ?? []), ...(discardedBySequence.get(sequence) ?? [])]
+      : [milestone],
   );
 }
 

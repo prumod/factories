@@ -271,6 +271,40 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
   );
 }
 
+const FOLLOW_UP_REPO = "/workspace/.foreman-repo-before.tar";
+const FOLLOW_UP_REPO_AFTER = "/workspace/.foreman-repo-after.tar";
+const REPO_ARCHIVE = "tar --sort=name --format=gnu --mtime=@0 -C /workspace";
+
+async function saveFollowUpRepo(ctx: StepCtx, step: Step, sandbox: AgentSandbox): Promise<string> {
+  const saved = await sandbox.sh(`${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO} repo && sha256sum ${FOLLOW_UP_REPO}`);
+  const digest = /^[a-f0-9]{64}(?=\s)/.exec(saved.stdout)?.[0];
+  if (saved.exitCode !== 0 || !digest) throw new StepFailure("could not save the repository before the follow-up");
+  if (!(await ctx.db.updateStep(step.id, { follow_up_repo_digest: digest }))) {
+    throw new Superseded(`step ${step.id} is no longer running`);
+  }
+  return digest;
+}
+
+async function restoreFollowUpRepo(sandbox: AgentSandbox, digest: string): Promise<boolean> {
+  const restored = await sandbox.sh(`
+set -eu
+rm -f ${FOLLOW_UP_REPO_AFTER}
+discarded=no
+if [ -d /workspace/repo ] && [ ! -L /workspace/repo ]; then
+  ${REPO_ARCHIVE} -cf ${FOLLOW_UP_REPO_AFTER} repo
+fi
+if ! printf '%s  %s\n' ${digest} ${FOLLOW_UP_REPO_AFTER} | sha256sum --status -c -; then
+  printf '%s  %s\n' ${digest} ${FOLLOW_UP_REPO} | sha256sum --status -c -
+  rm -rf /workspace/repo
+  tar -xf ${FOLLOW_UP_REPO} -C /workspace
+  discarded=yes
+fi
+rm -f ${FOLLOW_UP_REPO} ${FOLLOW_UP_REPO_AFTER}
+printf '%s' "$discarded"`);
+  if (restored.exitCode !== 0) throw new StepFailure("could not restore the repository after the follow-up");
+  return restored.stdout === "yes";
+}
+
 async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntryOptions): Promise<Dict> {
   const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
   if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
@@ -304,9 +338,14 @@ async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntr
           },
         });
       }
+      if (entry?.reattach && step.agent_commands.length > 0 && !step.follow_up_repo_digest) {
+        throw new StepFailure("the follow-up has no saved repository to restore");
+      }
+      const digest = step.follow_up_repo_digest ?? (await saveFollowUpRepo(ctx, step, sandbox));
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
       if (turn.kind !== "result") throw new StepFailure("a Foreman follow-up must return a reply");
-      return turn.result;
+      const discarded = await restoreFollowUpRepo(sandbox, digest);
+      return discarded ? { ...turn.result, repo_changes_discarded: true } : turn.result;
     },
     entry,
   );

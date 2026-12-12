@@ -385,10 +385,13 @@ const stepActionBodySchema = z.object({
  * The HTTP status of each kind of refused operator action. revert_failed is 409: GitHub refused or could not
  * take the branch reset, and the run is unchanged, so the operator can retry.
  */
-const ACTION_REFUSAL = { not_found: 404, wrong_state: 409, invalid: 400, revert_failed: 409 } as const satisfies Record<
-  RunActionError["kind"],
-  number
->;
+const ACTION_REFUSAL = {
+  not_found: 404,
+  wrong_state: 409,
+  invalid: 400,
+  revert_failed: 409,
+  waiting: 423,
+} as const satisfies Record<RunActionError["kind"], number>;
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
   const ticket = ticketOf(entry);

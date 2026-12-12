@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS steps (
   agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
   session_snapshot_id TEXT,
   follow_up_id UUID REFERENCES foreman_follow_ups(id),
+  follow_up_repo_digest TEXT,
   session_scope TEXT,
   UNIQUE (run_id, state_seq, try)
 );
@@ -230,6 +231,7 @@ CREATE TABLE IF NOT EXISTS run_threads (
 );
 CREATE INDEX IF NOT EXISTS run_threads_factory ON run_threads (factory, created_at DESC);
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS follow_up_id UUID REFERENCES foreman_follow_ups(id);
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS follow_up_repo_digest TEXT;
 CREATE INDEX IF NOT EXISTS steps_follow_up ON steps (follow_up_id, state_seq DESC, try DESC)
   WHERE follow_up_id IS NOT NULL;
 -- The registry: the Code host connections, the repositories registered on them, and the drafts of a connect flow in progress.
@@ -368,7 +370,10 @@ export interface FollowUp {
   decision: "applying" | "approved" | "rejected" | "failed" | null;
 }
 
+export const MAX_FOLLOW_UP_ATTEMPTS = 3;
+
 export interface FollowUpTurn extends FollowUp {
+  failure_count: number;
   step: {
     id: string;
     state_seq: number;
@@ -397,6 +402,7 @@ export interface Step {
   sandbox_id: string | null;
   /** The stored Harness session this inline Stage hands back to its Scope. */
   follow_up_id?: string | null;
+  follow_up_repo_digest?: string | null;
   session_snapshot_id?: string | null;
   session_scope?: string | null;
   models_used: Array<string> | null;
@@ -1295,18 +1301,21 @@ export class PgDb implements Db {
     return this.q<Run>(
       `SELECT DISTINCT r.* FROM runs r JOIN foreman_follow_ups f ON f.run_id = r.id
        WHERE r.factory = $1 AND r.state = ANY ($2::text[]) AND NOT EXISTS (
-         SELECT 1 FROM steps s WHERE s.follow_up_id = f.id AND s.status IN ('succeeded', 'failed')
+         SELECT 1 FROM steps s WHERE s.follow_up_id = f.id GROUP BY s.follow_up_id
+         HAVING bool_or(s.status = 'succeeded') OR count(*) FILTER (WHERE s.status = 'failed') >= $3
        )`,
       factory,
       TERMINAL_STATES,
+      MAX_FOLLOW_UP_ATTEMPTS,
     );
   }
 
   followUps(runId: string): Promise<Array<FollowUpTurn>> {
     return this.q<FollowUpTurn>(
-      `SELECT f.*, row_to_json(turn) AS step FROM foreman_follow_ups f
+      `SELECT f.*, COALESCE(turn.failure_count, 0) AS failure_count, row_to_json(turn) AS step FROM foreman_follow_ups f
        LEFT JOIN LATERAL (
-         SELECT id, state_seq, try, status, finished_at, outcome
+         SELECT id, state_seq, try, status, finished_at, outcome,
+           (count(*) FILTER (WHERE status = 'failed') OVER ())::int AS failure_count
          FROM steps WHERE follow_up_id = f.id ORDER BY state_seq DESC, try DESC LIMIT 1
        ) turn ON true WHERE f.run_id = $1 ORDER BY f.created_at, f.id`,
       runId,
