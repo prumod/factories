@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS steps (
   follow_up_id UUID REFERENCES foreman_follow_ups(id),
   follow_up_repo_digest TEXT,
   session_scope TEXT,
+  comment_undelivered JSONB,
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -232,6 +233,7 @@ CREATE TABLE IF NOT EXISTS run_threads (
 CREATE INDEX IF NOT EXISTS run_threads_factory ON run_threads (factory, created_at DESC);
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS follow_up_id UUID REFERENCES foreman_follow_ups(id);
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS follow_up_repo_digest TEXT;
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS comment_undelivered JSONB;
 CREATE INDEX IF NOT EXISTS steps_follow_up ON steps (follow_up_id, state_seq DESC, try DESC)
   WHERE follow_up_id IS NOT NULL;
 -- The registry: the Code host connections, the repositories registered on them, and the drafts of a connect flow in progress.
@@ -403,6 +405,8 @@ export interface Step {
   /** The stored Harness session this inline Stage hands back to its Scope. */
   follow_up_id?: string | null;
   follow_up_repo_digest?: string | null;
+  /** The comment this Stage's `comment` names that the Code host refused for good, kept apart from the Worker's result. Null when delivered or none. */
+  comment_undelivered?: CommentUndelivered | null;
   session_snapshot_id?: string | null;
   session_scope?: string | null;
   models_used: Array<string> | null;
@@ -412,6 +416,12 @@ export interface Step {
   reattaches: Array<Date>;
   /** The agent commands the step started in its sandbox, oldest first. */
   agent_commands: Array<AgentCommand>;
+}
+
+/** A Stage's comment the Code host refused for good: the output `comment` names and the redacted reason. */
+export interface CommentUndelivered {
+  output: string;
+  reason: string;
 }
 
 /**
@@ -693,6 +703,12 @@ export interface Db {
   getStep(stepId: string): Promise<Step | null>;
   /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
   updateStep(stepId: string, fields: StepFields): Promise<boolean>;
+  /**
+   * Record that the Stage's comment was refused for good (`undelivered`), or, with null, that it was delivered after all.
+   * Fenced as recordAgentCommands is: false, with nothing changed, unless the Step succeeded and its run is still in the
+   * visit it ended (same state_seq) with no Revert pending, so a Move or Rewind keeps the history it made.
+   */
+  recordCommentDelivery(seen: Step, undelivered: CommentUndelivered | null): Promise<boolean>;
   /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
   interruptStep(stepId: string, error: string): Promise<boolean>;
   /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
@@ -1431,6 +1447,23 @@ export class PgDb implements Db {
 
   updateStep(stepId: string, fields: StepFields): Promise<boolean> {
     return this.setStep(stepId, fields, "status = 'running'");
+  }
+
+  recordCommentDelivery(seen: Step, undelivered: CommentUndelivered | null): Promise<boolean> {
+    return this.inTx(async (c) => {
+      const fenced = await this.exec(
+        c,
+        "SELECT 1 FROM runs WHERE id = $1 AND state_seq = $2 AND revert_pending IS NULL FOR SHARE",
+        [seen.run_id, seen.state_seq],
+      );
+      if (fenced.length === 0) return false;
+      const rows = await this.exec(
+        c,
+        "UPDATE steps SET comment_undelivered = $2 WHERE id = $1 AND status = 'succeeded' AND state_seq = $3 RETURNING id",
+        [seen.id, undelivered && j(undelivered), seen.state_seq],
+      );
+      return rows.length > 0;
+    });
   }
 
   interruptStep(stepId: string, error: string): Promise<boolean> {

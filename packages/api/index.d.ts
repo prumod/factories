@@ -193,6 +193,14 @@ export type RunMilestone =
       at: string;
       number: number;
       url: string;
+    }
+  | {
+      /** A Stage's `comment` output that the Code host refused for good: the run went on without it. */
+      kind: "comment_undelivered";
+      at: string;
+      stage: string;
+      output: string;
+      reason: string;
     };
 
 /**

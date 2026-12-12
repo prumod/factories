@@ -83,6 +83,8 @@ type None = Record<string, never>;
 export interface EventData {
   /** Issue comment: TRIAGE accepted the issue and restates the deliverable. */
   deliverable: { deliverable: string; verification: Verification };
+  /** Issue comment: a 0.1 Stage's `comment` output, which the Stage's result holds as `text`. */
+  "output-comment": { stage: string; output: string; text: string };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: Array<string> };
   /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
@@ -156,6 +158,7 @@ export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 /** The events the core renders, each with one handler in core-templates.tsx. */
 export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
+  "output-comment",
   "needs-info",
   "gate",
   "operator-answer",
