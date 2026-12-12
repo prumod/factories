@@ -197,6 +197,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
       },
     ],
     [cfg, { stage: stageOf("implement"), request: "Which API version?", reply: "" }],
+    [cfg, { stage: stageOf("implement"), gate: "review", request: "Expected reply: approval", reply: "Rename it." }],
   ],
   "restart-prompt": [
     [cfg, { stage: stageOf("triage") }],

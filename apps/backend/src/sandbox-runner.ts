@@ -45,7 +45,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
-import { NO_APPROVAL_REQUESTS, waitReplyOf } from "./waits.js";
+import { askingStep, gateReason, gateVerdicts, NO_APPROVAL_REQUESTS, waitReplyOf } from "./waits.js";
 import type { GateWaitRequest } from "./waits.js";
 import {
   inputsForStage,
@@ -211,7 +211,14 @@ const QuestionWaitSchema = z
 
 export type ApprovalWaitRequest = z.infer<typeof ApprovalWaitSchema>;
 export type QuestionWaitRequest = z.infer<typeof QuestionWaitSchema>;
-const GateSelectionSchema = z.object({ skill: z.literal("gate"), gate: z.string().min(1) }).strict();
+const GateSelectionSchema = z
+  .object({
+    skill: z.literal("gate"),
+    gate: z.string().min(1),
+    gate_verdicts: gateVerdicts.optional(),
+    reask_reason: gateReason.optional(),
+  })
+  .strict();
 
 export type WaitRequest = ApprovalWaitRequest | QuestionWaitRequest | GateWaitRequest;
 
@@ -330,10 +337,10 @@ export interface AgentTurnOptions {
   restartPrompt?: string;
 }
 
-function waitSkillOf(value: unknown): "approval" | "question" | "gate" | null {
+function waitSkillOf(value: unknown, ofs: boolean): "approval" | "question" | "gate" | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const skill = (value as Record<string, unknown>).skill;
-  return skill === "approval" || skill === "question" || skill === "gate" ? skill : null;
+  return skill === "approval" || skill === "question" || (ofs && skill === "gate") ? skill : null;
 }
 
 function parseWaitRequest(stageKind: string, skill: "approval" | "question", raw: unknown): WaitRequest {
@@ -960,17 +967,78 @@ export class AgentSandbox {
   private resultPrompt(prompt: string): string {
     const gates = this.availableGates();
     const instructions = gates.length > 0 ? this.ctx.cfg.emit("stage-gates-prompt", this.run, { gates }) : "";
-    return claude.prompt(`${prompt}\n\n${instructions}`, this.assignment.kind, this.declaresOutputs());
+    const body = instructions ? `${prompt}\n\n${instructions}` : prompt;
+    return claude.prompt(body, this.assignment.kind, this.declaresOutputs());
   }
 
-  private async openGate(gate: StageGate): Promise<Extract<StepAgentOutcome, { kind: "wait" }>> {
-    const wait: GateWaitRequest = { skill: "gate", gate: gate.name, prompt: gate.prompt, outputs: gate.outputs };
+  private readGateVerdicts(value: unknown, available: Array<StageGate>, opening?: string) {
+    const conditional = available.filter(({ when }) => when !== undefined);
+    if (conditional.length === 0 && value === undefined) return undefined;
+    const parsed = gateVerdicts.safeParse(value);
+    const byName = new Map(parsed.success ? parsed.data.map((verdict) => [verdict.name, verdict]) : []);
+    if (
+      !parsed.success ||
+      parsed.data.length !== conditional.length ||
+      conditional.some(({ name }) => byName.get(name)?.opened !== (name === opening))
+    ) {
+      throw new StepFailure(
+        `${this.assignment.kind}: gate_verdicts must record one verdict per unanswered conditional Gate, with opened and a one-line reason`,
+      );
+    }
+    return parsed.data;
+  }
+
+  private async openGate(wait: GateWaitRequest): Promise<Extract<StepAgentOutcome, { kind: "wait" }>> {
     return { kind: "wait", wait, snapshotId: await this.snapshotAndRelease() };
   }
 
-  async completionGate(): Promise<Extract<StepAgentOutcome, { kind: "wait" }> | null> {
+  private async selectGate(raw: unknown): Promise<Extract<StepAgentOutcome, { kind: "wait" }>> {
+    const choice = GateSelectionSchema.safeParse(raw);
+    if (!choice.success) throw new StepFailure(`${this.assignment.kind}: invalid Gate request`);
+
+    const available = this.availableGates();
+    const { gate: name, gate_verdicts: verdicts, reask_reason } = choice.data;
+    const reasking = reask_reason !== undefined;
+    const reply = waitReplyOf(this.run.feedback);
+    const answered = this.restored && reply?.stage === this.step.state ? reply.gate?.name : undefined;
+    const gate = reasking
+      ? ofsStage(this.ctx, this.step.state)?.gates?.find(
+          ({ name: declared }) => declared === name && this.ctx.redactor.text(declared) === answered,
+        )
+      : available.find(({ name: declared, when }) => declared === name && when !== undefined);
+    if (!gate || this.assignment.kind === "transition") {
+      throw new StepFailure(
+        `${this.assignment.kind}: select an unanswered conditional Gate or re-ask the Gate just answered`,
+      );
+    }
+
+    const evaluations = this.readGateVerdicts(verdicts, available, reasking ? undefined : name);
+    const previous = reasking
+      ? askingStep(await this.ctx.db.stepsForRun(this.run.id), "AWAIT_GATE")?.outcome?.pending_result
+      : undefined;
+    return this.openGate({
+      skill: "gate",
+      gate: name,
+      prompt: gate.prompt,
+      outputs: gate.outputs,
+      ...(evaluations === undefined ? {} : { gate_verdicts: evaluations }),
+      ...(reasking ? { reask_reason } : {}),
+      ...(previous === undefined ? {} : { pending_result: previous }),
+    });
+  }
+
+  async completionGate(result: Dict): Promise<Extract<StepAgentOutcome, { kind: "wait" }> | null> {
     const gate = this.availableGates().find(({ when }) => when === undefined);
-    return gate ? this.openGate(gate) : null;
+    if (!gate) return null;
+    const { gate_verdicts, ...pending_result } = result;
+    return this.openGate({
+      skill: "gate",
+      gate: gate.name,
+      prompt: gate.prompt,
+      outputs: gate.outputs,
+      pending_result,
+      ...(gate_verdicts === undefined ? {} : { gate_verdicts }),
+    });
   }
 
   private declaresOutputs(): boolean {
@@ -1081,15 +1149,8 @@ export class AgentSandbox {
     } catch (error) {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
-    const waitSkill = waitSkillOf(result);
-    if (waitSkill === "gate") {
-      const choice = GateSelectionSchema.safeParse(result);
-      const gate = choice.success
-        ? this.availableGates().find(({ name, when }) => name === choice.data.gate && when !== undefined)
-        : undefined;
-      if (!gate) throw new StepFailure(`${kind}: select an unanswered conditional Gate declared on this Stage`);
-      return this.openGate(gate);
-    }
+    const waitSkill = waitSkillOf(result, this.ctx.cfg.blueprint?.format === "0.1");
+    if (waitSkill === "gate") return this.selectGate(result);
     if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
       throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
     }
@@ -1107,9 +1168,21 @@ export class AgentSandbox {
       const snapshotId = await this.snapshotAndRelease();
       return { kind: "wait", wait, snapshotId };
     }
+    return { kind: "result", result: this.validateStageResult(result) };
+  }
+
+  private validateStageResult(result: unknown): Dict {
+    const { kind } = this.assignment;
+    const available = this.availableGates();
+    const conditional = available.some(({ when }) => when !== undefined);
+    const stageOutputs = this.declaresOutputs();
     const fields =
-      this.declaresOutputs() && result !== null && typeof result === "object" && !Array.isArray(result)
-        ? Object.fromEntries(Object.entries(result).filter(([key]) => key !== "outputs"))
+      (stageOutputs || conditional) && result !== null && typeof result === "object" && !Array.isArray(result)
+        ? Object.fromEntries(
+            Object.entries(result).filter(
+              ([key]) => !(stageOutputs && key === "outputs") && !(conditional && key === "gate_verdicts"),
+            ),
+          )
         : result;
     const validate = validator(this.ctx.cfg.schemaPath(`${kind}.result.schema.json`));
     if (!validate(fields)) {
@@ -1123,7 +1196,8 @@ export class AgentSandbox {
       );
     }
     const outcome = result as Dict;
+    if (conditional) outcome.gate_verdicts = this.readGateVerdicts(outcome.gate_verdicts, available);
     if (kind !== "transition" && ofsStage(this.ctx, this.step.state)) delete outcome.route;
-    return { kind: "result", result: outcome };
+    return outcome;
   }
 }

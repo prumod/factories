@@ -8,6 +8,8 @@
  * reads them. The engine makes the moves (engine.ts enterWait, resumeWait) and the step handlers resume the sandbox
  * (steps.ts sandboxEntry, firstPrompt).
  */
+import { z } from "zod";
+
 import { isTerminalState } from "@factory/api/chat";
 
 import type { Run, RunFields, Step } from "./db.js";
@@ -76,11 +78,23 @@ export function requestText(outcome: Dict | null | undefined): string {
   return choices.length > 0 ? `${prompt}\n\nChoices: ${choices.join("; ")}` : prompt;
 }
 
+export const gateReason = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(/^[^\r\n\u2028\u2029]+$/);
+const gateVerdict = z.object({ name: z.string().min(1), opened: z.boolean(), reason: gateReason }).strict();
+export const gateVerdicts = z.array(gateVerdict);
+type GateVerdict = z.infer<typeof gateVerdict>;
+
 export interface GateWaitRequest {
   skill: "gate";
   gate: string;
   prompt: string;
   outputs: string;
+  gate_verdicts?: Array<GateVerdict>;
+  pending_result?: Dict;
+  reask_reason?: string;
 }
 
 export type GateReplies = Record<string, { outputs: string; reply: string }>;
@@ -88,7 +102,7 @@ export type GateReplies = Record<string, { outputs: string; reply: string }>;
 /** A person's reply to a wait, kept as the resumed Stage's `runs.feedback` until that Stage's step ends. */
 export interface WaitReply {
   source: "wait";
-  /** The wait the reply ends (AWAIT_ANSWER or AWAIT_APPROVAL). */
+  /** The wait the reply ends. */
   wait: string;
   /** The resumed Stage: the one that resumes from the wait's snapshot. */
   stage: string;
@@ -96,6 +110,7 @@ export interface WaitReply {
   request: string;
   /** The person's reply (a chosen option, free text, or approval), redacted. */
   reply: string;
+  gate?: { name: string; outputs: string };
   gates?: GateReplies;
 }
 

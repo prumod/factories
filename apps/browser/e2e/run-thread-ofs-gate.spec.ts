@@ -10,7 +10,10 @@ async function waitForGate(deployment: Deployment, runId: string): Promise<void>
 }
 
 async function expectGatePrompt(page: Page): Promise<void> {
-  await expect(page.getByRole("region", { name: "Prompt" })).toContainText("Is the release ready?");
+  const prompt = page.getByRole("region", { name: "Prompt" });
+  await expect(prompt).toContainText("Is the release ready?");
+  await expect(prompt).toContainText("Release assessed with [REDACTED]");
+  await expect(prompt).not.toContainText(LEAKED_TOKEN);
   await expect(page.getByRole("region", { name: "Decide at Release approval" }).getByRole("button")).toHaveText([
     "Send reply",
   ]);
@@ -24,7 +27,7 @@ test("a person answers a 0.1 Gate by replying in the Run Thread", async ({ page 
     deployment.agentResult("triage", {
       skill: "triage",
       decision: "accept",
-      summary: "Release assessed",
+      summary: `Release assessed with ${LEAKED_TOKEN}`,
       deliverable: "Review release readiness",
       verification: "Check the release",
     });

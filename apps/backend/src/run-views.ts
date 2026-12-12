@@ -32,11 +32,12 @@ import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { approvalOf, askingStep, questionOf, requestText } from "./waits.js";
+import { approvalOf, askingStep, gateVerdicts, questionOf, requestText } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls, transcriptEnd } from "./transcript.js";
 import type { EventRow } from "./events.js";
 import { pullRequestOf, pushOf } from "./push-broker.js";
+import { readStageOutputs } from "./worker-session.js";
 
 const log = getLogger("factory.dashboard");
 
@@ -239,16 +240,28 @@ function pullRequestOpenedAt(events: Array<EventRow>, states: Array<RunState>, p
   );
 }
 
-/**
- * A run's curated milestones, oldest first, derived on every read from its run_states rows and PR
- * record: every recorded move, including a fix attempt that re-enters IMPLEMENT with its failure
- * reason, and the PR's opening. Nothing here is stored with the thread.
- */
+function gateMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
+  if (step.status !== "succeeded" || step.finished_at === null) return [];
+  const parsed = gateVerdicts.safeParse(step.outcome?.gate_verdicts ?? step.outcome?.implement?.gate_verdicts);
+  if (!parsed.success) return [];
+  const at = step.finished_at.toISOString();
+  return parsed.data.map(({ name, opened, reason }) => ({
+    kind: "gate_verdict",
+    at,
+    stage: step.state,
+    name: redact(name),
+    opened,
+    reason: redact(reason),
+  }));
+}
+
+/** A run's milestones from its moves, completed Steps and PR record, in recorded order. */
 export function runMilestones(
   run: Run,
   states: Array<RunState>,
   events: Array<EventRow>,
   redact: (text: string) => string,
+  steps: Array<Step> = [],
 ): Array<RunMilestone> {
   const milestones: Array<RunMilestone> = [];
   let from: string | null = null;
@@ -272,7 +285,33 @@ export function runMilestones(
     const index = into >= 0 ? into + 1 : states.findIndex((s) => s.at > opened);
     milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
   }
-  return milestones;
+  const verdictsBySequence = new Map<number, Array<RunMilestone>>();
+  for (const step of steps) {
+    const verdicts = gateMilestones(step, redact);
+    if (verdicts.length > 0) verdictsBySequence.set(step.state_seq, verdicts);
+  }
+  // The initial RECEIVED move is sequence 1. PR milestones do not advance it.
+  let sequence = 0;
+  return milestones.flatMap((milestone) =>
+    milestone.kind === "state" ? [milestone, ...(verdictsBySequence.get(++sequence) ?? [])] : [milestone],
+  );
+}
+
+function gatePrompt(asked: Step | undefined, redact: (text: string) => string): RunThreadPrompt {
+  const outcome = asked?.outcome;
+  const parts = [redact(requestText(outcome))];
+  if (typeof outcome?.reask_reason === "string") parts.push(redact(outcome.reask_reason));
+  if (outcome?.pending_result) {
+    const outputs = redactJson(readStageOutputs(outcome.pending_result), redact);
+    parts.push(`Stage outputs\n${JSON.stringify(outputs, null, 2)}`);
+  }
+  return {
+    kind: "gate",
+    stage: asked?.state ?? "",
+    label: redact(outcome?.gate ?? "Gate"),
+    text: parts.join("\n\n"),
+    routes: [],
+  };
 }
 
 const strings = (value: unknown): Array<string> =>
@@ -309,16 +348,8 @@ export function runPrompt(
     };
   }
   switch (run.state) {
-    case "AWAIT_GATE": {
-      const asked = askingStep(steps, run.state);
-      return {
-        kind: "gate",
-        stage: asked?.state ?? "",
-        label: redact(asked?.outcome?.gate ?? "Gate"),
-        text: redact(requestText(asked?.outcome)),
-        routes: [],
-      };
-    }
+    case "AWAIT_GATE":
+      return gatePrompt(askingStep(steps, run.state), redact);
     case "NEEDS_INFO": {
       const asked = steps
         .filter((s) => s.role === "triage" && s.status === "succeeded" && s.outcome?.decision === "needs_info")

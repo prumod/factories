@@ -1226,7 +1226,7 @@ export class Engine<C extends Ctx = Ctx> {
     // A terminal route has no stage to approve into, so the run never waits for an approval it could not use.
     if (picked.next.kind === "terminal") {
       await this.go(run, stage, picked, reason);
-    } else if (!stage.gates?.length && this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
+    } else if (this.ctx.cfg.planApprovalRisks.includes(out.risk)) {
       await this.comment(
         run,
         `${run.id}:approval:${run.state_seq}`,
@@ -1579,7 +1579,11 @@ export class Engine<C extends Ctx = Ctx> {
       await this.ctx.sandboxes.delete(step.sandbox_id);
     }
     try {
-      await this.move(run, state, `${step.state} asked: ${requestText(out)}`, null, {
+      const reason =
+        typeof out.reask_reason === "string" && out.skill === "gate"
+          ? `Gate ${out.gate} reopened: ${out.reask_reason}`
+          : `${step.state} asked: ${requestText(out)}`;
+      await this.move(run, state, reason, null, {
         waiting_since: now(),
         wait_snapshot_id: snapshot,
       });
@@ -1616,16 +1620,16 @@ export class Engine<C extends Ctx = Ctx> {
     const request = this.ctx.redactor.text(requestText(asking.outcome));
     const text = this.ctx.redactor.text(reply);
     const prior = asking.outcome?.gates;
-    const gates =
-      run.state === "AWAIT_GATE"
-        ? { ...prior, [asking.outcome!.gate]: { outputs: asking.outcome!.outputs, reply: text } }
-        : prior;
+    const gate =
+      run.state === "AWAIT_GATE" ? { name: asking.outcome!.gate, outputs: asking.outcome!.outputs } : undefined;
+    const gates = gate ? { ...prior, [gate.name]: { outputs: gate.outputs, reply: text } } : prior;
     const feedback: WaitReply = {
       source: "wait",
       wait: run.state,
       stage: asking.state,
       request,
       reply: text,
+      ...(gate ? { gate } : {}),
       ...(gates ? { gates } : {}),
     };
     await this.move(run, asking.state, reason, null, { feedback: feedback as unknown as Dict });

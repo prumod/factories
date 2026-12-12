@@ -114,7 +114,7 @@ export interface EventData {
    * The prompt of a `claude -p --continue` turn that resumes a Stage after a wait (ADR 0002): what the Worker asked for
    * (`request`) and the person's reply (`reply`), both redacted.
    */
-  "wait-reply-prompt": { stage: StageContext; request: string; reply: string };
+  "wait-reply-prompt": { stage: StageContext; request: string; reply: string; gate?: string };
   /**
    * The prompt of a `claude -p --continue` turn that relaunches an agent that died inside its sandbox while an Orchestrator
    * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
