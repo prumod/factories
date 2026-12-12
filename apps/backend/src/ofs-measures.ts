@@ -94,8 +94,16 @@ function benchmarkFiles(coreDir: string, root: string, known: Known): Array<stri
 
 /** An HTTP header name is a token (RFC 9110, section 5.6.2). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-/** Headers that carry a credential, by name: the spec says "such as Authorization or Cookie", so the list is by pattern. */
-const CREDENTIAL_HEADER = /auth|cookie|token|secret|password|credential|api-?key/i;
+/**
+ * The standardized headers that carry a credential (RFC 9110 and RFC 6265), compared by exact name without regard to
+ * case. A name that merely contains a word such as `auth` (`X-Author-Delivery-Id`) says nothing about its content.
+ */
+const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+]);
 
 /** M29 and M30: `deliveryIdHeader` is a valid header name and does not name a credential-bearing header. */
 function checkDeliveryHeader(file: string, webhook: Dict): void {
@@ -103,7 +111,7 @@ function checkDeliveryHeader(file: string, webhook: Dict): void {
   if (header === undefined) return;
   if (!HEADER_NAME.test(header))
     throw new Error(`${file}: deliveryIdHeader '${header}' is not a valid HTTP header name`);
-  if (CREDENTIAL_HEADER.test(header))
+  if (CREDENTIAL_HEADERS.has(header.toLowerCase()))
     throw new Error(`${file}: deliveryIdHeader '${header}' names a credential-bearing header`);
 }
 

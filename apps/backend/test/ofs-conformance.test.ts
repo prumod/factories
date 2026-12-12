@@ -315,6 +315,18 @@ const MUSTS: ReadonlyArray<Must> = [
     build: withFiles(webhook("deliveryIdHeader: cOOkie\n")),
     error: "<root>/webhooks/sentry.yaml: deliveryIdHeader 'cOOkie' names a credential-bearing header",
   },
+  {
+    id: "M30: deliveryIdHeader names no credential-bearing header",
+    broken: "deliveryIdHeader is Proxy-Authorization",
+    build: withFiles(webhook("deliveryIdHeader: proxy-authorization\n")),
+    error: "<root>/webhooks/sentry.yaml: deliveryIdHeader 'proxy-authorization' names a credential-bearing header",
+  },
+  {
+    id: "M30: deliveryIdHeader names no credential-bearing header",
+    broken: "deliveryIdHeader is Set-Cookie",
+    build: withFiles(webhook("deliveryIdHeader: SET-COOKIE\n")),
+    error: "<root>/webhooks/sentry.yaml: deliveryIdHeader 'SET-COOKIE' names a credential-bearing header",
+  },
   // 5.7 Scorers
   {
     id: "M31: a scorer's body (its rubric) is not empty",
@@ -497,5 +509,18 @@ describe("the MUSTs of SPEC.md section 5", () => {
     // The validate command, which CI runs on definitions, rejects it too.
     expect(checked.returncode).toBe(1);
     expect(checked.stderr).toContain(must.error.replaceAll("<root>", root));
+  });
+});
+
+describe("a definition that is close to a MUST but keeps it loads", () => {
+  test.each([
+    // M30 names credential-bearing headers, not words: a header that merely contains `auth` or `token` carries an event id.
+    ["M30: X-Author-Delivery-Id", webhook("deliveryIdHeader: X-Author-Delivery-Id\n")],
+    ["M30: X-Token-Id", webhook("deliveryIdHeader: X-Token-Id\n")],
+    ["M30: X-Request-Id", webhook("deliveryIdHeader: X-Request-Id\n")],
+  ])("%s", (_name, files) => {
+    const root = withFiles(files)();
+    expect(messageOf(root)).toBeNull();
+    expect(validate(root).returncode).toBe(0);
   });
 });
