@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
 
-import type { ChatHistoryItem } from "@factory/api";
+import type { ChatHistoryItem, ForemanAction } from "@factory/api";
 import { isTerminalState, TERMINAL_STATES } from "@factory/api/chat";
 
 import type { Harness, SchedulerSettings } from "./config.js";
@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS run_states (
   attempt INTEGER,
   baseline_sha TEXT
 );
+CREATE TABLE IF NOT EXISTS foreman_follow_ups (
+  id UUID PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  author TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decision TEXT CHECK (decision IN ('applying', 'approved', 'rejected', 'failed'))
+);
+CREATE INDEX IF NOT EXISTS foreman_follow_ups_run ON foreman_follow_ups (run_id, created_at, id);
 CREATE TABLE IF NOT EXISTS steps (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),
@@ -86,6 +95,7 @@ CREATE TABLE IF NOT EXISTS steps (
   reattaches TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   agent_commands JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(agent_commands) = 'array'),
   session_snapshot_id TEXT,
+  follow_up_id UUID REFERENCES foreman_follow_ups(id),
   UNIQUE (run_id, state_seq, try)
 );
 CREATE TABLE IF NOT EXISTS effects (
@@ -215,6 +225,9 @@ CREATE TABLE IF NOT EXISTS run_threads (
   FOREIGN KEY (run_id, factory) REFERENCES runs (id, factory)
 );
 CREATE INDEX IF NOT EXISTS run_threads_factory ON run_threads (factory, created_at DESC);
+ALTER TABLE steps ADD COLUMN IF NOT EXISTS follow_up_id UUID REFERENCES foreman_follow_ups(id);
+CREATE INDEX IF NOT EXISTS steps_follow_up ON steps (follow_up_id, state_seq DESC, try DESC)
+  WHERE follow_up_id IS NOT NULL;
 -- The registry: the Code host connections, the repositories registered on them, and the drafts of a connect flow in progress.
 CREATE TABLE IF NOT EXISTS code_host_connections (
   id SERIAL PRIMARY KEY,
@@ -339,6 +352,26 @@ export interface RevertPending {
   move: { state: string; reason: string | null; attempt: number | null; fields: Dict };
 }
 
+export interface FollowUp {
+  id: string;
+  run_id: string;
+  author: string;
+  text: string;
+  created_at: Date;
+  decision: "applying" | "approved" | "rejected" | "failed" | null;
+}
+
+export interface FollowUpTurn extends FollowUp {
+  step: {
+    id: string;
+    state_seq: number;
+    try: number;
+    status: StepStatus;
+    finished_at: string | null;
+    outcome: { reply: string; action?: ForemanAction } | null;
+  } | null;
+}
+
 export interface Step {
   id: string;
   run_id: string;
@@ -356,6 +389,7 @@ export interface Step {
   error: string | null;
   sandbox_id: string | null;
   /** The stored Harness session this inline Stage hands back to its Scope. */
+  follow_up_id?: string | null;
   session_snapshot_id?: string | null;
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
@@ -613,6 +647,14 @@ export interface Db {
   /** The factory's runs with a Revert claim pending, oldest first. */
   pendingReverts(factory: string): Promise<Array<Run>>;
   states(runId: string): Promise<Array<RunState>>;
+  pendingFollowUpRuns(factory: string): Promise<Array<Run>>;
+  followUps(runId: string): Promise<Array<FollowUpTurn>>;
+  addFollowUp(runId: string, id: string, author: string, text: string): Promise<void>;
+  getFollowUp(id: string): Promise<FollowUp | null>;
+  claimFollowUpDecision(turn: FollowUpTurn, decision: "applying" | "rejected"): Promise<boolean>;
+  finishFollowUpDecision(id: string, result: "approved" | "failed"): Promise<void>;
+  recoverFollowUpDecisions(factory: string): Promise<void>;
+  workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   /**
    * The step of one try of the run's current state, created `pending`. Only while the run is still at the state and
@@ -625,6 +667,7 @@ export interface Db {
     model: string | null,
     tryNo: number,
     provider: Harness,
+    followUpId?: string,
   ): Promise<Step | null>;
   getStep(stepId: string): Promise<Step | null>;
   /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
@@ -1221,6 +1264,74 @@ export class PgDb implements Db {
 
   // ---- steps ----
 
+  pendingFollowUpRuns(factory: string): Promise<Array<Run>> {
+    return this.q<Run>(
+      `SELECT DISTINCT r.* FROM runs r JOIN foreman_follow_ups f ON f.run_id = r.id
+       WHERE r.factory = $1 AND r.state = ANY ($2::text[]) AND NOT EXISTS (
+         SELECT 1 FROM steps s WHERE s.follow_up_id = f.id AND s.status IN ('succeeded', 'failed')
+       )`,
+      factory,
+      TERMINAL_STATES,
+    );
+  }
+
+  followUps(runId: string): Promise<Array<FollowUpTurn>> {
+    return this.q<FollowUpTurn>(
+      `SELECT f.*, row_to_json(turn) AS step FROM foreman_follow_ups f
+       LEFT JOIN LATERAL (
+         SELECT id, state_seq, try, status, finished_at, outcome
+         FROM steps WHERE follow_up_id = f.id ORDER BY state_seq DESC, try DESC LIMIT 1
+       ) turn ON true WHERE f.run_id = $1 ORDER BY f.created_at, f.id`,
+      runId,
+    );
+  }
+
+  async addFollowUp(runId: string, id: string, author: string, text: string): Promise<void> {
+    await this.q(
+      "INSERT INTO foreman_follow_ups (run_id, id, author, text) VALUES ($1, $2, $3, $4)",
+      runId,
+      id,
+      author,
+      text,
+    );
+  }
+
+  getFollowUp(id: string): Promise<FollowUp | null> {
+    return this.one<FollowUp>("SELECT * FROM foreman_follow_ups WHERE id = $1", id);
+  }
+
+  async claimFollowUpDecision(turn: FollowUpTurn, decision: "applying" | "rejected"): Promise<boolean> {
+    const rows = await this.q(
+      `UPDATE foreman_follow_ups f SET decision = $3 FROM runs r
+       WHERE f.id = $1 AND f.decision IS NULL AND r.id = f.run_id AND r.state_seq = $2
+         AND r.revert_pending IS NULL RETURNING f.id`,
+      turn.id,
+      turn.step?.state_seq,
+      decision,
+    );
+    return rows.length > 0;
+  }
+
+  async finishFollowUpDecision(id: string, result: "approved" | "failed"): Promise<void> {
+    await this.q("UPDATE foreman_follow_ups SET decision = $2 WHERE id = $1 AND decision = 'applying'", id, result);
+  }
+
+  async recoverFollowUpDecisions(factory: string): Promise<void> {
+    await this.q(
+      `UPDATE foreman_follow_ups f SET decision = 'failed' FROM runs r
+       WHERE r.id = f.run_id AND r.factory = $1 AND f.decision = 'applying'`,
+      factory,
+    );
+  }
+
+  workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+    return this.one<Step>(
+      "SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 AND follow_up_id IS NULL ORDER BY try DESC LIMIT 1",
+      run.id,
+      run.state_seq,
+    );
+  }
+
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
     return this.one<Step>(
       "SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 ORDER BY try DESC LIMIT 1",
@@ -1235,6 +1346,7 @@ export class PgDb implements Db {
     model: string | null,
     tryNo: number,
     provider: Harness,
+    followUpId?: string,
   ): Promise<Step | null> {
     const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
     return this.inTx(async (c) => {
@@ -1246,9 +1358,9 @@ export class PgDb implements Db {
       );
       if (fenced.length === 0) return null;
       await c.query(
-        `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, provider, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending') ON CONFLICT DO NOTHING`,
-        [sid, run.id, run.state, run.state_seq, tryNo, role, model, provider],
+        `INSERT INTO steps (id, run_id, state, state_seq, try, role, model, provider, follow_up_id, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending') ON CONFLICT DO NOTHING`,
+        [sid, run.id, run.state, run.state_seq, tryNo, role, model, provider, followUpId ?? null],
       );
       return (await this.exec<Step>(c, "SELECT * FROM steps WHERE id = $1", [sid]))[0] ?? null;
     });
@@ -1275,14 +1387,16 @@ export class PgDb implements Db {
       return this.setStep(stepId, end, "status = 'running'");
     return this.inTx(async (connection) => {
       // A Move must see this snapshot or win the fence before the Step can record it.
-      const current = await this.exec(
+      const [current] = await this.exec<{ run_id: string; state: string; follow_up_id: string | null }>(
         connection,
-        `SELECT 1 FROM runs JOIN steps ON steps.run_id = runs.id
+        `SELECT steps.run_id, steps.state, steps.follow_up_id FROM runs JOIN steps ON steps.run_id = runs.id
          WHERE steps.id = $1 AND runs.state_seq = steps.state_seq AND runs.revert_pending IS NULL
          FOR SHARE OF runs`,
         [stepId],
       );
-      return current.length > 0 && this.setStep(stepId, end, "status = 'running'", connection);
+      if (!current || !(await this.setStep(stepId, end, "status = 'running'", connection))) return false;
+      if (current.follow_up_id) await this.queueSessionSnapshotReleases(connection, current.run_id, current.state);
+      return true;
     });
   }
 

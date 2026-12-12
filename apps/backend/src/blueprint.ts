@@ -249,7 +249,7 @@ export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerD
  * what happens to the ticket, a `plan` result is a plan, an `implement` result is a committed change, a `verify` result
  * is a verdict, and a `stage` result only reports. `grade` belongs to the core's Grading phase, never to a stage.
  */
-export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition";
+export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition" | "followup";
 
 const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   foreman: "triage",
@@ -275,6 +275,7 @@ export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
   grade: "grader",
   stage: "worker",
   transition: "foreman",
+  followup: "foreman-follow-up",
 };
 
 /** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
@@ -328,11 +329,11 @@ export function assignmentFor(
   state: string,
   role?: string | null,
 ): StageAssignment {
-  if (role === RECORD_ROLE.transition) {
+  if (role === RECORD_ROLE.transition || role === RECORD_ROLE.followup) {
     const name = cfg.blueprint?.format === "0.1" ? cfg.blueprint.worker : undefined;
     const foreman = name === undefined ? undefined : cfg.workers.get(name);
     if (!foreman) throw new Error("the Blueprint has no Foreman to pick the Transition");
-    return { ...assignment(cfg, state, foreman, {}), kind: "transition" };
+    return { ...assignment(cfg, state, foreman, {}), kind: role === RECORD_ROLE.followup ? "followup" : "transition" };
   }
   if (state === GRADE_STATE) return assignGrader(cfg);
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");

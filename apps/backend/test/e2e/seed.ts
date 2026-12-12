@@ -198,7 +198,7 @@ export class Seed {
     await this.db.migrate();
     // One statement: the server's engine opens threads for runs that need a person, and a thread opened between two deletes would still reference its run.
     await this.db.q(
-      "TRUNCATE run_threads, stake_attachments, stake_schedules, session_snapshot_releases, effects, events, steps, run_states, runs",
+      "TRUNCATE foreman_follow_ups, run_threads, stake_attachments, stake_schedules, session_snapshot_releases, effects, events, steps, run_states, runs",
     );
   }
 

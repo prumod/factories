@@ -249,9 +249,29 @@ export interface RunThreadList {
   threads: Array<RunThreadSummary>;
 }
 
+export type ForemanAction = { name: "stop" | "cancel" | "restart" } | { name: "rewind" | "rerun"; stage: string };
+
+export interface ForemanFollowUp {
+  id: string;
+  at: string;
+  author: string;
+  text: string;
+  reply: string | null;
+  answeredAt: string | null;
+  failed: boolean;
+  action: (ForemanAction & { decision: "applying" | "approved" | "rejected" | "expired" | "failed" | null }) | null;
+}
+
+export interface ForemanMessage {
+  id: string;
+  at: string;
+  text: string;
+}
+
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
   milestones: Array<RunMilestone>;
+  conversation?: { messages: Array<ForemanMessage>; followUps: Array<ForemanFollowUp> };
   /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, AWAIT_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
   prompt: RunThreadPrompt | null;
 }

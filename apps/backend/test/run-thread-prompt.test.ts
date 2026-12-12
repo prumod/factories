@@ -31,6 +31,7 @@ function setup(
   const thread: RunThread = { id: "t1", created_at: at("2026-03-04T09:30:00Z"), run: full };
   const db = {
     getRun: async () => full,
+    followUps: async () => [],
     runThreads: async () => [thread],
     runThread: async () => thread,
     runThreadOfRun: async () => thread,

@@ -23,7 +23,9 @@ export async function loadPreviousSessionSteps(ctx: StepCtx, step: Step): Promis
   return listStepsBefore(await ctx.db.stepsForRun(step.run_id), step).filter(
     (prior) =>
       prior.status === "succeeded" &&
-      (prior.role === RECORD_ROLE.transition || ofsStage(ctx, prior.state)?.worker === ctx.cfg.blueprint?.worker),
+      (prior.role === RECORD_ROLE.transition ||
+        prior.follow_up_id ||
+        ofsStage(ctx, prior.state)?.worker === ctx.cfg.blueprint?.worker),
   );
 }
 
@@ -44,6 +46,7 @@ function buildStageInputs(instructions: string, steps: ReadonlyArray<Step>) {
   const completed = steps.filter(
     (prior) =>
       prior.role !== RECORD_ROLE.transition &&
+      !prior.follow_up_id &&
       prior.status === "succeeded" &&
       prior.outcome &&
       waitStateOf(prior.outcome) === null,
@@ -61,7 +64,7 @@ function listStepsBefore(steps: Array<Step>, step: Step): Array<Step> {
 }
 
 export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<string, unknown>> {
-  if (step.role === RECORD_ROLE.transition) return {};
+  if (step.role === RECORD_ROLE.transition || step.follow_up_id) return {};
   const instructions = ofsStage(ctx, step.state)?.inputs;
   if (instructions === undefined) return {};
   return {
@@ -76,6 +79,7 @@ export async function completedStageStep(db: Db, transition: Step): Promise<Step
       step.state_seq === transition.state_seq &&
       step.try < transition.try &&
       step.role !== RECORD_ROLE.transition &&
+      !step.follow_up_id &&
       step.status === "succeeded" &&
       step.outcome,
   );

@@ -108,6 +108,7 @@ export interface EventData {
   "stage-prompt": { stage: StageContext };
   "stage-gates-prompt": { gates: Array<StageGate> };
   "transition-prompt": { stage: string | null; workerPrompt: string };
+  "foreman-reply-prompt": { workerPrompt: string };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
   /**
@@ -161,6 +162,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "stage-prompt",
   "stage-gates-prompt",
   "transition-prompt",
+  "foreman-reply-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
   "restart-prompt",

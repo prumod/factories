@@ -572,7 +572,9 @@ export class AgentSandbox {
     );
     if (reattach) {
       const enteredAt =
-        step.role === RECORD_ROLE.transition ? (step.started_at ?? step.created_at) : run.state_entered_at;
+        step.role === RECORD_ROLE.transition || step.follow_up_id
+          ? (step.started_at ?? step.created_at)
+          : run.state_entered_at;
       startedMs = timer.now() - (await runningSinceS((from, to) => ctx.db.downtimeS(from, to), enteredAt)) * 1000;
     }
     try {
@@ -957,7 +959,7 @@ export class AgentSandbox {
   }
 
   private availableGates(): Array<StageGate> {
-    if (this.assignment.kind === "transition") return [];
+    if (this.assignment.kind === "transition" || this.assignment.kind === "followup") return [];
     const stage = ofsStage(this.ctx, this.step.state);
     const reply = waitReplyOf(this.run.feedback);
     const answered = reply?.stage === this.step.state ? (reply.gates ?? {}) : {};
@@ -1042,7 +1044,11 @@ export class AgentSandbox {
   }
 
   private declaresOutputs(): boolean {
-    return this.assignment.kind !== "transition" && ofsStage(this.ctx, this.step.state)?.outputs !== undefined;
+    return (
+      this.assignment.kind !== "transition" &&
+      this.assignment.kind !== "followup" &&
+      ofsStage(this.ctx, this.step.state)?.outputs !== undefined
+    );
   }
 
   /**
@@ -1155,6 +1161,7 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
     }
     if (waitSkill !== null) {
+      if (kind === "followup") throw new StepFailure("a Foreman follow-up must return a reply");
       if (kind === "transition") {
         if (waitSkill === "approval") {
           throw new ForemanChoiceFailure("The Foreman requested approval during a Transition choice");

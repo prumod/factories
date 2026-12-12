@@ -5,7 +5,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { QUEUED_STATE } from "@factory/api/chat";
+import { isTerminalState, QUEUED_STATE } from "@factory/api/chat";
 
 import { withOperatorComments } from "./adapters/intake.js";
 import { assignmentFor, RECORD_ROLE, stageOf } from "./blueprint.js";
@@ -44,7 +44,7 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
-import { waitReplyOf } from "./waits.js";
+import { waitReplyOf, waitStateOf } from "./waits.js";
 import { completedStageStep, readStageOutputs, recordChildRun } from "./worker-session.js";
 
 export { AgentSandbox, buildTar, LiveSandbox, StepFailure, Superseded } from "./sandbox-runner.js";
@@ -153,7 +153,8 @@ function restartPrompt(ctx: StepCtx, run: Run, stage: StageContext): { restartPr
  * make); else a fresh sandbox.
  */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
-  const waitReplied = Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
+  const waitReplied =
+    !step.follow_up_id && Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
   // An Orchestrator restart re-attached the step: its sandbox is the one it had, restored only if a wait's reply restored it.
   if (step.sandbox_id && step.reattaches.length > 0)
     return { reattach: { sandbox: step.sandbox_id, restored: waitReplied } };
@@ -246,6 +247,47 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
       }
       const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
       if (turn.kind !== "result") throw new StepFailure("a Transition requires a choice");
+      return turn.result;
+    },
+    entry,
+  );
+}
+
+async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntryOptions): Promise<Dict> {
+  const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
+  if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
+  const foreman = ctx.cfg.workers.get(ctx.cfg.blueprint!.worker!)!;
+  const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt });
+  return AgentSandbox.use(
+    ctx,
+    run,
+    step,
+    async (sandbox) => {
+      if (await sandbox.needsInputs()) {
+        const { author, text: message } = followUp;
+        const steps = await ctx.db.stepsForRun(run.id);
+        const completed = steps.findLast(
+          (prior) =>
+            prior.state_seq === run.state_seq &&
+            prior.status === "succeeded" &&
+            prior.outcome &&
+            waitStateOf(prior.outcome) === null &&
+            !prior.follow_up_id,
+        );
+        const repo = await sandbox.sh("mkdir -p /workspace/repo");
+        if (repo.exitCode !== 0) throw new StepFailure("could not prepare the Foreman's session directory");
+        await sandbox.loadInputs(null, {
+          "follow-up.json": {
+            author,
+            text: message,
+            state: run.state,
+            issue: redactJson(run.ticket, (text) => ctx.redactor.text(text)),
+            outputs: completed ? readStageOutputs(completed.outcome!) : null,
+          },
+        });
+      }
+      const turn = await sandbox.claude(prompt, { restartPrompt: prompt });
+      if (turn.kind !== "result") throw new StepFailure("a Foreman follow-up must return a reply");
       return turn.result;
     },
     entry,
@@ -1092,14 +1134,14 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   try {
     await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
     const transition = step.role === RECORD_ROLE.transition;
-    const handler = transition ? doTransition : handlerOf(ctx, step.state);
+    const handler = step.follow_up_id ? doFollowUp : transition ? doTransition : handlerOf(ctx, step.state);
     // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, {
       ...sandboxEntry(run, step),
-      sessionSnapshot,
+      ...(!step.follow_up_id || !isTerminalState(run.state) ? { sessionSnapshot } : {}),
     });
-    if (!transition) {
+    if (!transition && !step.follow_up_id) {
       const reply = waitReplyOf(run.feedback);
       if (reply?.stage === step.state && reply.gates) outcome = { ...outcome, gates: reply.gates };
       outcome = await recordChildRun(ctx, run, step, outcome);

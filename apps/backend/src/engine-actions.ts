@@ -52,7 +52,7 @@ export class RunActionError extends Error {
 }
 
 /** The operator actions an engine offers (the dashboard and its chat call them). */
-export interface RunActions {
+export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
   approveRun(runId: string, stateSeq: number): Promise<RunActionOutcome>;
   declineRun(runId: string, stateSeq: number, note: string): Promise<RunActionOutcome>;
@@ -69,6 +69,11 @@ export interface RunActions {
   restartRun(runId: string, stateSeq?: number, workspace?: RunWorkspace): Promise<RunActionOutcome>;
   rewindRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
+}
+
+export interface RunActions extends OperatorRunActions {
+  sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome>;
+  decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome>;
 }
 
 /** The narrow engine surface operator actions need so state moves stay owned by Engine. */
@@ -153,6 +158,8 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
     return engine;
   }
   return {
+    sendFollowUp: async (runId, author, text) => (await engineOf(runId)).sendFollowUp(runId, author, text),
+    decideFollowUp: async (runId, id, approve) => (await engineOf(runId)).decideFollowUp(runId, id, approve),
     answerRun: async (runId, answer, stateSeq) => (await engineOf(runId)).answerRun(runId, answer, stateSeq),
     approveRun: async (runId, stateSeq) => (await engineOf(runId)).approveRun(runId, stateSeq),
     declineRun: async (runId, stateSeq, note) => (await engineOf(runId)).declineRun(runId, stateSeq, note),
@@ -172,7 +179,7 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
 }
 
 /** Build the operator action implementations bound to one factory Engine. */
-export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunActions {
+export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): OperatorRunActions {
   const { ctx } = host;
   const db = ctx.db;
 

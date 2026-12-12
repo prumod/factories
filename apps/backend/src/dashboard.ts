@@ -72,6 +72,7 @@ import { definitionFile, definitionList, factorySettings, snapshotDefinition } f
 import type { DefinitionSnapshot, DefinitionSource, SettingsSources } from "./dashboard-definition.js";
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { badRequest, jsonBody } from "./json.js";
+import { MAX_FOLLOW_UP_LENGTH } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
 import { matcherOf } from "./matcher.js";
 import { codepointCompare, repoRoot } from "./paths.js";
@@ -350,6 +351,7 @@ export type DashboardDb = Pick<
   | "runThreadById"
   | "runThreadOfRun"
   | "getOrCreateRunThread"
+  | "followUps"
 >;
 
 /** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
@@ -1003,7 +1005,15 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   // follow services.chat: the process builds a new chat when a factory starts, and a request meets the current one.
   const runThread = async (id: string) => {
     const thread = await db.runThreadById(id);
-    return thread && { factory: thread.run.factory, state: thread.run.state };
+    return (
+      thread && {
+        factory: thread.run.factory,
+        state: thread.run.state,
+        foremanSession:
+          settings.factories.find((factory) => factory.name === thread.run.factory)?.definition.blueprint?.format ===
+          "0.1",
+      }
+    );
   };
   let mounted: { chat: ChatServices; routes: { fetch(request: Request): Response | Promise<Response> } } | undefined;
   app.use(`${CHAT_API}/*`, async (c, next) => {
@@ -1027,6 +1037,32 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     if (!factory) return noFactory(c);
     const thread = await threads.read(factory.name, c.req.param("threadId"));
     return thread ? c.json(thread satisfies RunThreadDetail) : c.json({ error: "no such thread" }, 404);
+  });
+
+  const followUpBody = z.object({ text: z.string().trim().min(1).max(MAX_FOLLOW_UP_LENGTH) }).strict();
+  const decisionBody = z.object({ approve: z.boolean() }).strict();
+  app.post(`${F}/threads/:threadId/follow-ups`, async (c) => {
+    const user = await session(c);
+    if (!user) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await db.runThread(factory.name, c.req.param("threadId"));
+    if (!thread) return c.json({ error: "no such thread" }, 404);
+    const body = followUpBody.safeParse(await jsonBody(c));
+    if (!body.success) return badRequest(c, "enter a follow-up of up to 16,000 characters");
+    return act(c, () => actions.sendFollowUp(thread.run.id, user.login, body.data.text));
+  });
+
+  app.post(`${F}/threads/:threadId/follow-ups/:id/decision`, async (c) => {
+    if (!(await session(c))) return unauthorized(c);
+    const factory = factoryOf(c);
+    if (!factory) return noFactory(c);
+    const thread = await db.runThread(factory.name, c.req.param("threadId"));
+    if (!thread) return c.json({ error: "no such thread" }, 404);
+    const body = decisionBody.safeParse(await jsonBody(c));
+    const id = z.uuid().safeParse(c.req.param("id"));
+    if (!body.success || !id.success) return badRequest(c, "choose whether to approve the proposal");
+    return act(c, () => actions.decideFollowUp(thread.run.id, id.data, body.data.approve));
   });
 
   app.get(`${F}/runs/:runId/thread`, async (c) => {

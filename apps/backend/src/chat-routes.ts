@@ -26,7 +26,7 @@ export interface ChatAccess {
   /** The signed-in user of a request, or null. */
   user(c: Context): Promise<CurrentUser | null>;
   /** The factory and run state of a Run Thread; null for a conversation that is no Run Thread. */
-  runThread(threadId: string): Promise<{ factory: string; state: string } | null>;
+  runThread(threadId: string): Promise<{ factory: string; state: string; foremanSession?: boolean } | null>;
   /** The dashboard's public origin: the one origin the agent endpoint accepts credentials from. */
   origin: string;
 }
@@ -84,6 +84,7 @@ export function chatRoutes(
     const scope = c.req.header(RUN_THREAD_FACTORY_HEADER) ?? null;
     const bound = id === null ? null : await access.runThread(id);
     if (bound ? bound.factory !== scope : scope !== null) return c.json({ error: "no such thread" }, 404);
+    if (bound?.foremanSession) return c.json({ error: "this Run Thread uses the Foreman session" }, 404);
     if (asking && bound && isWaitState(bound.state)) return c.json({ error: "this run is waiting at a gate" }, 423);
     return null;
   };

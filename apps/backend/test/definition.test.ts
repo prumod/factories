@@ -359,6 +359,7 @@ describe("templates", () => {
         "stage-prompt",
         "stage-gates-prompt",
         "transition-prompt",
+        "foreman-reply-prompt",
         "goal-round-prompt",
         "wait-reply-prompt",
         "restart-prompt",

@@ -24,6 +24,7 @@ import { Engine, RunActionError } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { build as buildRunRecord } from "../src/records.js";
+import { runThreads } from "../src/run-threads.js";
 import { runMilestones, runPrompt } from "../src/run-views.js";
 import { Redactor } from "../src/redact.js";
 import { execute } from "../src/steps.js";
@@ -1097,6 +1098,136 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       vi.useRealTimers();
       world.sb.cleanup();
     }
+  });
+
+  async function threadForFollowUp() {
+    const { db } = await freshDb();
+    const world = outside(inlineStages());
+    const eng = factory(db, world);
+    const run = await untilState(eng, db, world, "read");
+    await cycle(eng);
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const thread = await threads.getOrCreate(run.factory, run.id);
+    if (!thread) throw new Error("the run has no thread");
+    return { db, eng, world, run, thread, threads };
+  }
+
+  dbTest("a follow-up resumes the Foreman's session and posts its answer in the thread", async () => {
+    const { db, eng, world, run, thread, threads } = await threadForFollowUp();
+    let received: unknown;
+    world.results.followup = (call) => {
+      received = JSON.parse(readFileSync(join(call.root, "workspace/.factory/follow-up.json"), "utf8"));
+      return { skill: "followup", reply: "The issue is within scope." };
+    };
+    await eng.sendFollowUp(run.id, "alice", "Is the issue within scope?");
+    await cycle(eng);
+    const detail = await threads.read(run.factory, thread.id);
+    const turn = (await db.stepsForRun(run.id)).find((step) => step.outcome?.skill === "followup");
+    const session = turn?.transcripts?.[0]
+      ? JSON.parse(readFileSync(turn.transcripts[0], "utf8").split("\n")[0]!).session_id
+      : null;
+
+    // state verification
+    expect(received).toMatchObject({ text: "Is the issue within scope?", author: "alice" });
+    expect(session).toBe("session-sb-1");
+    expect(detail?.conversation?.messages).toContainEqual(
+      expect.objectContaining({ text: "working token [REDACTED]" }),
+    );
+    expect(detail?.conversation?.followUps).toMatchObject([
+      { text: "Is the issue within scope?", reply: "The issue is within scope." },
+    ]);
+  });
+
+  dbTest("a follow-up waits for another Worker to hand back and reaches the Foreman with its outputs", async () => {
+    const dir = flatOfs((definition: Dict) => {
+      definition.blueprint.start.to = "read";
+      definition.blueprint.stages = {
+        read: { worker: "driver", prompt: "Read the issue.", to: "investigate" },
+        investigate: {
+          worker: "checker",
+          prompt: "Investigate the issue.",
+          outputs: "One finding.",
+          to: [
+            { stage: "rejected", when: "Already handled" },
+            { stage: "end", when: "Complete" },
+          ],
+        },
+      };
+    });
+    writeOfsFile(dir, "workers/checker/worker.md", "---\nworkerRole: custom\n---\nInvestigate.\n");
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.results.stage = () => ({ skill: "stage", summary: "Investigated.", outputs: { finding: "Already handled" } });
+    let received: unknown;
+    world.results.followup = (call) => {
+      received = JSON.parse(readFileSync(join(call.root, "workspace/.factory/follow-up.json"), "utf8"));
+      return { skill: "followup", reply: "The issue has already been handled." };
+    };
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const run = await untilState(eng, db, world, "investigate");
+    const threads = runThreads(
+      {
+        dataDir: world.dataDir,
+        factories: [{ name: run.factory, definition: world.cfg, redactor: new Redactor(REDACTION) }],
+      },
+      db,
+    );
+    const thread = await threads.getOrCreate(run.factory, run.id);
+    if (!thread) throw new Error("the run has no thread");
+    const child = world.sb.holdNextTurn("stage");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    await eng.advance(run);
+    await child.started;
+    await eng.sendFollowUp(run.id, "alice", "What did the investigation find?");
+    await eng.advance(run);
+    const working = await threads.read(run.factory, thread.id);
+    await child.finish();
+    await Promise.all(eng.inflight);
+    await cycle(eng);
+    const handedBack = await threads.read(run.factory, thread.id);
+    await cycle(eng);
+    await cycle(eng);
+    const ended = await threads.read(run.factory, thread.id);
+
+    // state verification
+    expect(working?.conversation?.followUps[0]?.reply).toBeNull();
+    expect(handedBack?.conversation?.followUps[0]?.reply).toBe("The issue has already been handled.");
+    expect(received).toMatchObject({ outputs: { finding: "Already handled" } });
+    expect(ended?.run.state).toBe("REJECTED");
+  });
+
+  dbTest("a Cancel proposed by the Foreman only takes effect after a person approves it", async () => {
+    const { eng, world, run, thread, threads } = await threadForFollowUp();
+    world.results.followup = () => ({
+      skill: "followup",
+      reply: "I propose cancelling this run.",
+      action: { name: "cancel" },
+    });
+    await eng.sendFollowUp(run.id, "alice", "Please cancel this run.");
+    await cycle(eng);
+    await cycle(eng);
+    const awaiting = await threads.read(run.factory, thread.id);
+    const followUp = awaiting?.conversation?.followUps[0];
+    if (!followUp) throw new Error("the Foreman posted no reply");
+    await eng.decideFollowUp(run.id, followUp.id, true);
+    const approved = await threads.read(run.factory, thread.id);
+
+    // state verification
+    expect(awaiting?.run.state).toBe("read");
+    expect(followUp.action).toMatchObject({ name: "cancel", decision: null });
+    expect(approved?.run.state).toBe("CANCELLED");
+    expect(approved?.conversation?.followUps[0]?.action).toMatchObject({ decision: "approved" });
   });
 
   dbTest.each([
