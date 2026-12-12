@@ -1,7 +1,7 @@
-# The factory definition (v1alpha2): a blueprint of Stages, run by Workers on Runners.
+# The Open Factory Spec 0.1 definition: a blueprint of Stages, run by Workers on Runners.
 # Adapted from an MIT-licensed example (see LICENSES/example-set.txt).
-# Validated by scripts/validate.sh against apps/backend/schemas/factory.schema.json.
-schemaVersion: v1alpha2
+# Validated by scripts/validate.sh in prumod/factories.
+schemaVersion: "0.1"
 name: factory
 description: >-
   Assigning a labeled GitHub issue to the factory starts one scoped
@@ -11,41 +11,69 @@ repositories:
   - owner: prumod
     name: factory
 workerDefaults:
-  model: claude-haiku-5-5
-  effort: xhigh
+  harness:
+    type: claude-code
+    model: claude-haiku-5-5
+    reasoningLevel: xhigh
   runner: linux-small
 
+scorerDefaults:
+  model: claude-opus-5-5
+  runner: linux-small
+networkPolicy:
+  allowedHosts:
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
+    - 172.17.0.1
+
 blueprint:
-  entry: triage
+  worker: foreman
+  start:
+    to: triage
   stages:
-    - id: triage
+    triage:
       worker: foreman
+      prompt:
+        file: stages/triage.md
       skills: [triage]
-      routes:
-        - to: plan
-          when: the issue is actionable
-    - id: plan
+      comment: deliverable
+      gates:
+        clarification:
+          when: The request is missing information needed to tell what change is wanted.
+          prompt: What change should the factory make, and what observable result would show it is done?
+          outputs: The missing requirements or a clarification that the request is out of scope.
+      to:
+        - stage: rejected
+          when: Triage rejected the request. Use its reason.
+        - stage: plan
+          when: Triage accepted the request and supplied a deliverable and verification.
+        - stage: escalated
+          when: Triage still needs information after clarification. State what is missing.
+    plan:
       worker: planner
+      prompt:
+        file: stages/plan.md
       skills: [plan]
-      routes:
-        - to: implement
-          when: the plan is ready to implement
-    - id: implement
+      to: implement
+    implement:
       worker: implementer
+      prompt:
+        file: stages/implement.md
       skills: [implement]
       goal_rounds: true
-      routes:
-        - to: verify
-          when: the change is committed
-    - id: verify
+      to: verify
+    verify:
       worker: reviewer
+      prompt:
+        file: stages/verify.md
       skills: [verify]
-      routes:
-        - to: done
+      to:
+        - stage: end
           when: every check passes
-        - to: implement
+        - stage: implement
           when: a check failed and a fix is needed
-        - to: escalated
+        - stage: escalated
           when: the failure cannot be fixed
 
 # ---- Factory settings ----
@@ -76,21 +104,13 @@ poll_interval_seconds: 20
 # Minutes a run may stay in a state before it moves to ESCALATED. Only time the
 # factory is running counts: a suspended or stopped host does not use up the limit.
 timeouts_minutes:
-  RECEIVED: 1440
   triage: 15
   plan: 20
-  AWAIT_PLAN_APPROVAL: 10080
   implement: 40
   verify: 45
   GRADE: 30
   OPEN_PR: 30
-  NEEDS_INFO: 10080
-
-plan_approval:
-  # A plan whose risk is in this list waits in AWAIT_PLAN_APPROVAL for a
-  # "/factory approve" comment from a human. Empty by default: the base runs
-  # unattended and leaves risk review to issue #2; set e.g. [high] to opt in.
-  required_for_risk: []
+  AWAIT_GATE: 10080
 
 # Wait for the target repo's checks on the PR head before a run finishes.
 wait_for_ci_checks: true
@@ -119,4 +139,4 @@ sandbox_user:
 
 notify:
   adapter: slack
-  events: [ESCALATED, NEEDS_INFO]
+  events: [ESCALATED]

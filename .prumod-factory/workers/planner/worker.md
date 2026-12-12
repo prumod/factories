@@ -1,6 +1,6 @@
 ---
 description: Plans the scoped change before it is implemented.
-workerRole: SPEC
+workerRole: spec
 ---
 # Planner
 

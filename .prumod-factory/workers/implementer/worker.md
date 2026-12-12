@@ -1,6 +1,6 @@
 ---
 description: Implements an assigned, in-scope issue and delivers a reviewable pull request.
-workerRole: IMPLEMENT
+workerRole: implement
 ---
 <!-- Copied from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt. -->
 # Implementation
