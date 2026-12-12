@@ -32,11 +32,41 @@ function yamlFilesIn(dir: string): Array<string> {
     .map((name) => join(dir, name));
 }
 
-function checkSuite(coreDir: string, root: string, slug: string): Array<string> {
+/** What a suite's names refer to: the definition's Workers and Stages, and the suites read before it. */
+interface Known {
+  workers: ReadonlySet<string>;
+  stages: ReadonlySet<string>;
+  /** Suite `name` to the file that declared it. */
+  suiteNames: Map<string, string>;
+}
+
+/** M35, M38 and M39: a suite's name is unique, and what it targets and compares exists. */
+function checkSuiteNames(root: string, suiteFile: string, suite: Dict, known: Known): void {
+  const owner = known.suiteNames.get(suite.name);
+  if (owner !== undefined)
+    throw new Error(`${suiteFile}: suite name '${suite.name}' is already used by ${relative(root, owner)}`);
+  known.suiteNames.set(suite.name, suiteFile);
+  if (suite.stage !== undefined && !known.stages.has(suite.stage))
+    throw new Error(`${suiteFile}: stage '${suite.stage}' is not a Stage of the Blueprint`);
+  if (suite.worker !== undefined && !known.workers.has(suite.worker))
+    throw new Error(`${suiteFile}: worker '${suite.worker}' is not a Worker of the definition`);
+  const configurations: ReadonlyArray<Dict> = suite.configurations ?? [];
+  configurations.forEach(({ name, workers }, index) => {
+    if (configurations.findIndex((other) => other.name === name) !== index)
+      throw new Error(`${suiteFile}: configuration name '${name}' is used twice`);
+    for (const { worker } of workers ?? []) {
+      if (!known.workers.has(worker))
+        throw new Error(`${suiteFile}: configuration '${name}' names unknown worker '${worker}'`);
+    }
+  });
+}
+
+function checkSuite(coreDir: string, root: string, slug: string, known: Known): Array<string> {
   const folder = join(root, "benchmarks", slug);
   const suiteFile = join(folder, "suite.yaml");
   if (!isFile(suiteFile)) throw new Error(`benchmarks/${slug}: suite.yaml is missing`);
   const suite = readYaml(coreDir, "benchmark-suite.schema.json", suiteFile);
+  checkSuiteNames(root, suiteFile, suite, known);
   const taskFiles = yamlFilesIn(join(folder, "tasks"));
   for (const task of suite.tasks ?? []) {
     if (!taskFiles.includes(join(folder, "tasks", `${task}.yaml`)))
@@ -53,18 +83,41 @@ function checkSuite(coreDir: string, root: string, slug: string): Array<string> 
   return [suiteFile, ...taskFiles];
 }
 
-function benchmarkFiles(coreDir: string, root: string): Array<string> {
+function benchmarkFiles(coreDir: string, root: string, known: Known): Array<string> {
   const dir = join(root, "benchmarks");
   if (!isDir(dir)) return [];
   return readdirSync(dir)
     .filter((name) => !name.startsWith(".") && isDir(join(dir, name)))
     .sort()
-    .flatMap((slug) => checkSuite(coreDir, root, slug));
+    .flatMap((slug) => checkSuite(coreDir, root, slug, known));
+}
+
+/** An HTTP header name is a token (RFC 9110, section 5.6.2). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/**
+ * The standardized headers that carry a credential (RFC 9110 and RFC 6265), compared by exact name without regard to
+ * case. A name that merely contains a word such as `auth` (`X-Author-Delivery-Id`) says nothing about its content.
+ */
+const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+]);
+
+/** M29 and M30: `deliveryIdHeader` is a valid header name and does not name a credential-bearing header. */
+function checkDeliveryHeader(file: string, webhook: Dict): void {
+  const header = webhook.deliveryIdHeader;
+  if (header === undefined) return;
+  if (!HEADER_NAME.test(header))
+    throw new Error(`${file}: deliveryIdHeader '${header}' is not a valid HTTP header name`);
+  if (CREDENTIAL_HEADERS.has(header.toLowerCase()))
+    throw new Error(`${file}: deliveryIdHeader '${header}' names a credential-bearing header`);
 }
 
 function webhookFiles(coreDir: string, root: string): Array<string> {
   const files = yamlFilesIn(join(root, "webhooks"));
-  for (const file of files) readYaml(coreDir, "webhook.schema.json", file);
+  for (const file of files) checkDeliveryHeader(file, readYaml(coreDir, "webhook.schema.json", file));
   return files;
 }
 
@@ -72,7 +125,17 @@ function webhookFiles(coreDir: string, root: string): Array<string> {
 export function readNotRunningYet(
   coreDir: string,
   root: string,
-  { integrations, scorerFiles }: { integrations: ReadonlyArray<unknown>; scorerFiles: ReadonlyArray<string> },
+  {
+    integrations,
+    scorerFiles,
+    workers,
+    stages,
+  }: {
+    integrations: ReadonlyArray<unknown>;
+    scorerFiles: ReadonlyArray<string>;
+    workers: ReadonlySet<string>;
+    stages: ReadonlySet<string>;
+  },
 ): NotRunningYet {
   const feature =
     (name: string) =>
@@ -81,7 +144,7 @@ export function readNotRunningYet(
   return new Map([
     ...factoryFile,
     ...scorerFiles.map(feature("scorer")),
-    ...benchmarkFiles(coreDir, root).map(feature("benchmark")),
+    ...benchmarkFiles(coreDir, root, { workers, stages, suiteNames: new Map() }).map(feature("benchmark")),
     ...webhookFiles(coreDir, root).map(feature("webhook")),
   ]);
 }

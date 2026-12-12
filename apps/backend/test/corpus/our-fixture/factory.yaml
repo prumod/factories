@@ -1,0 +1,70 @@
+schemaVersion: "0.1"
+name: our-fixture
+description: Our own definition for the conformance corpus. It nests two Scopes (work holds docs) and declares Gates, one on
+  a root Stage and one inside a nested Scope. It is not from the spec or from Warp.
+repositories:
+  - owner: example
+    name: api
+workerDefaults:
+  model: test-model
+  runner: linux
+blueprint:
+  worker: driver
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: driver
+      displayName: Triage
+      prompt:
+        file: stages/triage.md
+      outputs: The scoped change.
+      gates:
+        go-ahead:
+          prompt: Ask the requester whether the scoped change may go ahead.
+          outputs: go ahead, or stop with the reason.
+      to: work
+    work:
+      worker: builder
+      displayName: Build the change
+      inputs: The scoped change.
+      outputs: The accepted change and its documentation.
+      start:
+        to: implement
+      stages:
+        implement:
+          worker: builder
+          prompt: Make the change.
+          to: review
+        review:
+          worker: reviewer
+          prompt: Review the change.
+          outputs: Findings on the change.
+          gates:
+            design-check:
+              prompt: Ask a person whether the design of the change is acceptable.
+              outputs: approve, or revise with the reason.
+          to:
+            - stage: implement
+              when: Changes remain after the review and the design check.
+            - stage: docs
+              when: The change is accepted.
+        docs:
+          worker: writer
+          start:
+            to: draft
+          stages:
+            draft:
+              worker: writer
+              prompt: Draft the documentation of the change.
+              to: proof
+            proof:
+              worker: reviewer
+              prompt: Proofread the documentation.
+              to: end
+          to: end
+      to: verify
+    verify:
+      worker: checker
+      prompt: Run the checks and report a verdict.
+      to: end
