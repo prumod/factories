@@ -154,7 +154,8 @@ An Owner or Member action on a run that has reached a Stage that stops any activ
 _Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-and-Restart, not this)
 
 **Gate**:
-A Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
+In an Open Factory Spec 0.1 Blueprint, a declared pause inside a Stage. The Worker evaluates conditional Gates and records whether each opens, with a reason. The factory opens completion Gates when the Stage submits its result. The run pauses in `AWAIT_GATE` until an Owner or Member replies. The Worker resumes in the same Stage and can reopen the Gate if it needs a different reply.
+In v1alpha2, a Stage of `kind: gate` where the run waits in `gate:<stage ID>` for a person's route choice or reply.
 
 **Approval request**:
 A request an agent makes during a Stage for a person to approve a text before the work continues. Each request has a kind: `content`, `tool use` or `stage move`. The blueprint sets where each answer leads, per kind. The run waits in the state `AWAIT_APPROVAL` until a person approves or declines it. If no one answers within 7 days, the run ends in `ESCALATED`. A 0.1 definition has no approval requests: its Worker asks a Question with the choices `approve` and `decline`.

@@ -7,7 +7,7 @@
  * moment. Every event needs exactly one handler. A definition holds no templates.
  */
 import type { ResultKind } from "./blueprint.js";
-import type { Config, Worker } from "./config.js";
+import type { Config, StageGate, Worker } from "./config.js";
 import type { Run } from "./db.js";
 
 /** What every event carries: the run and the whole loaded definition (one factory folder). An event of no run (RunlessEvent) carries only the definition. */
@@ -106,6 +106,7 @@ export interface EventData {
    * and its outgoing routes).
    */
   "stage-prompt": { stage: StageContext };
+  "stage-gates-prompt": { gates: Array<StageGate> };
   "transition-prompt": { stage: string | null; workerPrompt: string };
   /** The prompt of a `claude -p --continue` round of a stage with goal-rounds: the verification command still fails. */
   "goal-round-prompt": { stage: StageContext; check: DoneCheck };
@@ -113,7 +114,7 @@ export interface EventData {
    * The prompt of a `claude -p --continue` turn that resumes a Stage after a wait (ADR 0002): what the Worker asked for
    * (`request`) and the person's reply (`reply`), both redacted.
    */
-  "wait-reply-prompt": { stage: StageContext; request: string; reply: string };
+  "wait-reply-prompt": { stage: StageContext; request: string; reply: string; gate?: string };
   /**
    * The prompt of a `claude -p --continue` turn that relaunches an agent that died inside its sandbox while an Orchestrator
    * restart left it unwatched (ADR 0005): it tells the agent its session was interrupted, to continue and to check its last tool call.
@@ -158,6 +159,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "rejected",
   "pr-body",
   "stage-prompt",
+  "stage-gates-prompt",
   "transition-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",

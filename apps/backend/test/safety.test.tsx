@@ -99,6 +99,7 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
 /** The event data for each message of the core's templates. */
 const PROMPT_EVENTS = [
   "stage-prompt",
+  "stage-gates-prompt",
   "transition-prompt",
   "goal-round-prompt",
   "wait-reply-prompt",
@@ -154,6 +155,9 @@ for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {
 }
 const check = { command: "npm test -- csv", exitCode: 1, output: "1 failed\n", round: 2, of: 3 };
 const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, EventData[N]]> } = {
+  "stage-gates-prompt": [
+    [cfg, { gates: [{ name: "release", when: "Risk is high", prompt: "Approve?", outputs: "Approval or feedback" }] }],
+  ],
   "transition-prompt": [
     [cfg, { stage: null, workerPrompt: "Drive the run." }],
     [cfg, { stage: "verify", workerPrompt: "Drive the run." }],
@@ -193,6 +197,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
       },
     ],
     [cfg, { stage: stageOf("implement"), request: "Which API version?", reply: "" }],
+    [cfg, { stage: stageOf("implement"), gate: "review", request: "Expected reply: approval", reply: "Rename it." }],
   ],
   "restart-prompt": [
     [cfg, { stage: stageOf("triage") }],

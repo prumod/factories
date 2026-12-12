@@ -191,7 +191,7 @@ function renderGateView(
     case "gate":
       return {
         region: `Decide at ${prompt.label}`,
-        placeholder: "Reply to the gate, or choose a route below",
+        placeholder: prompt.routes.length ? "Reply to the gate, or choose a route below" : "Write your reply",
         actions: (
           <div className="flex flex-wrap items-center justify-end gap-2">
             {prompt.routes.map((r) => (

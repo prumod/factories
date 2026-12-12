@@ -206,7 +206,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
   /** The run, if it waits at a gate and `stateSeq` is still its state_seq: the operator acts on the gate they saw, and no other. */
   async function loadGateWait(runId: string, action: "route" | "reply", stateSeq: number): Promise<Run> {
     const run = await loadRun(runId);
-    if (gateOfWait(run.state) === null) {
+    if (gateOfWait(run.state) === null && !(action === "reply" && run.state === "AWAIT_GATE")) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}, not at a gate`);
     }
     assertStateSeq(run, action, stateSeq);
@@ -474,6 +474,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): RunA
       if (reply.trim() === "") throw new RunActionError("invalid", "the reply is empty");
       // The operator may paste a secret: what the run keeps, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(reply);
+      if (run.state === "AWAIT_GATE") {
+        try {
+          await host.resumeWait(run, text, `the operator replied: ${text}`);
+        } catch (error) {
+          if (error instanceof RunChangedError) throw changedWhileActing("reply", run);
+          throw error;
+        }
+        const resumed = await loadRun(run.id);
+        await host.syncOperatorAction(resumed, "reply", text);
+        return { run: resumed };
+      }
       const gate = gateOfWait(run.state)!;
       const key = `${run.id}:gate-reply:${run.state_seq}:${digest(text)}`;
       const comments = [...(run.ticket.comments ?? []), operatorComment(key, text, now())];

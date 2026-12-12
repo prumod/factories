@@ -98,7 +98,7 @@ export function runThreads(
       const gateOf = (stage: string) => (definition ? gateView(definition, stage) : null);
       return {
         ...view(thread),
-        milestones: runMilestones(thread.run, states, events, redact),
+        milestones: runMilestones(thread.run, states, events, redact, steps),
         prompt: runPrompt(thread.run, states, steps, redact, gateOf),
       };
     },
