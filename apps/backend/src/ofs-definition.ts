@@ -6,9 +6,11 @@ import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api
 import { ofsTarget, reworkLimitOf } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, StageGate, WorkerDefaults } from "./config.js";
 import { readOfsTriggers } from "./ofs-automation.js";
+import { checkRepositoryForges, checkRequiredRepos } from "./ofs-forges.js";
 import { readNotRunningYet } from "./ofs-measures.js";
 import type { NotRunningYet } from "./ofs-measures.js";
 import { checkOfsSchema } from "./ofs-schema.js";
+import { checkScorer, checkScorerNames } from "./ofs-scorers.js";
 import { globStar, isDir, isFile } from "./paths.js";
 
 export interface OfsMarkdown {
@@ -283,9 +285,17 @@ function readRunner(coreDir: string, file: string): Dict {
   return runner;
 }
 
-function readScorer(coreDir: string, path: string, defaults: Dict, runners: ReadonlyMap<string, Dict>): OfsMarkdown {
+function readScorer(
+  coreDir: string,
+  path: string,
+  defaults: Dict,
+  runners: ReadonlyMap<string, Dict>,
+  workers: ReadonlyMap<string, OfsMarkdown>,
+  stages: ReadonlyMap<string, FlatStage>,
+): OfsMarkdown {
   const scorer = readMarkdown(coreDir, path, "scorer.schema.json");
   const { front } = scorer;
+  checkScorer(scorer, workers, stages);
   checkUnavailable(front, ["secrets", "mcpServers"], path);
   checkRunner(runners, front.runner, path);
   return {
@@ -294,9 +304,10 @@ function readScorer(coreDir: string, path: string, defaults: Dict, runners: Read
   };
 }
 
-function readAutomation(coreDir: string, file: string, stages: ReadonlyMap<string, FlatStage>): Automation {
+function readAutomation(coreDir: string, file: string, raw: Dict, stages: ReadonlyMap<string, FlatStage>): Automation {
   const { front, body } = readMarkdown(coreDir, file, "automation.schema.json");
   checkHarness(front.harness, file);
+  checkRequiredRepos(raw, front.requiredRepos, file);
   checkUnavailable(front, ["worker", "model", "harness", "runner", "secrets", "mcpServers", "requiredRepos"], file);
   if (front.stage !== undefined && !stages.has(front.stage)) {
     throw new Error(`${file}: stage '${front.stage}' is not a Stage of the Blueprint`);
@@ -336,7 +347,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   const parsed = parseYaml(text, path);
   checkNoApprovals(parsed, path);
   const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parsed);
-  checkCodeForges(raw, path);
+  checkRepositoryForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
   const egressPolicy = join(root, "policies", "egress.yaml");
   if (isFile(egressPolicy)) {
@@ -355,6 +366,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     ]),
   );
   for (const { path: file, front } of workers.values()) {
+    checkRequiredRepos(raw, front.requiredRepos, file);
     checkUnavailable(front, ["secrets", "mcpServers", "requiredRepos", "spawnableBy"], file);
     checkHarness(front.harness, file);
     checkSkillReferences(root, file, front.skills ?? [], file);
@@ -391,9 +403,18 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   const scorers = new Map(
     listDefinitionFiles(root, "scorers", "scorer.md").map((file) => [
       basename(dirname(file)),
-      readScorer(coreDir, file, raw.scorerDefaults ?? {}, runners),
+      readScorer(coreDir, file, raw.scorerDefaults ?? {}, runners, workers, stages),
     ]),
   );
+  checkScorerNames(root, [...scorers.values()]);
+  // Read before the forge rejection, as the Workers are: M6 and M7 explain a bad reference before an unsupported forge hides it.
+  const automations = new Map(
+    listDefinitionFiles(root, "automations", "automation.md").map((file) => [
+      basename(dirname(file)),
+      readAutomation(coreDir, file, raw, stages),
+    ]),
+  );
+  checkCodeForges(raw, path);
   return {
     raw,
     workers,
@@ -402,13 +423,10 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     notRunningYet: readNotRunningYet(coreDir, root, {
       integrations: raw.integrations ?? [],
       scorerFiles: [...scorers.values()].map(({ path: file }) => file),
+      workers: new Set(workers.keys()),
+      stages: new Set(stages.keys()),
     }),
-    automations: new Map(
-      listDefinitionFiles(root, "automations", "automation.md").map((file) => [
-        basename(dirname(file)),
-        readAutomation(coreDir, file, stages),
-      ]),
-    ),
+    automations,
     blueprint,
     promptFiles: nodes.flatMap(({ path: file }) => (file === undefined ? [] : [relative(root, file)])),
   };

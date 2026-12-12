@@ -661,7 +661,7 @@ describe("unknown events, keys and operators are rejected at load", () => {
     ],
     [
       "several schedules in one automation",
-      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily'}}\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@hourly'}}\n",
+      "triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily', name: first}}\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@hourly', name: second}}\n",
       /more than one schedule trigger in an automation is not supported yet/,
     ],
     [
