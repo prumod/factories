@@ -1,5 +1,5 @@
 import type { StepCtx } from "./ctx.js";
-import type { FactoryRunSnapshot } from "./factory-read-server.js";
+import type { FactoryReadSnapshot } from "./factory-read-server.js";
 import { runMilestones, summary } from "./run-views.js";
 
 export const FACTORY_MCP_CONFIG = "/workspace/.factory/factory-mcp.json";
@@ -13,21 +13,20 @@ export const factoryMcpConfig = {
   },
 };
 
-export async function factoryRunSnapshot({
-  cfg: definition,
-  db,
-  redactor,
-}: StepCtx): Promise<Array<FactoryRunSnapshot>> {
+const MAX_SNAPSHOT_RUNS = 500;
+
+export async function factoryRunSnapshot({ cfg: definition, db, redactor }: StepCtx): Promise<FactoryReadSnapshot> {
   const redact = (text: string) => redactor.text(text);
-  const runs = await db.listRuns(definition.name);
+  const recent = await db.listRuns(definition.name, MAX_SNAPSHOT_RUNS + 1);
+  const runs = recent.slice(0, MAX_SNAPSHOT_RUNS);
   // Only IDs from the factory-scoped query reach the milestone queries. The sandbox receives no store credentials.
-  return Promise.all(
-    runs.map(async (run) => {
-      const [states, events, steps] = await Promise.all([
-        db.states(run.id),
-        db.eventsForRun(run.id),
-        db.stepsForRun(run.id),
-      ]);
+  const history = await db.runHistory(runs.map((run) => run.id));
+  return {
+    truncated: recent.length > MAX_SNAPSHOT_RUNS,
+    runs: runs.map((run) => {
+      const states = history.states.get(run.id) ?? [];
+      const events = history.events.get(run.id) ?? [];
+      const steps = history.steps.get(run.id) ?? [];
       const view = summary(run, redact);
       const reason = states.at(-1)?.reason;
       const reply =
@@ -50,5 +49,5 @@ export async function factoryRunSnapshot({
               },
       };
     }),
-  );
+  };
 }

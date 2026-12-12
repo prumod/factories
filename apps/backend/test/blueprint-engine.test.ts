@@ -2021,6 +2021,19 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     }
   });
 
+  dbTest("root Worker Stages and Transition picks receive no factory read snapshot", async () => {
+    const world = outside(inlineStages());
+    const { db } = await freshDb();
+    await runToEnd(factory(db, world), db, world);
+    const turns = world.agentCalls.map((call) => call.skill);
+    const uploads = world.sb.uploads.map((upload) => upload.path);
+
+    expect(turns).toContain("triage");
+    expect(turns).toContain("transition");
+    expect(uploads).not.toContain("/workspace/.factory/factory-runs.json");
+    expect(world.agentCalls.every((call) => !call.command.includes("--mcp-config"))).toBe(true);
+  });
+
   async function threadForFollowUp() {
     const { db } = await freshDb();
     const world = outside(inlineStages());
@@ -2067,6 +2080,143 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     expect(thread && thread.conversation?.followUps).toMatchObject([{ text: question, reply: "No runs escalated." }]);
   });
 
+  dbTest("a question only sees the newest 500 factory runs and list_runs reports truncation", async () => {
+    const world = outside(inlineStages());
+    world.gh.issues.clear();
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const { run } = await eng.createOperatorRun("alice", { kind: "question", text: "What ran lately?" });
+    for (const index of Array.from({ length: 500 }, (_, index) => index)) {
+      const id = `history-${index}`;
+      await db.createRun(id, run.factory, run.ticket, world.cfg.version, "test");
+      await db.move(id, "DONE");
+    }
+    let listing: unknown;
+    let oldest: unknown;
+    world.results.followup = ({ root }) => {
+      const results = callFactoryTools(root, [
+        { name: "list_runs", arguments: { offset: 499 } },
+        { name: "read_run", arguments: { run_id: run.id } },
+      ]);
+      [listing, oldest] = results;
+      return { skill: "followup", reply: "Here is the recent history." };
+    };
+    await cycle(eng);
+    await cycle(eng);
+
+    expect(await db.getRun(run.id)).toMatchObject({ state: "DONE" });
+    expect(listing).toEqual({ truncated: true, runs: [expect.objectContaining({ state: "DONE" })] });
+    expect(oldest).toBeNull();
+  });
+
+  dbTest("a question is answered without read tools when uploading their snapshot fails", async () => {
+    const world = outside(inlineStages());
+    world.gh.issues.clear();
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const upload = world.sb.upload.bind(world.sb);
+    vi.spyOn(world.sb, "upload").mockImplementation(async (id, path, data) => {
+      if (path === "/workspace/.factory/factory-runs.json") throw new Error("snapshot upload failed");
+      return upload(id, path, data);
+    });
+    let providedTools = false;
+    world.results.followup = (call) => {
+      providedTools = call.command.includes("--mcp-config");
+      return { skill: "followup", reply: "I can still answer." };
+    };
+    const { run } = await eng.createOperatorRun("alice", { kind: "question", text: "Can you still answer?" });
+    await cycle(eng);
+    await cycle(eng);
+
+    expect(await db.getRun(run.id)).toMatchObject({ state: "DONE" });
+    expect(providedTools).toBe(false);
+  });
+
+  dbTest("an agy Foreman answers when MCP registration is refused and cleans up", async () => {
+    const world = outside(inlineStages());
+    world.cfg.workers.get("driver")!.provider = "agy";
+    world.gh.issues.clear();
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const authPath = join(tmp("agy-auth-"), "token");
+    writeFileSync(authPath, "fake auth");
+    const previousAuthPath = process.env.FACTORY_AGY_AUTH_FILE;
+    process.env.FACTORY_AGY_AUTH_FILE = authPath;
+    try {
+      world.sb.before.push((_id, command) => {
+        if (command.startsWith("agy mcp add ")) return { exitCode: 1, stdout: "", stderr: "registration refused" };
+        if (command === "agy mcp remove factory") return { exitCode: 0, stdout: "", stderr: "" };
+      });
+      world.results.followup = () => ({ skill: "followup", reply: "I can still answer." });
+      const { run } = await eng.createOperatorRun("alice", { kind: "question", text: "Can you still answer?" });
+      await cycle(eng);
+      await cycle(eng);
+      const commands = world.sb.commands.map(({ command }) => command);
+
+      expect(await db.getRun(run.id)).toMatchObject({ state: "DONE" });
+      expect(commands).toContain("agy mcp remove factory");
+      expect(commands).toContainEqual(expect.stringMatching(/^rm -f .*factory-runs\.json$/));
+    } finally {
+      if (previousAuthPath === undefined) delete process.env.FACTORY_AGY_AUTH_FILE;
+      else process.env.FACTORY_AGY_AUTH_FILE = previousAuthPath;
+    }
+  });
+
+  dbTest("a thrown Foreman turn clears the read tool files", async () => {
+    const world = outside(inlineStages());
+    world.gh.issues.clear();
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    let configWasPresent = false;
+    vi.spyOn(world.sb, "startCommand").mockImplementation(async (id) => {
+      configWasPresent = existsSync(join(world.sb.root(id), "workspace/.factory/factory-mcp.json"));
+      throw new Error("the Foreman turn disconnected");
+    });
+    await eng.createOperatorRun("alice", { kind: "question", text: "Which runs escalated?" });
+    await cycle(eng);
+    const fileRemoval = world.sb.commands.find(({ command }) =>
+      command.startsWith("rm -f /workspace/.factory/factory-mcp.json "),
+    );
+
+    expect(configWasPresent).toBe(true);
+    expect(fileRemoval?.command).toContain("/workspace/.factory/factory-runs.json");
+  });
+
+  function callFactoryTools(root: string, tools: Array<{ name: string; arguments: Dict }>): Array<unknown> {
+    const config = JSON.parse(readFileSync(join(root, "workspace/.factory/factory-mcp.json"), "utf8"));
+    const server = config.mcpServers.factory;
+    const input =
+      [
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" },
+          },
+        },
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        ...tools.map((params, index) => ({ jsonrpc: "2.0", id: index + 2, method: "tools/call", params })),
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n";
+    const output = execFileSync(
+      process.execPath,
+      server.args.map((path: string) => join(root, path)),
+      { input, encoding: "utf8" },
+    );
+    const calls = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    return tools.map((_, index) => {
+      const text = calls.find((entry) => entry.id === index + 2)?.result?.content?.[0]?.text;
+      return text === undefined ? undefined : JSON.parse(text);
+    });
+  }
+
   dbTest("the Foreman's MCP tools filter runs and read milestones only in its own factory", async () => {
     const { db, eng, world, run } = await threadForFollowUp();
     const ticket = { ...run.ticket, labels: ["priority"] };
@@ -2074,61 +2224,28 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
     await db.createRun("other-run", "other-factory", ticket, world.cfg.version, "test");
     await db.move("own-run", "ESCALATED", "Verification failed");
     await db.move("other-run", "ESCALATED", "Private outcome");
-    const calls: Array<Dict> = [];
+    let results: Array<unknown> = [];
     world.results.followup = ({ root }) => {
-      const config = JSON.parse(readFileSync(join(root, "workspace/.factory/factory-mcp.json"), "utf8"));
-      const server = config.mcpServers.factory;
-      const request = (id: number, method: string, params: Record<string, unknown>) => ({
-        jsonrpc: "2.0",
-        id,
-        method,
-        params,
-      });
-      const toolCall = (id: number, name: string, args: Record<string, unknown>) =>
-        request(id, "tools/call", { name, arguments: args });
-      const input =
-        [
-          request(1, "initialize", {
-            protocolVersion: "2025-03-26",
-            capabilities: {},
-            clientInfo: { name: "test", version: "1" },
-          }),
-          { jsonrpc: "2.0", method: "notifications/initialized" },
-          toolCall(2, "list_runs", { state: "ESCALATED", labels: ["priority"], since: "2000-01-01T00:00:00Z" }),
-          toolCall(3, "list_runs", { before: "2000-01-01T00:00:00Z" }),
-          toolCall(4, "read_run", { run_id: "own-run" }),
-          toolCall(5, "read_run", { run_id: "other-run" }),
-        ]
-          .map((line) => JSON.stringify(line))
-          .join("\n") + "\n";
-      const output = execFileSync(
-        process.execPath,
-        server.args.map((path: string) => join(root, path)),
-        { input, encoding: "utf8" },
-      );
-      calls.push(
-        ...output
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      );
+      results = callFactoryTools(root, [
+        { name: "list_runs", arguments: { state: "ESCALATED", labels: ["priority"], since: "2000-01-01T00:00:00Z" } },
+        { name: "list_runs", arguments: { before: "2000-01-01T00:00:00Z" } },
+        { name: "read_run", arguments: { run_id: "own-run" } },
+        { name: "read_run", arguments: { run_id: "other-run" } },
+      ]);
       return { skill: "followup", reply: "One run escalated." };
     };
     await eng.sendFollowUp(run.id, "alice", "Did any priority runs escalate?");
     await cycle(eng);
-    const toolResult = (id: number) => {
-      const call = calls.find((entry) => entry.id === id);
-      return call?.result?.content?.[0]?.text === undefined ? undefined : JSON.parse(call.result.content[0].text);
-    };
+    const [filtered, before, own, other] = results;
 
-    expect(toolResult(2)).toMatchObject({ runs: [{ id: "own-run" }] });
-    expect(toolResult(3)).toEqual({ runs: [] });
-    expect(toolResult(4)).toMatchObject({
+    expect(filtered).toMatchObject({ runs: [{ id: "own-run" }] });
+    expect(before).toEqual({ runs: [] });
+    expect(own).toMatchObject({
       run: { id: "own-run", state: "ESCALATED" },
       milestones: expect.arrayContaining([expect.objectContaining({ to: "ESCALATED", reason: "Verification failed" })]),
     });
-    expect(toolResult(5)).toBeNull();
-    expect(JSON.stringify(calls)).not.toContain("Private outcome");
+    expect(other).toBeNull();
+    expect(JSON.stringify(results)).not.toContain("Private outcome");
   });
 
   dbTest("a follow-up resumes the Foreman's session and posts its answer in the thread", async () => {

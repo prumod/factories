@@ -433,6 +433,22 @@ export interface RunState {
   baseline_sha?: string | null;
 }
 
+interface RunHistory {
+  states: Map<string, Array<RunState>>;
+  events: Map<string, Array<EventRow>>;
+  steps: Map<string, Array<Step>>;
+}
+
+function groupByRun<Row extends { run_id: string }>(rows: Array<Row>): Map<string, Array<Row>> {
+  const groups = new Map<string, Array<Row>>();
+  for (const row of rows) {
+    const group = groups.get(row.run_id);
+    if (group) group.push(row);
+    else groups.set(row.run_id, [row]);
+  }
+  return groups;
+}
+
 /** One stake ready to attach: `rule` and `check` are already redacted for storage; `content_hash` is from the raw file. */
 export interface AttachableStake {
   name: string;
@@ -621,7 +637,9 @@ export interface Db {
   /** The factory's runs that are not over, oldest first. */
   openRuns(factory: string): Promise<Array<Run>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
-  listRuns(factory?: string): Promise<Array<Run>>;
+  listRuns(factory?: string, limit?: number): Promise<Array<Run>>;
+  /** Ordered histories for the requested runs. */
+  runHistory(runIds: Array<string>): Promise<RunHistory>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
   updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
   /**
@@ -1089,10 +1107,11 @@ export class PgDb implements Db {
     );
   }
 
-  listRuns(factory?: string): Promise<Array<Run>> {
+  listRuns(factory?: string, limit?: number): Promise<Array<Run>> {
     return this.q<Run>(
-      "SELECT * FROM runs WHERE ($1::text IS NULL OR factory = $1) ORDER BY created_at DESC, arrival_at DESC, id",
+      "SELECT * FROM runs WHERE ($1::text IS NULL OR factory = $1) ORDER BY created_at DESC, arrival_at DESC, id LIMIT $2",
       factory ?? null,
+      limit ?? null,
     );
   }
 
@@ -1300,6 +1319,18 @@ export class PgDb implements Db {
       "SELECT state, at, reason, attempt, baseline_sha FROM run_states WHERE run_id = $1 ORDER BY id",
       runId,
     );
+  }
+
+  async runHistory(runIds: Array<string>): Promise<RunHistory> {
+    const [states, events, steps] = await Promise.all([
+      this.q<RunState & { run_id: string }>(
+        "SELECT run_id, state, at, reason, attempt, baseline_sha FROM run_states WHERE run_id = ANY($1::text[]) ORDER BY id",
+        runIds,
+      ),
+      this.q<EventRow>("SELECT * FROM events WHERE run_id = ANY($1::text[]) ORDER BY created_at, id", runIds),
+      this.q<Step>("SELECT * FROM steps WHERE run_id = ANY($1::text[]) ORDER BY created_at, try", runIds),
+    ]);
+    return { states: groupByRun(states), events: groupByRun(events), steps: groupByRun(steps) };
   }
 
   // ---- steps ----

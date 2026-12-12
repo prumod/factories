@@ -293,7 +293,7 @@ Each automation's `filter` lists the values a field matches (`repositories`, `as
 
 On **Runs**, select **New run**, choose an Open Factory Spec 0.1 factory, and select **Question**. Submit the question to open its Run Thread and read the Foreman's answer. A question run does not create a branch or pull request. Open **Threads** under a factory in the sidebar to return to its existing Run Threads. Threads for v1alpha2 runs show milestones and controls for open waits.
 
-The Foreman's `factory` MCP server runs over stdio inside its sandbox. Each Foreman turn receives a redacted snapshot of its own factory's runs. The tools filter by state, time window and labels, and read a run's milestones and outcome. They use the snapshot for the duration of the turn and require no network access or database credentials. Questions cover one factory at a time.
+The Foreman's `factory` MCP server runs over stdio in the sandbox when it answers a question or a Run Thread follow-up. It uses a redacted snapshot of up to 500 runs from that factory, ordered by creation time with the newest first. `list_runs` filters by state, time window and labels, and reports `truncated: true` when the snapshot omits older runs. `read_run` shows milestones and outcomes for runs in the snapshot. The tools use the same snapshot throughout the turn and require no network access or database credentials. If setup fails, the Orchestrator logs a warning and the Foreman continues without the tools.
 
 ### Expose the dashboard: Cloudflare Tunnel and Access
 

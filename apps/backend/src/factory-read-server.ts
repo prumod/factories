@@ -5,7 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { RunMilestone, RunSummary } from "@factory/api";
 import { z } from "zod";
 
-export interface FactoryRunSnapshot {
+interface FactoryRunSnapshot {
   run: RunSummary;
   stateEnteredAt: string;
   labels: Array<string>;
@@ -13,16 +13,21 @@ export interface FactoryRunSnapshot {
   outcome: { state: string; reason: string | null; reply?: string } | null;
 }
 
+export interface FactoryReadSnapshot {
+  runs: Array<FactoryRunSnapshot>;
+  truncated: boolean;
+}
+
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 const readOnly = { readOnlyHint: true };
 
-const runs: Array<FactoryRunSnapshot> = JSON.parse(readFileSync(process.argv[2]!, "utf8"));
+const { runs, truncated }: FactoryReadSnapshot = JSON.parse(readFileSync(process.argv[2]!, "utf8"));
 const server = new McpServer({ name: "factory", version: "1.0.0" });
 server.registerTool(
   "list_runs",
   {
     description:
-      "List this factory's runs, newest first. All supplied labels must match. Use state_entered_at to ask when a run reached its current state.",
+      "List this factory's recent runs, newest first. All supplied labels must match. A truncated snapshot omits older runs. Use state_entered_at to ask when a run reached its current state.",
     annotations: readOnly,
     inputSchema: {
       state: z.string().optional().describe("Exact state, such as ESCALATED or DONE."),
@@ -48,6 +53,7 @@ server.registerTool(
     const page = matching.slice(offset, offset + 50);
     const nextOffset = offset + page.length;
     return json({
+      ...(truncated ? { truncated } : {}),
       runs: page.map(({ run, labels, stateEnteredAt }) => ({ ...run, labels, stateEnteredAt })),
       ...(nextOffset < matching.length ? { nextOffset } : {}),
     });
@@ -56,7 +62,7 @@ server.registerTool(
 server.registerTool(
   "read_run",
   {
-    description: "Read a run's milestones and outcome. Returns null when this factory has no run with that ID.",
+    description: "Read a run's milestones and outcome. Returns null when the run is outside this factory's snapshot.",
     annotations: readOnly,
     inputSchema: { run_id: z.string() },
   },
