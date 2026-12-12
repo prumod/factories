@@ -69,7 +69,7 @@ import { runPrompt } from "./run-views.js";
 import { decideReattach } from "./reattach.js";
 import type { SandboxPresence } from "./reattach.js";
 import { clock, sandboxStart } from "./sandbox-runner.js";
-import { approvalOf, askingStep, requestText, spentSnapshot, waitStateOf } from "./waits.js";
+import { approvalOf, askingStep, NO_APPROVAL_REQUESTS, requestText, spentSnapshot, waitStateOf } from "./waits.js";
 import type { WaitReply } from "./waits.js";
 import type { EventData, RunEvent } from "./templates.js";
 
@@ -235,6 +235,7 @@ export class Engine<C extends Ctx = Ctx> {
       resumeWait: (run, reply, reason) => this.resumeWait(run, reply, reason),
       approveApproval: (run, reason) => this.approveApproval(run, reason),
       declineApproval: (run, note, reason) => this.declineApproval(run, note, reason),
+      escalate: (run, reason, fields) => this.escalate(run, reason, fields),
       discardSnapshot: (snapshot) => this.discardSnapshot(snapshot),
     });
   }
@@ -1025,6 +1026,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
     // A Worker's request in any Stage: the run waits for a person. The decline note stays until the Stage succeeds.
     const wait = waitStateOf(out);
+    if (wait === "AWAIT_APPROVAL" && this.ctx.cfg.blueprint?.format === "0.1") return this.refuseApproval(run, step);
     if (wait !== null) return this.enterWait(run, step, wait);
     if (run.feedback?.source === "decline" && run.feedback.stage === run.state) run = await this.spendDeclineNote(run);
     const s = run.state;
@@ -1446,6 +1448,20 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
+   * A 0.1 definition has no approval requests, and a run never enters AWAIT_APPROVAL from persisted state: a step that
+   * succeeded with an approval outcome (saved before the cutover or before a restart) escalates the run, and the snapshot
+   * its handler took is deleted once the move has committed. The parser refuses a fresh approval before it snapshots.
+   */
+  private async refuseApproval(run: Run, step: Step): Promise<void> {
+    const snapshot = (step.outcome as Dict).snapshot_id;
+    try {
+      await this.escalate(run, `${step.state} asked for an approval, but ${NO_APPROVAL_REQUESTS}`);
+    } finally {
+      if (typeof snapshot === "string") await this.discardSnapshot(snapshot);
+    }
+  }
+
+  /**
    * A person's reply ends the run's wait: the asking Stage runs again, with the reply as its feedback (waits.ts WaitReply).
    * With a snapshot, its step starts here in a sandbox restored from it, so the Worker continues its session
    * (`claude --continue`) with the reply; the snapshot is spent once that Stage's step ends (onSuccess). A restore that
@@ -1576,7 +1592,8 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  async escalate(run: Run, reason: string): Promise<void> {
+  /** `fields` override what the move sets: Continue's escalation of a stopped run clears `resume_state`, which would name STOPPED. */
+  async escalate(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
     await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
@@ -1587,7 +1604,7 @@ export class Engine<C extends Ctx = Ctx> {
       "ESCALATED",
       cut(this.ctx.redactor.text(reason), 1000),
       null,
-      { resume_state },
+      { resume_state, ...fields },
       this.notice(run, "ESCALATED", reason),
     );
   }

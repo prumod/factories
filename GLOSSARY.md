@@ -157,11 +157,11 @@ _Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-an
 A Stage of `kind: gate` where a run waits for a person's route choice or reply. The run is in the state `gate:<stage ID>` until then.
 
 **Approval request**:
-A request an agent makes during a Stage for a person to approve a text before the work continues. Each request has a kind: `content`, `tool use` or `stage move`. The blueprint sets where each answer leads, per kind. The run waits in the state `AWAIT_APPROVAL` until a person approves or declines it. If no one answers within 7 days, the run ends in `ESCALATED`.
+A request an agent makes during a Stage for a person to approve a text before the work continues. Each request has a kind: `content`, `tool use` or `stage move`. The blueprint sets where each answer leads, per kind. The run waits in the state `AWAIT_APPROVAL` until a person approves or declines it. If no one answers within 7 days, the run ends in `ESCALATED`. A 0.1 definition has no approval requests: its Worker asks a Question with the choices `approve` and `decline`.
 _Avoid_: Approval gate (Gate is a blueprint checkpoint), plan approval, sign-off, needs info
 
 **Question**:
-A request an agent makes during a Stage for a person to choose one of the options the agent wrote, or to answer in free text. The run waits in the state `AWAIT_ANSWER` until a person answers. The answer goes back to the asking Stage, whose Worker picks the next step. If no one answers within 7 days, the run ends in `ESCALATED`.
+A request an agent makes during a Stage for a person to choose one of the options the agent wrote, or to answer in free text. The run waits in the state `AWAIT_ANSWER` until a person answers. The answer goes back to the asking Stage, whose Worker picks the next step. If no one answers within 7 days, the run ends in `ESCALATED`. In a 0.1 definition an unplanned approval is a Question with the choices `approve` and `decline`, and the Worker continues or not on the answer.
 _Avoid_: Approval request (its answers are fixed), needs info (the retired `NEEDS_INFO`), clarification
 
 **Decline**:

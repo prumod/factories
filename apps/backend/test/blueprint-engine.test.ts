@@ -268,6 +268,21 @@ async function play(dir: string, setup: (o: Outside) => void = () => undefined) 
   return { o, db, eng, run };
 }
 
+/** The lines the continuation prompt (wait-reply-prompt) shows between `heading` and the next paragraph, fences dropped. */
+function blockAfter(command: string, heading: string): string {
+  const start = command.indexOf(heading);
+  if (start < 0) return "";
+  const lines = command.slice(start + heading.length).split("\n");
+  const body = lines.slice(1).filter((line) => !line.startsWith("```"));
+  const end = body.findIndex((line, index) => index > 0 && line.trim() === "");
+  return body
+    .slice(0, end < 0 ? undefined : end)
+    .join("\n")
+    .trim();
+}
+const replyBlockOf = (command: string): string => blockAfter(command, "Their reply:");
+const requestBlockOf = (command: string): string => blockAfter(command, "You asked:");
+
 const lastReason = async (db: PgDb, run: Run): Promise<string> => (await db.states(run.id)).at(-1)!.reason ?? "";
 
 // ---- routing through flat and nested Stages ----
@@ -507,6 +522,139 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       { instructions: "The issue assessment.", stages: { read: { deliverable: TRIAGE.deliverable } } },
       { instructions: "The finding.", stages: { investigate: { finding: "Already handled" } } },
     ]);
+  });
+
+  dbTest.each(["approve", "decline"])(
+    "an unplanned approval is a Question, and the %s reaches the asking Stage's Worker",
+    async (reply) => {
+      const dir = flatOfs();
+      addOfsIntake(dir);
+      const world = outside(dir);
+      const asked = {
+        skill: "question",
+        prompt: "Approve this release note: 'Adds subtract'?",
+        choices: ["approve", "decline"],
+      };
+      const prompts: Array<string> = [];
+      world.results.implement = (call) => {
+        prompts.push(call.command);
+        return prompts.length === 1 ? asked : implementOk(call);
+      };
+      world.results.verify = (call) => verdict(call, { route: "end" });
+      const { db } = await freshDb();
+      const engine = factory(db, world);
+      const ref = `${world.gh.repo}#${ISSUE}`;
+      for (let tick = 0; tick < 6 && (await db.runForIssue(ref))?.state !== "AWAIT_ANSWER"; tick++) await cycle(engine);
+      const waiting = (await db.runForIssue(ref))!;
+
+      await engine.answerRun(waiting.id, reply, waiting.state_seq);
+      const run = await runToEnd(engine, db, world);
+
+      expect(waiting.state).toBe("AWAIT_ANSWER");
+      expect(await history(db, run)).toEqual([
+        "RECEIVED",
+        "implement",
+        "AWAIT_ANSWER",
+        "implement",
+        "verify",
+        "OPEN_PR",
+        "DONE",
+      ]);
+      expect(prompts).toHaveLength(2);
+      expect(replyBlockOf(prompts[1]!)).toBe(reply);
+      expect(requestBlockOf(prompts[1]!)).toContain("Approve this release note");
+    },
+  );
+
+  dbTest("an approval request is not a 0.1 Worker result: the Step fails instead of waiting", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.results.implement = () => ({ skill: "approval", kind: "content", text: "Adds subtract" });
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const ref = `${world.gh.repo}#${ISSUE}`;
+    for (let tick = 0; tick < 3; tick++) await cycle(engine);
+    const run = (await db.runForIssue(ref))!;
+    const [step] = await db.stepsForRun(run.id);
+
+    expect(await history(db, run)).not.toContain("AWAIT_APPROVAL");
+    expect(step!.status).toBe("failed");
+    expect(step!.error ?? "").toContain("approval");
+  });
+
+  describe("a run never enters AWAIT_APPROVAL from persisted state", () => {
+    const QUESTION = { skill: "question", prompt: "Approve this release note?", choices: ["approve", "decline"] };
+    const NAMED_REASON =
+      /a 0\.1 definition has no approval requests: ask a Question with the choices "approve" and "decline"/;
+
+    /** A 0.1 world whose implement Worker asks a Question. */
+    async function askingWorld() {
+      const dir = flatOfs();
+      addOfsIntake(dir);
+      const world = outside(dir);
+      world.results.implement = () => QUESTION;
+      const { db } = await freshDb();
+      return { world, db, engine: factory(db, world), ref: `${world.gh.repo}#${ISSUE}` };
+    }
+
+    /** A 0.1 run whose Worker asked a Question: it holds the wait's snapshot, as a run that waited under v1alpha2 does. */
+    async function askedQuestion() {
+      const { world, db, engine, ref } = await askingWorld();
+      for (let tick = 0; tick < 6 && (await db.runForIssue(ref))?.state !== "AWAIT_ANSWER"; tick++) await cycle(engine);
+      const waiting = (await db.runForIssue(ref))!;
+      expect(waiting.state, "precondition: the Worker's Question parks the run").toBe("AWAIT_ANSWER");
+      expect(waiting.wait_snapshot_id, "precondition: the wait holds a snapshot").not.toBeNull();
+      return { world, db, engine, waiting, snapshot: waiting.wait_snapshot_id! };
+    }
+
+    dbTest("Continue of a run stopped in AWAIT_APPROVAL escalates it and releases the wait snapshot", async () => {
+      const { world, db, engine, waiting, snapshot } = await askedQuestion();
+      await engine.stopRun(waiting.id);
+      // What a v1alpha2 Stop leaves behind: the previous state was an approval wait.
+      await db.updateRun(waiting.id, { resume_state: "AWAIT_APPROVAL" });
+      const stopped = (await db.getRun(waiting.id))!;
+
+      await engine.continueRun(stopped.id, stopped.state_seq);
+      const run = (await db.getRun(stopped.id))!;
+
+      expect(stopped.state).toBe("STOPPED");
+      expect(run.state).toBe("ESCALATED");
+      expect(await lastReason(db, run)).toMatch(NAMED_REASON);
+      expect(await history(db, run)).not.toContain("AWAIT_APPROVAL");
+      expect(run.resume_state).toBeNull();
+      expect(run.wait_snapshot_id).toBeNull();
+      expect(world.sb.snapshotsDeleted).toEqual([snapshot]);
+      expect(world.gh.comments.map((comment) => comment.body).join("\n")).toMatch(NAMED_REASON);
+    });
+
+    dbTest(
+      "a stored approval outcome consumed after a restart escalates the run and releases its snapshot",
+      async () => {
+        const { world, db, engine, ref } = await askingWorld();
+        // The Worker's step has succeeded and saved its outcome; the engine has not consumed it yet.
+        for (let tick = 0; tick < 2; tick++) await cycle(engine);
+        const run = (await db.runForIssue(ref))!;
+        const [asking] = await db.stepsForRun(run.id);
+        const snapshot = String(asking!.outcome!.snapshot_id);
+        expect(asking!.status, "precondition: the step has succeeded").toBe("succeeded");
+        expect(run.state, "precondition: its outcome is not consumed").toBe("implement");
+        expect(snapshot, "precondition: the step took a snapshot").toBeTruthy();
+        // A v1alpha2 step's outcome: an approval request for the same wait.
+        const approval = { ...asking!.outcome, skill: "approval", kind: "content", text: "Adds subtract" };
+        await db.pool.query("UPDATE steps SET outcome = $1 WHERE id = $2", [JSON.stringify(approval), asking!.id]);
+        const restarted = factory(db, world);
+
+        await cycle(restarted);
+        const escalated = (await db.getRun(run.id))!;
+
+        expect(escalated.state).toBe("ESCALATED");
+        expect(await lastReason(db, escalated)).toMatch(NAMED_REASON);
+        expect(await history(db, escalated)).not.toContain("AWAIT_APPROVAL");
+        expect(escalated.wait_snapshot_id).toBeNull();
+        expect(world.sb.snapshotsDeleted).toEqual([snapshot]);
+      },
+    );
   });
 
   dbTest("delivers a verified change when the verifier chooses end", async () => {

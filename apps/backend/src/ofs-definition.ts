@@ -260,11 +260,24 @@ function checkCodeForges(raw: Dict, path: string): void {
   }
 }
 
+/** A 0.1 definition has no approval requests: an unplanned approval is a Question with `approve` and `decline` choices. */
+function checkNoApprovals(parsed: unknown, path: string): void {
+  if (parsed === null || typeof parsed !== "object" || !("blueprint" in parsed)) return;
+  const { blueprint } = parsed;
+  if (blueprint !== null && typeof blueprint === "object" && Object.hasOwn(blueprint, "approvals")) {
+    throw new Error(
+      `${path}: blueprint.approvals: a 0.1 definition has no approvals map: ask a Question with the choices "approve" and "decline"`,
+    );
+  }
+}
+
 const coreTimeoutStates = new Set([...CORE_PHASES, ...FIXED_WAIT_STATES]);
 
 export function readOfsDefinition(root: string, coreDir: string, text: string): OfsDefinition {
   const path = join(root, "factory.yaml");
-  const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parseYaml(text, path));
+  const parsed = parseYaml(text, path);
+  checkNoApprovals(parsed, path);
+  const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parsed);
   checkCodeForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
   const egressPolicy = join(root, "policies", "egress.yaml");
