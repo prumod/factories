@@ -225,6 +225,56 @@ describe("issue_assigned", () => {
     ]);
   });
 
+  describe("a v1alpha2 definition keeps its own matching rules (the 0.1 policies do not reach it)", () => {
+    const assignedBy = (by: string) => [
+      { event: "assigned", assignee: { login: "dev" }, actor: person(by), created_at: "2026-11-25T09:01:00Z" },
+    ];
+
+    test("an assignment trigger with no labels starts no run", async () => {
+      const cfg = load(definitionDir());
+      cfg.automations.get("assigned")!.triggers[0]!.filter.labels = [];
+      const gh = new FakeGitHub(cfg.targetRepo);
+      gh.issue(7, { labels: ["anything"], assignees: ["dev"], events: assignedBy("alice") });
+      expect(await automationIntake(cfg, gh, { now: () => NOW }).poll()).toEqual([]);
+    });
+
+    test("logins compare exactly", async () => {
+      const cfg = load(definitionDir());
+      const gh = new FakeGitHub(cfg.targetRepo);
+      gh.issue(7, {
+        labels: ["route:assigned"],
+        assignees: ["Dev"],
+        events: [
+          labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
+          { event: "assigned", assignee: { login: "Dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
+        ],
+      });
+      expect(await automationIntake(cfg, gh, { now: () => NOW }).poll()).toEqual([]);
+    });
+
+    test("an authors list the 0.1 parser would discard keeps its original handling: the entries stay the allowlist", async () => {
+      const cfg = load(definitionDir());
+      cfg.automations.get("on-comment")!.triggers[0]!.filter.authors = ["alice", ""];
+      const gh = new FakeGitHub(cfg.targetRepo);
+      gh.issue(1);
+      gh.issue(2);
+      gh.comment(1, "from a listed collaborator", {
+        login: "alice",
+        author_association: "CONTRIBUTOR",
+        at: minutesAgo(5),
+      });
+      gh.comment(2, "from an unlisted owner", { login: "bob", author_association: "OWNER", at: minutesAgo(5) });
+      const polled = await automationIntake(cfg, gh, { now: () => NOW }).poll();
+      expect(polled.map(([name, t]) => [name, t.number])).toEqual([["on-comment", 1]]);
+    });
+
+    test("a trigger that names no repository is not one of this factory's", async () => {
+      const cfg = load(definitionDir());
+      cfg.automations.get("on-label")!.triggers[0]!.filter.repos = [];
+      expect(cfg.githubTriggers().map((t) => t.name)).not.toContain("on-label");
+    });
+  });
+
   test("a label added after the assignment still starts the run", async () => {
     const cfg = load(definitionDir());
     const gh = new FakeGitHub(cfg.targetRepo);

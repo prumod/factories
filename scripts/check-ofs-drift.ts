@@ -17,7 +17,7 @@ const changed = files.filter(
     !readFileSync(join(vendor, name)).equals(readFileSync(join(upstream, name))),
 );
 const errors = changed.map((name) => `Changed schema: ${name}`);
-for (const name of ["factory.schema.json", "worker.schema.json"]) {
+for (const name of ["automation.schema.json", "factory.schema.json", "worker.schema.json"]) {
   try {
     overlaySchema(name, JSON.parse(readFileSync(join(upstream, name), "utf8")));
   } catch (error) {

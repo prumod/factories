@@ -2,7 +2,7 @@
 import type { Config } from "../config.js";
 import { DEFAULT_GRACE_S, isScheduleRef, ScheduleIntake } from "./schedule.js";
 import { GitHubIntake } from "./github.js";
-import type { EventTrigger, GitHubApi, Trigger } from "./github.js";
+import type { EventTrigger, GitHubApi } from "./github.js";
 import { CompositeIntake } from "./intake.js";
 import type { IntakeAdapter } from "./intake.js";
 
@@ -23,11 +23,7 @@ export function automationIntake(
   gh: GitHubApi,
   opts: { now?: () => Date; extra?: ReadonlyArray<IntakeSource> } = {},
 ): IntakeAdapter {
-  const triggers: Array<Trigger | EventTrigger> = cfg
-    .githubTriggers()
-    .map((t) =>
-      t.event === "issue_assigned" ? ([t.name, t.assignees, t.labels, t.authors] as const) : { ...t, event: t.event },
-    );
+  const triggers: Array<EventTrigger> = cfg.githubTriggers();
   const github = new GitHubIntake(gh, cfg.targetRepo, triggers, opts.now ? { now: opts.now } : {});
   const schedules = cfg.scheduleTriggers();
   const sources: Array<IntakeSource> = [];

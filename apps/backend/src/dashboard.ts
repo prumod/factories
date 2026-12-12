@@ -73,6 +73,7 @@ import type { DefinitionSnapshot, DefinitionSource, SettingsSources } from "./da
 import { GITHUB_APP_DIR } from "./github-app.js";
 import { badRequest, jsonBody } from "./json.js";
 import { getLogger } from "./log.js";
+import { matcherOf } from "./matcher.js";
 import { codepointCompare, repoRoot } from "./paths.js";
 import { Redactor } from "./redact.js";
 import type { Connector } from "./connections.js";
@@ -467,9 +468,6 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): WorkerRec
     error: step.error && redact(step.error),
   };
 }
-
-const strings = (v: unknown): Array<string> =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
   const { db, actions, registry, connector } = services;
@@ -1106,9 +1104,16 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
           provider: String(trigger.provider ?? ""),
           event: String(trigger.event ?? ""),
           filter: {
-            repositories: strings(filter.repos),
-            assignees: strings(filter.assignees),
-            labels: strings(filter.labels),
+            repositories: [...matcherOf(filter.repos).in],
+            assignees: [...matcherOf(filter.assignees).in],
+            labels: [...matcherOf(filter.labels).in],
+            authors: [...matcherOf(filter.authors).in],
+            exclude: {
+              repositories: [...matcherOf(filter.repos).notIn],
+              assignees: [...matcherOf(filter.assignees).notIn],
+              labels: [...matcherOf(filter.labels).notIn],
+              authors: [...matcherOf(filter.authors).notIn],
+            },
           },
           instruction: factory.redactor.text(a.instruction),
           runs: runs.filter((r) => r.automation === name).map((r) => summary(r, (text) => factory.redactor.text(text))),

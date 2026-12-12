@@ -743,11 +743,21 @@ export interface WorkerDetail extends WorkerSummary {
   tries: Array<WorkerRecentTry>;
 }
 
-/** One trigger filter of an automation (repositories, assignees, labels). */
+/** The values a trigger filter excludes (`not_in`): each list is empty when the filter excludes nothing. */
+export interface AutomationExclusions {
+  repositories: Array<string>;
+  assignees: Array<string>;
+  labels: Array<string>;
+  authors: Array<string>;
+}
+
+/** One trigger filter of an automation: the values each field lists (`in`, or a plain list), and the ones `exclude` rules out. An empty list restricts nothing. */
 export interface AutomationFilter {
   repositories: Array<string>;
   assignees: Array<string>;
   labels: Array<string>;
+  authors: Array<string>;
+  exclude: AutomationExclusions;
 }
 
 export interface AutomationSummary {

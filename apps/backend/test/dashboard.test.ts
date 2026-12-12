@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { load, SCHEDULER_DEFAULTS } from "../src/config.js";
-import type { SchedulerSettings } from "../src/config.js";
+import type { Config, SchedulerSettings } from "../src/config.js";
 import { snapshotDefinition } from "../src/dashboard-definition.js";
 import { createDashboardApp, dashboardFromDeployment, safeNext, SESSION_TTL_S } from "../src/dashboard.js";
 import type { DashboardSettings } from "../src/dashboard.js";
@@ -35,6 +35,8 @@ let server: Server;
 let base: string;
 let stderr: Array<string>;
 let dataDir: string;
+/** The definition the dashboard serves for the factory `f`. */
+let served: Config;
 /** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
 let stepCalls: Array<Array<unknown>> = [];
 let stepRefusal: RunActionError | null = null;
@@ -75,12 +77,12 @@ beforeEach(async () => {
     scheduler: { ...SCHEDULER_DEFAULTS },
     access: new MemDb(),
   };
-  const def = Object.assign(load(ENGINE_DEF), {
+  const def = (served = Object.assign(load(ENGINE_DEF), {
     workers: new Map(),
     automations: new Map(),
     skills: [],
     sandboxSecrets: [],
-  });
+  }));
   Object.defineProperties(def, {
     stakes: { get: () => stored.stakes },
     scheduler: { get: () => stored.scheduler },
@@ -405,6 +407,52 @@ describe("a GitHub token as the credential of a script", () => {
     const r = await bearer("/api/dashboard/factories/f/automations", await githubToken("ada"));
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ automations: [] });
+  });
+
+  test("an automation's filters show the values they match, whether written as a list or as in and not_in", async () => {
+    served.automations.set("auto", {
+      instruction: "Start.",
+      triggers: [
+        {
+          provider: "github",
+          event: "issue_labeled",
+          filter: { repos: { in: ["acme/api"] }, labels: { in: ["go"], not_in: ["blocked"] }, assignees: ["dev"] },
+        },
+      ],
+    });
+    const r = await bearer("/api/dashboard/factories/f/automations", await githubToken("ada"));
+    expect((await r.json()).automations[0].filter).toEqual({
+      repositories: ["acme/api"],
+      assignees: ["dev"],
+      labels: ["go"],
+      authors: [],
+      exclude: { repositories: [], assignees: [], labels: ["blocked"], authors: [] },
+    });
+  });
+
+  test("an exclusion-only filter shows as exclusions, not as no filter", async () => {
+    served.automations.set("auto", {
+      instruction: "Start.",
+      triggers: [
+        {
+          provider: "github",
+          event: "issue_commented",
+          filter: {
+            repos: { not_in: ["acme/old"] },
+            authors: { not_in: ["mallory"] },
+            labels: { not_in: ["blocked"] },
+          },
+        },
+      ],
+    });
+    const r = await bearer("/api/dashboard/factories/f/automations", await githubToken("ada"));
+    expect((await r.json()).automations[0].filter).toEqual({
+      repositories: [],
+      assignees: [],
+      labels: [],
+      authors: [],
+      exclude: { repositories: ["acme/old"], assignees: [], labels: ["blocked"], authors: ["mallory"] },
+    });
   });
 
   test("an approved member's token reads, and says who it is", async () => {
