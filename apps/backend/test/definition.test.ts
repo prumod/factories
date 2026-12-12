@@ -351,6 +351,7 @@ describe("templates", () => {
         "deliverable",
         "escalated",
         "gate",
+        "gate-wait",
         "needs-info",
         "operator-answer",
         "operator-retry",

@@ -39,6 +39,8 @@ export interface Ctx {
   db: Db;
   intake: IntakeAdapter;
   notifier: Notifier;
+  /** The public dashboard origin (FACTORY_PUBLIC_URL), when configured. */
+  publicUrl?: string | undefined;
   threadSync?: ThreadSyncAdapter;
   redactor: TextRedactor;
   sandboxes: Sandboxes;

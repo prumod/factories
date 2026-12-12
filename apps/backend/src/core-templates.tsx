@@ -27,6 +27,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "output-comment",
   "needs-info",
+  "gate-wait",
   "gate",
   "operator-answer",
   "operator-retry",
@@ -45,6 +46,16 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "session-recovery-prompt",
   "grading-prompt",
 ];
+
+function escapeGateReason(reason: string): string {
+  return reason
+    .replaceAll(/[\r\n\u2028\u2029]+/g, " ")
+    .replaceAll("@", "@\u200d")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`);
+}
 
 /** Register all core-owned templates on `on`. */
 export function registerCoreTemplates(on: On): void {
@@ -87,6 +98,24 @@ export function registerCoreTemplates(on: On): void {
       <p>
         Reply in a comment and the run (<code>{run.id}</code>) continues.
       </p>
+    </>
+  ));
+
+  on("gate-wait", ({ name, prompt, reason, threadUrl }) => (
+    <>
+      <p>
+        The run waits at Gate <strong>{name}</strong> for a reply in its{" "}
+        {threadUrl ? <a href={threadUrl}>Run Thread</a> : "Run Thread on the factory dashboard"}.
+      </p>
+      <p>An Owner or Member of the factory can reply there.</p>
+      <p>
+        <strong>Question:</strong> {prompt}
+      </p>
+      {reason && (
+        <p>
+          <strong>Why it opened:</strong> {escapeGateReason(reason)}
+        </p>
+      )}
     </>
   ));
 

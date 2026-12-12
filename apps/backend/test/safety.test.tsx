@@ -116,6 +116,15 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   ],
   "output-comment": [{ stage: "triage", output: "assessment", text: "Low risk; one file changes." }],
   "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
+  "gate-wait": [
+    { name: "release", prompt: "Approve the release?", reason: undefined, threadUrl: null },
+    {
+      name: "release",
+      prompt: "Approve the release?",
+      reason: "Release risk is high.",
+      threadUrl: "https://factory.example.test/factories/example/threads/thread-1",
+    },
+  ],
   gate: [
     {
       label: "Plan approval",

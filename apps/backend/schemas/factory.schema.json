@@ -255,8 +255,10 @@
         "events": {
           "type": "array",
           "items": {
+            "description": "AWAIT_GATE fires only for Open Factory Spec 0.1 definitions.",
             "enum": [
               "NEEDS_INFO",
+              "AWAIT_GATE",
               "ESCALATED",
               "REJECTED",
               "OPEN_PR"

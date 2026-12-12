@@ -87,6 +87,8 @@ export interface EventData {
   "output-comment": { stage: string; output: string; text: string };
   /** Issue comment: TRIAGE needs answers before it can start. */
   "needs-info": { questions: Array<string> };
+  /** Issue comment: a 0.1 Gate waits for a reply in the Run Thread. */
+  "gate-wait": { name: string; prompt: string; reason: string | undefined; threadUrl: string | null };
   /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
   gate: { label: string; text: string; routes: Array<{ to: string; when: string; label?: string }> };
   /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
@@ -146,6 +148,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "output-comment",
   "needs-info",
+  "gate-wait",
   "gate",
   "operator-answer",
   "operator-retry",
