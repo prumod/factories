@@ -8,8 +8,6 @@ import { readFile } from "node:fs/promises";
 import type { ForemanFollowUp, ForemanMessage, RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
 import { isTransitionRole, scopeForStep } from "./blueprint.js";
-import { isTerminalState } from "@factory/api/run-states";
-import { hasHistoricalStates } from "./engine.js";
 import type { TicketComment } from "./adapters/intake.js";
 import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { Db, FollowUpTurn, RunThread, Step } from "./db.js";
@@ -116,8 +114,8 @@ export function runThreads(
         db.stepsForRun(thread.run.id),
         db.eventsForRun(thread.run.id),
       ]);
-      const { redact, isStep } = disclosure(factory);
-      const readOnly = isTerminalState(thread.run.state) && hasHistoricalStates(states, isStep);
+      const { redact } = disclosure(factory);
+      const readOnly = thread.run.definition_format === null;
       const definition = settings.factories.find((f) => f.name === factory)?.definition;
       const blueprint = definition?.blueprint;
       const conversation = blueprint

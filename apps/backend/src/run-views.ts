@@ -23,12 +23,12 @@ import type {
   TryToolCalls,
   WorkspaceEvent,
 } from "@factory/api";
-import { isTerminalState } from "@factory/api/run-states";
+import { describeRunState, isTerminalState } from "@factory/api/run-states";
 
 import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { hasHistoricalStates, isStepState, looksLikeStepState, runPhase } from "./engine.js";
+import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
@@ -159,13 +159,13 @@ function workerLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Ar
 /**
  * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
  * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
- * A state the engine does not know counts as a wait, as runPhase classifies it.
  */
 function timelinePhases(
   states: Array<RunState>,
   steps: Array<Step>,
   endedAt: string | null,
   disclosure: Disclosure,
+  readOnly: boolean,
 ): Array<TimelinePhase> {
   const { redact } = disclosure;
   const workers = workerLanes(steps, disclosure);
@@ -181,12 +181,15 @@ function timelinePhases(
       attempt: move.attempt,
     };
     const stage = disclosure.stage(move.state);
+    const isStep = disclosure.isStep(move.state);
+    const lifecycle = describeRunState(move.state).lifecycle;
+    const historical = lifecycle === "Historical" || (readOnly && lifecycle === "Active" && !isStep && !stage);
     const entry = phases.get(move.state) ?? {
       state: move.state,
       label: stage && redact(stage.label),
       group: stage?.group ?? null,
-      step: disclosure.isStep(move.state) && !stage?.scope,
-      kind: PHASE_KIND[phase],
+      step: !readOnly && isStep && !stage?.scope,
+      kind: historical ? "historical" : PHASE_KIND[phase],
       stays: [],
       workers: workers.get(move.state) ?? [],
     };
@@ -455,7 +458,7 @@ function detail(
   const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
   const base = summary(run, redact);
-  const readOnly = base.endedAt !== null && hasHistoricalStates(states, disclosure.isStep);
+  const readOnly = run.definition_format === null;
   return {
     ...base,
     ...(readOnly ? { readOnly } : {}),
@@ -470,7 +473,7 @@ function detail(
       run.state === "STOPPED" && last?.state === "STOPPED"
         ? { at: last.at.toISOString(), reason: last.reason && redact(last.reason) }
         : null,
-    phases: timelinePhases(states, steps, base.endedAt, readOnly ? { ...disclosure, isStep: () => false } : disclosure),
+    phases: timelinePhases(states, steps, base.endedAt, disclosure, readOnly),
     workspace: workspaceEvents(events, states, repoUrl, base.pr, redact),
     attachments: attachments.map((a) => runAttachment(a, redact)),
   };

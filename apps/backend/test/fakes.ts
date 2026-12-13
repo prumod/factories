@@ -632,6 +632,7 @@ export class MemDb implements Partial<Db> {
       state_entered_at: t,
       arrival_at: t,
       factory_version: "v",
+      definition_format: "0.1",
       fix_attempts: 0,
       plan: null,
       verdict: null,

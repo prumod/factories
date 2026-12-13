@@ -51,9 +51,10 @@ export const looksLikeStepState = (state) => STAGE_NAME_PATTERN.test(state) || C
 export const isAttentionState = (state) => ATTENTION_STATES.includes(state);
 
 /**
- * Classify a run state into one of the five lifecycle classes:
+ * Classify a run state by its lifecycle:
  * Queued (RECEIVED), Active (leaf stage, GRADE, OPEN_PR), Wait (Gates and Questions),
- * Resumable (STOPPED, ESCALATED), or PermanentTerminal (DONE, REJECTED, CANCELLED).
+ * Resumable (STOPPED, ESCALATED), PermanentTerminal (DONE, REJECTED, CANCELLED),
+ * or Historical (an unrecognized state).
  */
 export function describeRunState(state) {
   if (state === QUEUED_STATE) {
@@ -113,12 +114,12 @@ export function describeRunState(state) {
     };
   }
   return {
-    lifecycle: "Wait",
+    lifecycle: "Historical",
     stoppable: false,
     resumable: false,
     terminal: false,
     permanentTerminal: false,
-    wait: true,
+    wait: false,
     needsOperator: false,
   };
 }

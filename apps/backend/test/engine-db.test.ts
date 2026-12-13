@@ -401,6 +401,19 @@ describe("store", () => {
     expect(await db.q("SELECT automation FROM runs")).toEqual([]);
   });
 
+  dbTest("migration leaves existing runs unmarked and new runs record their definition format", async () => {
+    const { db } = await freshDb();
+    await db.createRun("before-cutover", F, makeTicket(), "v", null);
+    await db.q("ALTER TABLE runs DROP COLUMN definition_format");
+
+    await db.migrate();
+    const historical = await db.getRun("before-cutover");
+    const created = await db.createRun("after-cutover", F, makeTicket(), "v", null);
+
+    expect(historical?.definition_format).toBeNull();
+    expect(created?.definition_format).toBe("0.1");
+  });
+
   dbTest("a schedule ref is unique within its factory, while an issue ref stays unique across factories", async () => {
     const { db } = await freshDb();
     const t = makeTicket();
@@ -1097,6 +1110,20 @@ describe("Stop and Continue lifecycle controls", () => {
       });
     },
   );
+
+  dbTest("continueRun names the unavailable Stage in a 0.1 run with a renamed Stage", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const created = (await db.createRun("run-old-stage-name", F, makeTicket(), "v", null))!;
+    await db.move(created.id, "old-verify", "seeded before the Stage rename");
+    await db.move(created.id, "ESCALATED", "seeded", null, { resume_state: "old-verify" });
+
+    await expect(eng.continueRun(created.id)).rejects.toMatchObject({
+      kind: "wrong_state",
+      message: expect.stringContaining("old-verify is no longer available"),
+    });
+  });
 
   dbTest("continueRun refuses STOPPED when resume_state is null", async () => {
     // result verification

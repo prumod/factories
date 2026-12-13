@@ -112,6 +112,8 @@ export interface SeedRun {
   /** The automation that started the run (runs.automation); "e2e" when unset. */
   automation?: string;
   title: string;
+  /** Whether the run predates recording the definition format. */
+  historical?: boolean;
   comments?: Ticket["comments"];
   /** A state of the machine (engine.ts), entered at `enteredAt`. Give it or `history`. */
   state?: string;
@@ -261,6 +263,7 @@ export class Seed {
       ...(run.plan ? { plan: run.plan } : {}),
       ...(run.resumeState !== undefined ? { resume_state: run.resumeState } : {}),
     });
+    if (run.historical) await this.db.q("UPDATE runs SET definition_format = NULL WHERE id = $1", id);
     const enteredAt = history.at(-1)!.state === "RECEIVED" ? run.startedAt : history.at(-1)!.at;
     for (const push of run.pushes ?? []) {
       if (!run.branch) throw new Error("seed: a push needs the run's branch");

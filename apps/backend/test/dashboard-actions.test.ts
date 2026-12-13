@@ -41,6 +41,7 @@ function run(fields: Partial<Run> = {}): Run {
     state_entered_at: at,
     arrival_at: at,
     factory_version: "1",
+    definition_format: "0.1",
     fix_attempts: 0,
     plan: null,
     verdict: null,

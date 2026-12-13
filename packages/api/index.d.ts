@@ -565,7 +565,7 @@ export interface RunStop {
   reason: string | null;
 }
 
-export type PhaseKind = "queued" | "work" | "wait";
+export type PhaseKind = "queued" | "work" | "wait" | "historical";
 
 /** One stay in a phase: from the move into it to the next move (consecutive run_states rows). */
 export interface PhaseStay {

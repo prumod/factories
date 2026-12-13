@@ -10,7 +10,7 @@ export declare const PERMANENT_TERMINAL_STATES: ReadonlyArray<string>;
 export declare const TERMINAL_STATES: ReadonlyArray<string>;
 export declare const ATTENTION_STATES: ReadonlyArray<string>;
 export type RunThreadGateState = "AWAIT_ANSWER" | "AWAIT_GATE";
-export type RunLifecycleClass = "Queued" | "Active" | "Wait" | "Resumable" | "PermanentTerminal";
+export type RunLifecycleClass = "Queued" | "Active" | "Wait" | "Historical" | "Resumable" | "PermanentTerminal";
 export interface RunStateDescriptor {
   readonly lifecycle: RunLifecycleClass;
   readonly stoppable: boolean;

@@ -37,6 +37,7 @@ function run(state: string): Run {
     state_entered_at: at(0),
     arrival_at: at(0),
     factory_version: "v",
+    definition_format: "0.1",
     fix_attempts: 0,
     plan: null,
     verdict: null,

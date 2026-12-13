@@ -24,6 +24,7 @@ const LOOKS: Record<string, { label: string; bar: string }> = {
 /** A state the dashboard does not know yet: coloured by its kind, which the backend gives it. */
 const BY_KIND: Record<PhaseKind, string> = {
   queued: LOOKS.RECEIVED!.bar,
+  historical: LOOKS.RECEIVED!.bar,
   work: "bg-sky-400/15 border-sky-400/60 text-sky-200",
   wait: LOOKS.AWAIT_GATE!.bar,
 };

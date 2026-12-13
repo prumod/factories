@@ -9,7 +9,6 @@ import {
   ACTION_STATES,
   isPermanentTerminalState,
   isResumableState,
-  isTerminalState,
   isWaitState,
   QUEUED_STATE,
   RESUMABLE_STATES,
@@ -24,7 +23,7 @@ import type { Run, RunFields, RunState } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
-import { hasHistoricalStates, isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
+import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
 import { spentSnapshot } from "./waits.js";
 
@@ -176,10 +175,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
   async function loadRun(runId: string): Promise<Run> {
     const run = await db.getRun(runId);
     if (!run || run.factory !== ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
-    if (
-      isTerminalState(run.state) &&
-      hasHistoricalStates(await db.states(run.id), (state) => isStepState(ctx.cfg, state))
-    ) {
+    if (run.definition_format === null) {
       throw new RunActionError("wrong_state", `run ${run.id} is read only`);
     }
     return run;

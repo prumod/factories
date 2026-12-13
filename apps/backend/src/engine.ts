@@ -82,21 +82,6 @@ export function isStepState(cfg: Pick<Config, "blueprint">, state: string): bool
   return CORE_PHASES.includes(state) || (cfg.blueprint?.stages.has(state) ?? false);
 }
 
-/** Finished runs with states outside the current Blueprint and lifecycle are available for inspection. */
-export function hasHistoricalStates(
-  states: ReadonlyArray<{ state: string }>,
-  isStep: (state: string) => boolean,
-): boolean {
-  return states.some(
-    ({ state }) =>
-      !isStep(state) &&
-      state !== QUEUED_STATE &&
-      !isWaitState(state) &&
-      !isTerminalState(state) &&
-      !isResumableState(state),
-  );
-}
-
 /** Whether an agent runs in this state: a stage or the Grading phase (OPEN_PR runs no agent). */
 export function isAgentState(cfg: Pick<Config, "blueprint">, state: string): boolean {
   return state !== "OPEN_PR" && isStepState(cfg, state);
@@ -886,7 +871,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async advance(run: Run): Promise<void> {
     // A pending Revert holds the run until tick's recovery pushes its branch and makes its move.
-    if (run.revert_pending) return;
+    if (run.definition_format === null || run.revert_pending) return;
     const state = run.state;
     const desc = describeRunState(state);
     const blueprint = this.ctx.cfg.blueprint;

@@ -360,6 +360,7 @@ test("a finished run displays recorded states, steps and comments from an earlie
   const id = await seed.add({
     number: 312,
     title: "Historical release",
+    historical: true,
     startedAt: START,
     comments: [
       {
@@ -394,6 +395,14 @@ test("a finished run displays recorded states, steps and comments from an earlie
   const phases = page.getByRole("list", { name: "Phases" });
   await expect(phases.getByText(unknownStage, { exact: true }).first()).toBeVisible();
   await expect(phases.getByText(retiredWait, { exact: true }).first()).toBeVisible();
+  const response = await page.request.get(`/api/dashboard/runs/${id}`);
+  expect(await response.json()).toMatchObject({
+    readOnly: true,
+    phases: expect.arrayContaining([
+      expect.objectContaining({ state: unknownStage, kind: "historical" }),
+      expect.objectContaining({ state: retiredWait, kind: "historical" }),
+    ]),
+  });
   await phases.getByRole("button", { name: `${unknownStage} workers` }).click();
   const worker = phases.getByRole("group", { name: /, original-review-model$/ });
   await expect(worker.getByRole("button", { name: /try 1/ })).toBeVisible();
@@ -405,4 +414,42 @@ test("a finished run displays recorded states, steps and comments from an earlie
   await expect(conversation).toContainText(storedComment);
   await expect(page.getByRole("region", { name: "Prompt" })).toHaveCount(0);
   await expect(page.getByRole("textbox")).toHaveCount(0);
+});
+
+test("an unmarked run with current Stage names offers history and refuses run actions", async ({ page }) => {
+  const id = await seed.add({
+    number: 313,
+    title: "Escalated before the cutover",
+    historical: true,
+    startedAt: START,
+    resumeState: "implement",
+    history: [
+      { state: "triage", at: after(MIN) },
+      { state: "implement", at: after(2 * MIN) },
+      { state: "ESCALATED", at: after(3 * MIN) },
+    ],
+  });
+  await openRun(page, id);
+  await expect(page.getByRole("button", { name: /^(Continue|Retry|Restart)$/ })).toHaveCount(0);
+
+  const threadId = await createThread(page, FACTORY_NAME, id);
+  await page.goto(`/factories/${FACTORY_NAME}/threads/${threadId}`);
+  await expect(milestones(page)).toHaveText([
+    /^RECEIVED/,
+    /^RECEIVED → triage/,
+    /^triage → implement/,
+    /^implement → ESCALATED/,
+  ]);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+
+  const responses = await Promise.all([
+    ...["continue", "retry", "restart"].map((action) =>
+      page.request.post(`/api/dashboard/runs/${id}/${action}`, { data: {} }),
+    ),
+    page.request.post(`/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}/follow-ups`, {
+      data: { text: "Can you keep working?" },
+    }),
+  ]);
+  const errors = await Promise.all(responses.map(async (response) => [response.status(), await response.json()]));
+  expect(errors).toEqual(Array.from({ length: 4 }, () => [409, { error: `run ${id} is read only` }]));
 });
