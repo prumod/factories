@@ -142,7 +142,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
 
    Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be allowed by the effective network policy. Add it to `networkPolicy.allowedHosts` on the factory or on the Worker if the Worker declares its own policy. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
 
-   The agy OAuth token file (`FACTORY_AGY_AUTH_FILE`, default `/run/factory-agy-auth/antigravity-oauth-token`) is redacted without a `redaction.yaml` entry: the strings under its secret-bearing keys when it is JSON, its whole text otherwise. The Orchestrator and the dashboard read it at startup, so a rotated file is redacted from the next restart on.
+   The agy OAuth token file (`FACTORY_AGY_AUTH_FILE`, default `/run/factory-agy-auth/antigravity-oauth-token`) is redacted without a `redaction.yaml` entry: its whole text, and when it is JSON every value in it at any depth (also as JSON escapes it) except the values of metadata keys such as `token_type`, `token_uri` or `expiry`. The Orchestrator and the dashboard read it at startup, so a rotated file is redacted from the next restart on.
 
    Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).

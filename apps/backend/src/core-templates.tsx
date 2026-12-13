@@ -17,7 +17,6 @@ import {
   TestCommand,
   TestOutput,
 } from "./components.js";
-import type { Check } from "./components.js";
 import { STAKE_GRADING_PROMPT } from "./stakes.js";
 import type { EventName, Handler, On } from "./templates.js";
 
@@ -42,45 +41,9 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "grading-prompt",
 ];
 
-/** Code a Markdown reader shows as it is, and a mention-shaped `@`: one that no word character precedes and a login or team character follows. */
-const CODE_OR_MENTION =
-  /(`{3,})[\s\S]*?(?:\1|$)|(~{3,})[\s\S]*?(?:\2|$)|(`+)[^`](?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`)|(?<!\w)@(?=[A-Za-z0-9])/g;
-
-/** Text a model wrote with every mention-shaped `@` outside code defused: a zero-width joiner after it keeps the name from linking. */
-function neutralizeMentions(text: string): string {
-  return text.replaceAll(CODE_OR_MENTION, (match) => (match === "@" ? "@\u200d" : match));
-}
-
-/** A plan with each string in it neutralized: the Plan the model wrote becomes a pull request's description. */
-function neutralizePlan(plan: Record<string, any>): Record<string, any> {
-  const strings = (items: unknown): unknown =>
-    Array.isArray(items) ? items.map((item) => (typeof item === "string" ? neutralizeMentions(item) : item)) : items;
-  return Object.fromEntries(
-    Object.entries(plan).map(([key, value]) => [
-      key,
-      typeof value === "string" ? neutralizeMentions(value) : strings(value),
-    ]),
-  );
-}
-
-/** Plain text that no Markdown reads as code: a mention-shaped `@` anywhere in it is defused. */
-function neutralizePlainMentions(text: string): string {
-  return text.replaceAll(/(?<!\w)@(?=[A-Za-z0-9])/g, "@\u200d");
-}
-
-/** A verdict's check with the text the verifier wrote neutralized. */
-function neutralizeCheck(check: Check): Check {
-  return {
-    ...check,
-    name: neutralizeMentions(check.name),
-    ...(check.detail === undefined || check.detail === null
-      ? {}
-      : { detail: neutralizeMentions(String(check.detail)) }),
-  };
-}
-
 function escapeGateReason(reason: string): string {
-  return neutralizePlainMentions(reason.replaceAll(/[\r\n\u2028\u2029]+/g, " "))
+  return reason
+    .replaceAll(/[\r\n\u2028\u2029]+/g, " ")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -92,11 +55,11 @@ export function registerCoreTemplates(on: On): void {
   on("deliverable", ({ run, deliverable, verification }) => (
     <>
       <p>
-        <strong>Deliverable:</strong> {neutralizeMentions(deliverable)}
+        <strong>Deliverable:</strong> {deliverable}
       </p>
       {typeof verification === "string" ? (
         <p>
-          <strong>Verification:</strong> {neutralizeMentions(verification)}
+          <strong>Verification:</strong> {verification}
         </p>
       ) : (
         <p>
@@ -114,7 +77,7 @@ export function registerCoreTemplates(on: On): void {
       <p>
         <strong>{output}</strong> from the <code>{stage}</code> Stage:
       </p>
-      <p>{neutralizeMentions(text)}</p>
+      <p>{text}</p>
       <p>
         Work is in progress on this issue (run <code>{run.id}</code>).
       </p>
@@ -158,13 +121,13 @@ export function registerCoreTemplates(on: On): void {
 
   on("escalated", ({ run, reason }) => (
     <p>
-      Run <code>{run.id}</code> stopped and needs a person: {neutralizeMentions(reason)}
+      Run <code>{run.id}</code> stopped and needs a person: {reason}
     </p>
   ));
 
   on("rejected", ({ run, reason }) => (
     <p>
-      Work on this issue will not start (run <code>{run.id}</code>): {neutralizeMentions(reason)}
+      Work on this issue will not start (run <code>{run.id}</code>): {reason}
     </p>
   ));
 
@@ -181,7 +144,7 @@ export function registerCoreTemplates(on: On): void {
         {run.plan && (
           <>
             <h2>Plan</h2>
-            <Plan plan={neutralizePlan(run.plan)} withRiskReason />
+            <Plan plan={run.plan} withRiskReason />
           </>
         )}
         {verdict && (
@@ -192,8 +155,8 @@ export function registerCoreTemplates(on: On): void {
               <code>{verdict.model}</code> (coder: <code>{coderModel}</code>). Tamper check:{" "}
               <strong>{verdict.tamper_check}</strong>.
             </p>
-            <p>{neutralizeMentions(String(verdict.summary))}</p>
-            <ChecksTable checks={verdict.checks?.map(neutralizeCheck)} />
+            <p>{verdict.summary}</p>
+            <ChecksTable checks={verdict.checks} />
           </>
         )}
         <Lapses lapses={lapses} />

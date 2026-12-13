@@ -1486,7 +1486,7 @@ export class PgDb implements Db {
       if (fenced.length === 0) return false;
       const rows = await this.exec(
         c,
-        "UPDATE steps SET comment_undelivered = $2 WHERE id = $1 AND status IN ('running', 'succeeded', 'failed', 'interrupted') AND state_seq = $3 RETURNING id",
+        "UPDATE steps SET comment_undelivered = $2 WHERE id = $1 AND status IN ('pending', 'running', 'succeeded', 'failed', 'interrupted') AND state_seq = $3 RETURNING id",
         [seen.id, undelivered && j(undelivered), seen.state_seq],
       );
       return rows.length > 0;

@@ -106,12 +106,17 @@ export function Verdict(props: { verdict: Record<string, any> | null }) {
 const head = (text: string, n: number): string => Array.from(text).slice(0, n).join("");
 const last = (text: string, n: number): string => Array.from(text).slice(-n).join("");
 
+/** Text for a table cell: one line, its pipes escaped. */
+const cell = (text: string): string =>
+  text.replaceAll(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replaceAll("|", String.raw`\|`);
+
 /** A verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
 export function ChecksTable(props: { checks: Array<Check> | null | undefined }): string {
   const checks = props.checks ?? [];
   if (checks.length === 0) return "";
   const rows = checks.map(
-    (c) => `| ${c.name} | ${c.result} | ${head(String(c.detail ?? "").replaceAll("|", "/"), 200)} |`,
+    (c) =>
+      `| ${cell(c.name)} | ${cell(String(c.result))} | ${cell(head(String(c.detail ?? "").replaceAll("|", "/"), 200))} |`,
   );
   return ["| Check | Result | Detail |", "|---|---|---|", ...rows].join("\n");
 }
@@ -121,7 +126,9 @@ const IMAGE = /\.(png|jpe?g)$/i;
 /** Files kept on the evidence branch: images inline, everything else as links. */
 export function Evidence(props: { repo: string; branch: string | null; names: Array<string> }) {
   if (props.branch === null || props.names.length === 0) return "";
-  const url = (name: string) => `https://github.com/${props.repo}/blob/${props.branch}/${name}`;
+  const url = (name: string) =>
+    `https://github.com/${props.repo}/blob/${props.branch}/${encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29")}`;
+  const label = (name: string) => name.replaceAll(/[[\\\]]/g, String.raw`\$&`);
   const files = props.names.filter((n) => !IMAGE.test(n));
   const images = props.names.filter((n) => IMAGE.test(n));
   return (
@@ -129,25 +136,31 @@ export function Evidence(props: { repo: string; branch: string | null; names: Ar
       <ul>
         {files.map((n) => (
           <li>
-            <a href={url(n)}>{n}</a>
+            <a href={url(n)}>{label(n)}</a>
           </li>
         ))}
       </ul>
-      {images.map((n) => `![${n}](${url(n)}?raw=true)`)}
+      {images.map((n) => `![${label(n)}](${url(n)}?raw=true)`)}
     </>
   );
 }
 
+/** A code fence longer than any run of backticks in `text`, so nothing in it can close the fence. */
+const fenceFor = (text: string): string =>
+  "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+
 /** The end of a long log, collapsed. */
 export function TestOutput(props: { text: string; chars?: number }): string {
   if (props.text === "") return "";
-  return `<details><summary>Test output (tail)</summary>\n\n\`\`\`\n${last(props.text, props.chars ?? 2500)}\n\`\`\`\n</details>`;
+  const tail = last(props.text, props.chars ?? 2500);
+  const fence = fenceFor(tail);
+  return `<details><summary>Test output (tail)</summary>\n\n${fence}\n${tail}\n${fence}\n</details>`;
 }
 
 /** A command's output as a fenced code block (empty output prints "(no output)"). */
 export function CommandOutput(props: { text: string }): string {
   const text = props.text.trim() === "" ? "(no output)" : props.text.replace(/\n+$/, "");
-  const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  const fence = fenceFor(text);
   return `${fence}\n${text}\n${fence}`;
 }
 

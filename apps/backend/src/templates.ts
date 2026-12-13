@@ -133,6 +133,18 @@ export type Handler<N extends EventName> = (payload: EventPayload<N>) => string;
 /** Registers the handler of one event; a definition file's default export receives it. */
 export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 
+/** The events whose text goes to the Code host as an issue comment or a pull request description. */
+export const HOST_EVENTS: ReadonlySet<EventName> = new Set([
+  "deliverable",
+  "output-comment",
+  "gate-wait",
+  "operator-retry",
+  "pr-opened",
+  "escalated",
+  "rejected",
+  "pr-body",
+]);
+
 /** The events the core renders, each with one handler in core-templates.tsx. */
 export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",

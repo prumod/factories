@@ -223,6 +223,11 @@ describe("ChecksTable", () => {
     expect(out.split("\n")[2]).toBe(`| a | fail | ${"z".repeat(200)} |`);
   });
 
+  it("escapes a name's pipes and keeps a multi-line detail in its row", () => {
+    const out = render(() => <ChecksTable checks={[{ name: "a | b", result: "fail", detail: "x\ny" }]} />);
+    expect(out.split("\n")[2]).toBe(String.raw`| a \| b | fail | x y |`);
+  });
+
   it("renders nothing when there are no checks or no verdict", () => {
     expect(render(() => <ChecksTable checks={[]} />)).toBe("");
     expect(render(() => <ChecksTable checks={undefined} />)).toBe("");
@@ -241,6 +246,13 @@ describe("Evidence", () => {
     );
   });
 
+  it("escapes a file name's brackets in its label and encodes it in its link", () => {
+    const out = render(() => <Evidence repo="acme/api" branch="b" names={["a] [b (1).txt", "x].png"]} />);
+    expect(out).toBe(
+      "- [a\\] \\[b (1).txt](https://github.com/acme/api/blob/b/a%5D%20%5Bb%20%281%29.txt)\n\n![x\\].png](https://github.com/acme/api/blob/b/x%5D.png?raw=true)",
+    );
+  });
+
   it("renders nothing without files or without a branch", () => {
     expect(render(() => <Evidence repo="acme/api" branch="b" names={[]} />)).toBe("");
     expect(render(() => <Evidence repo="acme/api" branch={null} names={["a.txt"]} />)).toBe("");
@@ -251,6 +263,11 @@ describe("TestOutput", () => {
   it("shows the tail of the output in a collapsed block", () => {
     const out = render(() => <TestOutput text={"0123456789"} chars={4} />);
     expect(out).toBe("<details><summary>Test output (tail)</summary>\n\n```\n6789\n```\n</details>");
+  });
+
+  it("fences output that holds a fence with a longer one", () => {
+    const out = render(() => <TestOutput text={"a\n```\nb"} />);
+    expect(out).toBe("<details><summary>Test output (tail)</summary>\n\n````\na\n```\nb\n````\n</details>");
   });
 
   it("renders nothing for empty output", () => {

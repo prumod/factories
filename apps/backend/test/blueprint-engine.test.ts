@@ -8,6 +8,7 @@
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
@@ -3931,6 +3932,56 @@ describe("a comment that GitHub refuses for good does not strand a run", () => {
       ]);
     } finally {
       await turn.finish();
+      await Promise.all(engine.inflight);
+      vi.useRealTimers();
+    }
+  });
+
+  dbTest("a refused escalation comment is recorded on the workflow Step, not on a Foreman follow-up Step", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const stage = await untilState(engine, db, world, "implement");
+    const workflow = (await db.createStep(stage, null, null, 1, "claude"))!;
+    const turn = randomUUID();
+    await db.addFollowUp(stage.id, turn, "operator", "How is it going?");
+    const followUp = (await db.createStep(stage, null, null, 2, "claude", turn))!;
+
+    await engine.escalate(stage, "needs a person");
+
+    expect((await db.getStep(workflow.id))?.comment_undelivered).toEqual({
+      output: "escalated",
+      reason: expect.stringContaining("422"),
+    });
+    expect((await db.getStep(followUp.id))?.comment_undelivered).toBeNull();
+  });
+
+  dbTest("a Stage that times out before its Step starts still records the refused escalation comment", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.cfg.raw.timeouts_minutes.implement = 1;
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const stage = await untilState(engine, db, world, "implement");
+      const pending = (await db.createStep(stage, null, null, 1, "claude"))!;
+      vi.setSystemTime(stage.state_entered_at.getTime() + 61_000);
+
+      await engine.advance((await db.getRun(stage.id))!);
+
+      expect((await db.getRun(stage.id))?.state).toBe("ESCALATED");
+      expect(pending.status).toBe("pending");
+      expect((await db.getStep(pending.id))?.comment_undelivered).toEqual({
+        output: "escalated",
+        reason: expect.stringContaining("422"),
+      });
+    } finally {
       await Promise.all(engine.inflight);
       vi.useRealTimers();
     }
