@@ -745,8 +745,10 @@ export class Engine<C extends Ctx = Ctx> {
       !isResumableState(state) &&
       !(isResumableState(run.state) && state === run.resume_state) &&
       this.ctx.cfg.blueprint?.stages.get(state)?.parent !== run.state;
+    const clearWaitFeedback =
+      run.feedback?.source === "wait" && (isTerminalState(state) || fields.wait_snapshot_id === null);
     const applied: RunFields = {
-      ...(clearScopeFeedback ? { feedback: null } : {}),
+      ...(clearScopeFeedback || clearWaitFeedback ? { feedback: null } : {}),
       ...(clearHandoff ? { scope_handoff: null } : {}),
       ...fields,
       ...(spent ? { wait_snapshot_id: null } : {}),
@@ -1037,7 +1039,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const out = step.outcome as Dict;
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
-    if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
+    if (run.wait_snapshot_id || run.feedback?.source === "wait") run = await this.spendWaitSnapshot(run);
     // A Worker's request in any Stage: the run waits for a person.
     const wait = waitStateOf(out);
     if (wait !== null) return this.enterWait(run, step, wait);
@@ -1194,9 +1196,9 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. Once the run has a change, routes into implement Stages and returns to previously entered Scopes count
-   * against max_fix_attempts. A root Transition to `end` goes through delivery. A Transition back to a Stage counts
-   * against that Stage's rework limit.
+   * the run. Once the run has a change, routes into root implement Stages and returns to a nested Scope or an
+   * inner implement Stage count against max_fix_attempts. A root Transition to `end` goes through delivery.
+   * A Transition back to a Stage in the current Scope visit counts against that Stage's rework limit.
    */
   private async go(
     run: Run,
@@ -1219,8 +1221,10 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, next.id);
-    const fixesChange = kind === "implement" || (target.scopeStart && previouslyEntered);
+    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
+    const fixesChange =
+      (kind === "implement" && target.parent === null) ||
+      (previouslyEntered && (kind === "implement" || target.scopeStart));
     if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
       const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(
@@ -1248,13 +1252,15 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** Fix attempts use the whole Scope history. OFS rework counts start over after Rewind or Rerun. */
-  private async routeHistory(run: Run, from: string, to: string) {
+  /** A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. */
+  private async routeHistory(run: Run, from: string, target: FlatStage) {
     const states = await this.db.states(run.id);
-    const lastEntry = states.findLastIndex(({ state }) => state === to) + 1;
+    const scopeEntry = target.parent === null ? 0 : states.findLastIndex(({ state }) => state === target.parent) + 1;
+    const lastEntry = states.findLastIndex(({ state }) => state === target.id) + 1;
+    const previouslyEntered = lastEntry > scopeEntry;
     return {
-      sendBack: from === to || lastEntry >= (run.rework_start_seq ?? 1),
-      previouslyEntered: lastEntry > 0,
+      sendBack: from === target.id || (previouslyEntered && lastEntry >= (run.rework_start_seq ?? 1)),
+      previouslyEntered,
     };
   }
 
@@ -1483,7 +1489,8 @@ export class Engine<C extends Ctx = Ctx> {
     };
     await this.move(run, asking.state, reason, null, { feedback: feedback as unknown as Dict });
     const resumed = await this.db.getRun(run.id);
-    if (resumed && run.wait_snapshot_id) await this.startRestored(resumed, run.wait_snapshot_id);
+    if (resumed?.state_seq === run.state_seq + 1 && resumed.wait_snapshot_id)
+      await this.startRestored(resumed, resumed.wait_snapshot_id);
   }
 
   /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
@@ -1505,13 +1512,14 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The step resumed from the run's wait has ended: its snapshot goes, and so does the reply it carried as feedback. */
   private async spendWaitSnapshot(run: Run): Promise<Run> {
-    const fields: RunFields = {
+    const snapshot = run.wait_snapshot_id ?? null;
+    if (!(await this.db.clearWait(run.id, run.state_seq, snapshot))) throw new RunChangedError(run);
+    if (snapshot) await this.discardSnapshot(snapshot);
+    return {
+      ...run,
       wait_snapshot_id: null,
       ...(run.feedback?.source === "wait" ? { feedback: null } : {}),
     };
-    await this.db.updateRun(run.id, fields);
-    await this.discardSnapshot(run.wait_snapshot_id!);
-    return { ...run, ...fields };
   }
 
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */

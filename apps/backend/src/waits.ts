@@ -18,8 +18,8 @@ type Dict = Record<string, any>;
 
 /**
  * The wait snapshot a move spends, or null when it spends none. A move spends the run's snapshot when it ends the run, or when it
- * clears `wait_snapshot_id` (a Rewind or Rerun past the wait): nothing resumes from the snapshot any more. A Stop or a Continue
- * keeps it, so the caller deletes the snapshot the returned id names, once, after the move commits.
+ * clears `wait_snapshot_id`: nothing resumes from the snapshot any more. Stop and Continue on an unanswered wait keep it.
+ * The caller deletes the snapshot the returned id names after the move commits.
  */
 export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string, fields: RunFields): string | null {
   if (!run.wait_snapshot_id) return null;
@@ -97,12 +97,17 @@ export interface WaitReply {
   gates?: GateReplies;
 }
 
-/** The run's feedback when it is a reply to a wait, else null. */
-export function waitReplyOf(feedback: Dict | null | undefined): WaitReply | null {
+/** The reply for a Stage resuming a wait with its snapshot still held. */
+export function waitReplyForStage(
+  snapshot: string | null | undefined,
+  feedback: Dict | null | undefined,
+  stage: string,
+): WaitReply | null {
   if (
+    !snapshot ||
     !feedback ||
     feedback.source !== "wait" ||
-    typeof feedback.stage !== "string" ||
+    feedback.stage !== stage ||
     typeof feedback.reply !== "string"
   )
     return null;

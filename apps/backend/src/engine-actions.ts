@@ -276,15 +276,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     revert: boolean,
     move: { state: string; reason: string; fields: RunFields },
   ): Promise<Run> {
-    const fields = ctx.cfg.blueprint
-      ? {
-          ...(run.feedback?.scopeEntry === true ? { feedback: null } : {}),
-          ...move.fields,
-          rework_counts: {},
-          rework_start_seq: run.state_seq + 1,
-          scope_handoff: null,
-        }
-      : move.fields;
+    const fields: RunFields = {
+      ...(run.feedback?.source === "wait" || run.feedback?.scopeEntry === true ? { feedback: null } : {}),
+      ...move.fields,
+      ...(ctx.cfg.blueprint ? { rework_counts: {}, rework_start_seq: run.state_seq + 1, scope_handoff: null } : {}),
+    };
     if (revert && run.branch) {
       let moved: boolean;
       try {
@@ -413,6 +409,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       }
       const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
         resume_state: null,
+        ...(run.feedback?.source === "wait" ? { feedback: null, wait_snapshot_id: null } : {}),
       });
       return { run: resumed };
     },
@@ -443,7 +440,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
         if (!fresh)
           throw new RunActionError("wrong_state", `cannot restart run ${runId}: a newer run for ${ticket.ref} exists`);
       } else {
-        const replaceFields = { resume_state: null, wait_snapshot_id: null };
+        const replaceFields = {
+          resume_state: null,
+          wait_snapshot_id: null,
+          ...(run.feedback?.source === "wait" ? { feedback: null } : {}),
+        };
         fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", replaceFields, {
           runId: host.newRunId(),
           factory: ctx.cfg.name,

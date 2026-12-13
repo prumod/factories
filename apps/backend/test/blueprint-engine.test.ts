@@ -452,6 +452,64 @@ dbTest("a failed verifier sends feedback through a Scope and spends the fix budg
   expect(await lastReason(db, run)).toContain("after 2 fix attempts");
 });
 
+dbTest("re-entering a Scope through plan lets implement use the one available fix attempt", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    work.start.to = "plan";
+    work.stages.plan = { worker: "planner", prompt: "Plan the fix.", to: "implement" };
+    work.stages.implement.to = "end";
+    delete work.stages.review;
+    verify.to = [
+      { stage: "work", when: "The verdict failed" },
+      { stage: "end", when: "The verdict passed" },
+    ];
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  const { db, run } = await play(directory, (world) => {
+    implementEachRound(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+  });
+  const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+  expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1, rework_counts: { work: 1 } });
+  expect(await lastReason(db, run)).toContain("verify sent the change back to work");
+});
+
+dbTest("forward Transitions in a re-entered Scope leave the inner Stage its rework allowance", async () => {
+  const directory = nestedOfs((definition) => {
+    const { work, verify } = definition.blueprint.stages;
+    work.start.to = "read";
+    work.stages.read = { worker: "reviewer", prompt: "Read.", rework_limit: 1, to: "review" };
+    work.stages.review.rework_limit = 1;
+    work.stages.review.to = [
+      { stage: "read", when: "More reading is needed" },
+      { stage: "end", when: "The work is ready" },
+    ];
+    delete work.stages.implement;
+    verify.worker = "reviewer";
+    verify.to = [
+      { stage: "work", when: "The Scope needs another pass" },
+      { stage: "end", when: "The work is ready" },
+    ];
+  });
+  addOfsIntake(directory);
+  let reviews = 0;
+  const { db, run } = await play(directory, (world) => {
+    world.results.stage = () => ({ skill: "stage", summary: "Read the work." });
+    world.results.transition = (call) => {
+      if (transitionContext(call).stage !== "review") return chooseTransition(call);
+      return chooseTransition(call, ++reviews === 1 ? "end" : "read");
+    };
+  });
+
+  expect(reviews).toBe(3);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 0, rework_counts: { work: 1, read: 1 } });
+  expect(await lastReason(db, run)).toContain("read reached its rework limit of 1");
+});
+
 dbTest("a Scope's start choice and first Stage alone read send-back feedback after a Rerun", async () => {
   const directory = nestedOfs((definition) => {
     const { work, verify } = definition.blueprint.stages;
@@ -774,6 +832,75 @@ describe("declared Gates in a 0.1 Stage", () => {
 
   const gateComments = (o: Outside) =>
     o.gh.comments.filter(({ body }) => body.includes("waits at Gate")).map(({ body }) => body);
+
+  dbTest.each(["Rerun", "Rewind", "Escalate", "Stop"] as const)(
+    "%s after a completion Gate reply gives the new Stage visit a fresh Gate",
+    async (action) => {
+      const directory = flatOfs((definition: Dict) => {
+        definition.blueprint.stages.implement.gates = { release: gate };
+        definition.blueprint.stages.implement.to = [
+          { stage: "verify", when: "The Gate reply approves the change" },
+          { stage: "rejected", when: "The Gate reply declines the change" },
+        ];
+      });
+      addOfsIntake(directory);
+      const world = outside(directory);
+      implementEachRound(world);
+      const { db } = await freshDb();
+      const eng = factory(db, world);
+      const firstWait = await untilState(eng, db, world, "AWAIT_GATE");
+      const { run: replied } = await eng.replyRun(firstWait.id, firstWait.state_seq, "superseded approval");
+      await Promise.all(eng.inflight);
+      let interrupted: Run;
+      if (action === "Rerun") {
+        ({ run: interrupted } = await eng.rerunRun(replied.id, "implement", replied.state_seq));
+      } else {
+        if (action === "Rewind") await eng.rewindRun(replied.id, "implement", replied.state_seq);
+        else if (action === "Escalate") await eng.escalate(replied, "The Stage was interrupted");
+        else await eng.stopRun(replied.id, replied.state_seq);
+        interrupted = (await db.getRun(replied.id))!;
+        await eng.continueRun(interrupted.id, interrupted.state_seq);
+      }
+      const fresh = await db.getRun(replied.id);
+      const secondWait = await untilState(eng, db, world, "AWAIT_GATE");
+      await eng.replyRun(secondWait.id, secondWait.state_seq, "current approval");
+      const run = await runToEnd(eng, db, world);
+      const routed = world.agentCalls.find((call) => call.skill === "transition")!;
+
+      expect(interrupted).toMatchObject({
+        feedback: action === "Stop" ? replied.feedback : null,
+        wait_snapshot_id: action === "Stop" ? firstWait.wait_snapshot_id : null,
+      });
+      expect(fresh).toMatchObject({ state: "implement", feedback: null, wait_snapshot_id: null });
+      expect(secondWait.wait_snapshot_id).not.toBe(firstWait.wait_snapshot_id);
+      expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === firstWait.wait_snapshot_id)).toHaveLength(1);
+      expect(transitionContext(routed).gates.release).toEqual({ reply: "current approval", outputs: gate.outputs });
+      expect(run).toMatchObject({ state: "DONE", feedback: null, wait_snapshot_id: null });
+    },
+  );
+
+  dbTest("a reply without a wait snapshot neither answers a Gate nor appears in the Step outcome", async () => {
+    const { o, db, eng } = await gatedWorld();
+    const active = await untilState(eng, db, o, "decide");
+    const reply = "superseded approval";
+    await db.updateRun(active.id, {
+      feedback: {
+        source: "wait",
+        wait: "AWAIT_GATE",
+        stage: "decide",
+        reply,
+        request: gate.prompt,
+        gates: { release: { reply, outputs: gate.outputs } },
+      },
+    });
+
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const asking = (await db.stepsForRun(waiting.id)).find(({ outcome }) => outcome?.skill === "gate");
+
+    expect(asking?.outcome).toMatchObject({ gate: "release" });
+    expect(asking?.outcome?.gates).toBeUndefined();
+    expect(waiting.feedback).toBeNull();
+  });
 
   dbTest("a Gate posts its question, the Worker's reason, and the Run Thread URL once", async () => {
     const { o, db, eng } = await gatedWorld("Release risk is high", true);
