@@ -1217,12 +1217,14 @@ export class Engine<C extends Ctx = Ctx> {
    * against that Stage's rework limit.
    *
    * The fix-attempt rule, the same at every depth: once the run has a change, a route into an implement Stage, or back to a
-   * Scope start Stage already entered in the current visit of its parent Scope, costs one fix attempt and carries route
-   * feedback. The one exception is the fix credit (`runs.fix_credit_scope`): a fix attempt that sends the run into a Scope
-   * sets the credit to that Scope, and the first implement entry inside its subtree costs nothing, carries the route feedback
-   * and spends the credit. The credit also ends when the run leaves the Scope's subtree, enters a delivery phase, or an
-   * operator Rerun or Rewind resets the fix attempts; a Stop, an Escalate, a wait and a Continue keep it. A fix attempt into
-   * a Scope outside the credit Scope's subtree replaces the credit; one into a Scope inside it keeps it.
+   * Scope already entered in the current visit of its parent Scope, costs one fix attempt and carries route feedback. A
+   * Scope's start entering an implement Stage with no credit costs nothing: entering a Scope is forward progress (#334).
+   * Both paths go through `enterImplement`. The one exception is the fix credit (`runs.fix_credit_scope`): a fix attempt that sends the run into a Scope sets the credit to
+   * that Scope, and the first implement entry inside its subtree costs nothing, keeps any feedback the run already holds on
+   * that Scope's start (or carries route feedback when there is none), and spends the credit. The credit also ends when the
+   * run leaves the Scope's subtree, enters a delivery phase, or an operator Rerun or Rewind resets the fix attempts; a Stop,
+   * an Escalate, a wait and a Continue keep it. A fix attempt into a Scope outside the credit Scope's subtree replaces the
+   * credit; one into a Scope inside it keeps it.
    */
   private async go(
     run: Run,
@@ -1246,14 +1248,22 @@ export class Engine<C extends Ctx = Ctx> {
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
     const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
-    const credit = run.fix_credit_scope ?? null;
-    const countedAtEntry = kind === "implement" && credit !== null && this.lineage(target).slice(1).includes(credit);
-    const fixesChange = !countedAtEntry && (kind === "implement" || (previouslyEntered && target.scopeStart));
     const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
-    if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
+    if (kind === "implement") {
+      await this.enterImplement(run, target, {
+        reason,
+        fixReason: `${stage.id} sent the change back to ${next.id}: ${about}`,
+        feedback,
+        fields: over.fields,
+        sendBack,
+        sendBackReason: `${stage.id} sent the work back to ${next.id}: ${about}`,
+      });
+      return;
+    }
+    if (previouslyEntered && target.scopeStart && run.head_sha && run.head_sha !== run.base_sha) {
       await this.fixOrEscalate(
         run,
-        target.scopeStart ? { ...feedback, scopeEntry: true } : feedback,
+        { ...feedback, scopeEntry: true },
         `${stage.id} sent the change back to ${next.id}: ${about}`,
         next.id,
         { rework: sendBack },
@@ -1269,10 +1279,8 @@ export class Engine<C extends Ctx = Ctx> {
       run,
       next.id,
       reason,
-      kind === "implement" ? 1 : null,
-      target.scopeStart
-        ? { ...over.fields, feedback: null }
-        : { ...over.fields, ...(countedAtEntry ? { feedback } : {}) },
+      null,
+      target.scopeStart ? { ...over.fields, feedback: null } : { ...over.fields },
       [],
       sendBack ? next.id : null,
     );
@@ -1307,8 +1315,58 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async enterStage(run: Run, id: string, reason: string): Promise<void> {
-    this.stage(id);
+    const target = this.stage(id);
+    if (assignStage(this.ctx.cfg, target).kind === "implement") {
+      await this.enterImplement(run, target, {
+        reason,
+        fixReason: `${run.state} sent the change back to ${id}: ${reason}`,
+        feedback: { source: "route", from: run.state, route: id, reason },
+        firstScopeEntry: true,
+      });
+      return;
+    }
     await this.move(run, id, reason);
+  }
+
+  /**
+   * The one implement-entry path shared by `go()` and `enterStage()`. With a change present, an entry without a fix credit
+   * covering `target`'s lineage charges a fix attempt through `fixOrEscalate`; an entry with a credit costs nothing, spends
+   * the credit via `losesFixCredit`, and keeps the Scope's held feedback or carries route feedback when there is none.
+   */
+  private async enterImplement(
+    run: Run,
+    target: FlatStage,
+    entry: {
+      reason: string;
+      fixReason: string;
+      feedback: Dict;
+      fields?: RunFields;
+      sendBack?: boolean;
+      sendBackReason?: string;
+      /** Entered by its Scope's start: with no credit, a first entry into a Scope is forward progress and costs nothing (#334). */
+      firstScopeEntry?: boolean;
+    },
+  ): Promise<void> {
+    const hasChange = Boolean(run.head_sha && run.head_sha !== run.base_sha);
+    const credit = run.fix_credit_scope ?? null;
+    const credited = credit !== null && this.lineage(target).slice(1).includes(credit);
+    if (hasChange && !credited && !entry.firstScopeEntry) {
+      await this.fixOrEscalate(run, entry.feedback, entry.fixReason, target.id, { rework: entry.sendBack === true });
+      return;
+    }
+    if (entry.sendBack && !(await this.takeSendBackOrEscalate(run, target.id, entry.sendBackReason ?? entry.fixReason)))
+      return;
+    const heldScopeFeedback = target.parent === run.state && run.feedback !== null;
+    const carryFeedback = hasChange && credited && !heldScopeFeedback;
+    await this.move(
+      run,
+      target.id,
+      entry.reason,
+      1,
+      { ...entry.fields, ...(carryFeedback ? { feedback: entry.feedback } : {}) },
+      [],
+      entry.sendBack ? target.id : null,
+    );
   }
 
   /**

@@ -1020,6 +1020,52 @@ dbTest(
   },
 );
 
+/** `work` holds `plan`, then a nested Scope `inner` whose unconditional start enters `implement`. */
+function scopeWithNestedImplementStart() {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    definition.blueprint.stages = {
+      work: {
+        worker: "reviewer",
+        start: { to: "plan" },
+        outputs: "Done.",
+        stages: {
+          plan: { worker: "planner", prompt: "Plan.", to: "inner" },
+          inner: {
+            worker: "checker",
+            start: { to: "implement" },
+            stages: { implement: { ...work.stages.implement, to: "end" } },
+            to: "end",
+          },
+        },
+        to: "verify",
+      },
+      verify: { ...verify, to: failingVerify("work") },
+    };
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  return directory;
+}
+
+dbTest(
+  "a credited nested Scope start entering implement after an earlier Stage carries route feedback and spends the credit",
+  async () => {
+    let feedback: Array<Dict | null> = [];
+    const { db, run } = await play(scopeWithNestedImplementStart(), (world) => {
+      implementEachRound(world);
+      feedback = recordImplementFeedback(world);
+      world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    });
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "inner", route: "implement" })]);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1, fix_credit_scope: null });
+  },
+);
+
 dbTest("forward Transitions in a re-entered Scope leave the inner Stage its rework allowance", async () => {
   const directory = nestedOfs((definition) => {
     const { work, verify } = definition.blueprint.stages;

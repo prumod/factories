@@ -444,6 +444,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
         const replaceFields = {
           resume_state: null,
           wait_snapshot_id: null,
+          fix_credit_scope: null,
           ...(run.feedback?.source === "wait" ? { feedback: null } : {}),
         };
         fresh = await db.replaceRun(run.id, run.state_seq, "cancelled by operator (restarted)", replaceFields, {
