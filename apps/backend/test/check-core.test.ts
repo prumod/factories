@@ -36,11 +36,11 @@ beforeEach(() => {
   spawnSync("git", ["init", "--quiet"], { cwd: dir });
 });
 
-function check(): { status: number | null; stdout: string; stderr: string } {
+function check(definitionsDir = ""): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync("bash", [join(dir, "scripts/check-core.sh")], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, FACTORY_DEFINITIONS_DIR: "" },
+    env: { ...process.env, FACTORY_DEFINITIONS_DIR: definitionsDir },
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -114,5 +114,66 @@ describe("check-core.sh", () => {
     const r = check();
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
+  });
+
+  test("reads the 0.1 fields: worker, automation and scorer models, and { in, not_in } filters", () => {
+    const definition = tmpPath();
+    mkdirSync(join(definition, "automations", "intake"), { recursive: true });
+    mkdirSync(join(definition, "workers", "coder"), { recursive: true });
+    mkdirSync(join(definition, "scorers", "judge"), { recursive: true });
+    writeFileSync(
+      join(definition, "workers", "coder", "worker.md"),
+      ["---", "model: worker-model-acme", "harness:", "  model: worker-harness-model-acme", "---", ""].join("\n"),
+    );
+    writeFileSync(join(definition, "scorers", "judge", "scorer.md"), "---\nmodel: scorer-file-model-acme\n---\n");
+    writeFileSync(
+      join(definition, "factory.yaml"),
+      [
+        "name: acme-core",
+        "alias: Acme",
+        "workerDefaults:",
+        "  harness:",
+        "    type: claude-code",
+        "    model: harness-model-acme",
+        "scorerDefaults:",
+        "  model: scorer-model-acme",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(definition, "automations", "intake", "automation.md"),
+      [
+        "---",
+        "model: automation-model-acme",
+        "harness:",
+        "  model: automation-harness-model-acme",
+        "triggers:",
+        "  - filter:",
+        "      labels:",
+        "        in: [label-in-acme]",
+        "        not_in: [label-out-acme]",
+        "      authors:",
+        "        in: [author-acme]",
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const literals = [
+      "harness-model-acme",
+      "scorer-model-acme",
+      "worker-model-acme",
+      "worker-harness-model-acme",
+      "automation-model-acme",
+      "automation-harness-model-acme",
+      "scorer-file-model-acme",
+      "label-in-acme",
+      "label-out-acme",
+      "author-acme",
+    ];
+    plant("planted.ts", `${literals.map((l, i) => `export const v${i} = "${l}";`).join("\n")}\n`);
+    const r = check(definition);
+    expect(r.stderr).not.toContain("TypeError");
+    expect(r.status).toBe(1);
+    literals.forEach((l, i) => expect(r.stderr).toContain(`apps/backend/src/planted.ts:${i + 1}:`));
   });
 });

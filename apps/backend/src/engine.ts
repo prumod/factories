@@ -20,9 +20,7 @@ import {
   isResumableState,
   isTerminalState,
   isWaitState,
-  looksLikeStepState,
   QUEUED_STATE,
-  RESUMABLE_STATES,
   TERMINAL_STATES,
 } from "@factory/api/run-states";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -72,8 +70,6 @@ const log = getLogger("factory.engine");
 
 type Dict = Record<string, any>;
 
-/** Re-exported from the shared run-state descriptor (@factory/api/run-states). */
-export { ATTENTION_STATES, CORE_PHASES, looksLikeStepState, RESUMABLE_STATES };
 export const WAIT_STATES: ReadonlyArray<string> = FIXED_WAIT_STATES;
 export const TERMINAL: ReadonlyArray<string> = TERMINAL_STATES;
 
@@ -156,13 +152,13 @@ function reassignedAfter(t: Ticket, run: Run): boolean {
   return !!t.assigned_at && new Date(t.assigned_at).getTime() > run.state_entered_at.getTime();
 }
 
-function cut(s: string, n: number): string {
-  const cps = Array.from(s);
-  return cps.length <= n ? s : cps.slice(0, n).join("");
+function cut(text: string, limit: number): string {
+  const codePoints = Array.from(text);
+  return codePoints.length <= limit ? text : codePoints.slice(0, limit).join("");
 }
 
 /** Python's str() of a value that may be None. */
-function py(v: unknown): string {
+function pythonStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
@@ -266,6 +262,7 @@ export class Engine<C extends Ctx = Ctx> {
           provider: step.provider,
           state: step.state,
           stateSeq: step.state_seq,
+          isFollowUp: Boolean(step.follow_up_id),
           sandboxId: step.sandbox_id,
           reattaches: step.reattaches.length,
           agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
@@ -394,8 +391,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Whether a step that still runs needs this sandbox: its run is at the step's state and state_seq, not reverting, in a
-   * state that runs steps, and the step is running and holds the sandbox. A running step with no sandbox id yet is in
+   * Whether a running step still holds this sandbox at the same run state and state_seq, with no pending Revert.
+   * Follow-ups and conditional start Transitions can run outside Stage states. A running step with no sandbox id is in
    * AgentSandbox.enter()'s creation window (the sandbox exists, the step has not recorded it), so that sandbox counts as
    * live and the sweep must not delete it mid-creation. If the run moved on in that window, enter() deletes the sandbox
    * itself; if the step ends without recording it, the next sweep finds the step no longer running and deletes it.
@@ -405,7 +402,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stepId = sb.metadata?.["factory-step"];
     if (!runId || !stepId) return false;
     const run = await this.db.getRun(runId);
-    if (!run || run.revert_pending || !isStepState(this.ctx.cfg, run.state)) return false;
+    if (!run || run.revert_pending) return false;
     const step = await this.db.getStep(stepId);
     if (
       !step ||
@@ -415,7 +412,14 @@ export class Engine<C extends Ctx = Ctx> {
       step.status !== "running"
     )
       return false;
-    return step.sandbox_id === null || step.sandbox_id === sb.id;
+    if (step.sandbox_id !== null && step.sandbox_id !== sb.id) return false;
+    return (
+      isStepState(this.ctx.cfg, run.state) ||
+      Boolean(step.follow_up_id) ||
+      (run.state === QUEUED_STATE &&
+        step.role === RECORD_ROLE.transition &&
+        this.ctx.cfg.startTransitions(run.automation) !== undefined)
+    );
   }
 
   /** Run a claimed step in the background (engine.py start_step_thread). */
@@ -885,7 +889,7 @@ export class Engine<C extends Ctx = Ctx> {
     const starting = await Promise.all(
       runs
         .filter((run) => run.state === QUEUED_STATE && this.ctx.cfg.startTransitions(run.automation))
-        .map((run) => this.db.workflowStep(run)),
+        .map((run) => this.db.workflowStep(run.id, run.state_seq)),
     );
     for (const step of starting) if (step) active.add(step.run_id);
     const running = await this.db.runningSteps(this.ctx.cfg.name);
@@ -900,7 +904,7 @@ export class Engine<C extends Ctx = Ctx> {
     const desc = describeRunState(state);
     const blueprint = this.ctx.cfg.blueprint;
     const latest = await this.db.currentStep(run);
-    const workflow = latest?.follow_up_id ? await this.db.workflowStep(run) : latest;
+    const workflow = latest?.follow_up_id ? await this.db.workflowStep(run.id, run.state_seq) : latest;
     if (run.ticket.source === "question" && state === QUEUED_STATE) {
       const turn = (await this.db.followUps(run.id))[0];
       if (turn?.step?.status === "succeeded") {
@@ -968,7 +972,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   async driveStep(run: Run, current?: Step | null, role?: string): Promise<void> {
     let step = current === undefined ? await this.db.currentStep(run) : current;
-    if (step?.follow_up_id) step = await this.db.workflowStep(run);
+    if (step?.follow_up_id) step = await this.db.workflowStep(run.id, run.state_seq);
     if (step === null) {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
@@ -992,20 +996,20 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (st === "failed") {
       const routing = isTransitionRole(step.role);
       if (routing && step.outcome?.retryable === false) {
-        await this.escalate(run, py(step.error));
+        await this.escalate(run, pythonStr(step.error));
         return;
       }
       const tries = (await this.db.stepsForRun(run.id)).filter(
-        (s) =>
-          s.state_seq === run.state_seq &&
-          !s.follow_up_id &&
-          s.status === "failed" &&
-          isTransitionRole(s.role) === routing,
+        (earlier) =>
+          earlier.state_seq === run.state_seq &&
+          !earlier.follow_up_id &&
+          earlier.status === "failed" &&
+          isTransitionRole(earlier.role) === routing,
       );
       if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
         await this.retry(run, step, true);
       } else {
-        await this.escalate(run, `${run.state} step failed: ${py(step.error)}`);
+        await this.escalate(run, `${run.state} step failed: ${pythonStr(step.error)}`);
       }
     } else if (st === "succeeded") {
       await this.onSuccess(run, step);
@@ -1059,27 +1063,27 @@ export class Engine<C extends Ctx = Ctx> {
       await this.onTransition(run, step);
       return;
     }
-    const out = step.outcome as Dict;
+    const outcome = step.outcome as Dict;
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
     if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
     // A Worker's request in any Stage: the run waits for a person.
-    const wait = waitStateOf(out);
+    const wait = waitStateOf(outcome);
     if (wait !== null) return this.enterWait(run, step, wait);
-    const s = run.state;
-    if (s === GRADE_STATE) {
-      await this.move(run, "OPEN_PR", `graded ${out.grades.length} unaided attachment(s)`);
-    } else if (s === "OPEN_PR") {
-      if (out.invalidated) {
-        await this.reverifyOrEscalate(run, out);
-      } else if (out.ci === "failure") {
-        await this.fixOrEscalate(run, { source: "ci", checks: out.ci_detail }, "CI failed on the PR");
+    const state = run.state;
+    if (state === GRADE_STATE) {
+      await this.move(run, "OPEN_PR", `graded ${outcome.grades.length} unaided attachment(s)`);
+    } else if (state === "OPEN_PR") {
+      if (outcome.invalidated) {
+        await this.reverifyOrEscalate(run, outcome);
+      } else if (outcome.ci === "failure") {
+        await this.fixOrEscalate(run, { source: "ci", checks: outcome.ci_detail }, "CI failed on the PR");
       } else {
-        const pr: Dict = { ...(run.pr || {}), ci: out.ci, done: true };
-        await this.move(run, "DONE", `PR ready (CI ${py(out.ci)})`, null, { pr });
-        log.info(`run ${run.id} finished: PR ${py(pr.url)}, CI ${py(out.ci)}`);
+        const pr: Dict = { ...(run.pr || {}), ci: outcome.ci, done: true };
+        await this.move(run, "DONE", `PR ready (CI ${pythonStr(outcome.ci)})`, null, { pr });
+        log.info(`run ${run.id} finished: PR ${pythonStr(pr.url)}, CI ${pythonStr(outcome.ci)}`);
       }
     } else {
-      await this.completeOfsStage(run, this.stage(s), out, step);
+      await this.completeOfsStage(run, this.stage(state), outcome, step);
     }
   }
 
@@ -1090,7 +1094,7 @@ export class Engine<C extends Ctx = Ctx> {
       return this.fixOrEscalate(
         run,
         { source: "implement", reason: outcome.reason ?? null, implement: outcome.implement ?? null },
-        `implement: ${py(outcome.reason)}`,
+        `implement: ${pythonStr(outcome.reason)}`,
         stage.id,
       );
     if (step) await this.postStageComment(run, stage, step);
@@ -1190,12 +1194,12 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  private async recordVerdict(run: Run, out: Dict): Promise<Run> {
+  private async recordVerdict(run: Run, verdict: Dict): Promise<Run> {
     const previous = run.verdict_history ?? [];
-    if (previous.some((verdict) => verdict.step_id === out.step_id)) return run;
-    const hist = [...previous, out];
-    await this.db.updateRun(run.id, { verdict: out, verdict_history: hist });
-    return { ...run, verdict: out, verdict_history: hist };
+    if (previous.some((earlier) => earlier.step_id === verdict.step_id)) return run;
+    const hist = [...previous, verdict];
+    await this.db.updateRun(run.id, { verdict, verdict_history: hist });
+    return { ...run, verdict, verdict_history: hist };
   }
 
   /**
@@ -1346,11 +1350,11 @@ export class Engine<C extends Ctx = Ctx> {
    * re-verification counts as a fix attempt, so the loop is bounded by max_fix_attempts.
    * A deleted branch goes back to the implement stage through the normal fix loop.
    */
-  async reverifyOrEscalate(run: Run, out: Dict): Promise<void> {
-    const remote = out.remote_sha;
-    const reason = `verdict invalidated: ${py(out.reason)}`;
+  async reverifyOrEscalate(run: Run, invalidation: Dict): Promise<void> {
+    const remote = invalidation.remote_sha;
+    const reason = `verdict invalidated: ${pythonStr(invalidation.reason)}`;
     if (!remote) {
-      await this.fixOrEscalate(run, { source: "open_pr", reason: out.reason }, reason);
+      await this.fixOrEscalate(run, { source: "open_pr", reason: invalidation.reason }, reason);
       return;
     }
     const verify = await this.stageForRun(run, "verify");
@@ -1434,23 +1438,23 @@ export class Engine<C extends Ctx = Ctx> {
    * here. A run that moved meanwhile keeps no snapshot.
    */
   private async enterWait(run: Run, step: Step, state: string): Promise<void> {
-    const out = step.outcome as Dict;
+    const asked = step.outcome as Dict;
     const gate = state === "AWAIT_GATE";
     const comment = gate && run.ticket.source !== "question";
     const notify = gate && this.ctx.cfg.notifyEvents.includes(state);
     const threadUrl = comment || notify ? await this.gateWaitThreadUrl(run) : null;
-    if (comment) await this.postGateWaitComment(run, step, out, threadUrl);
+    if (comment) await this.postGateWaitComment(run, step, asked, threadUrl);
 
-    let snapshot: string | null = typeof out.snapshot_id === "string" ? out.snapshot_id : null;
+    let snapshot: string | null = typeof asked.snapshot_id === "string" ? asked.snapshot_id : null;
     if (snapshot === null && step.sandbox_id) {
       snapshot = await this.ctx.sandboxes.snapshot(step.sandbox_id);
       await this.ctx.sandboxes.delete(step.sandbox_id);
     }
     try {
       const reason =
-        typeof out.reask_reason === "string" && out.skill === "gate"
-          ? `Gate ${out.gate} reopened: ${out.reask_reason}`
-          : `${step.state} asked: ${requestText(out)}`;
+        typeof asked.reask_reason === "string" && asked.skill === "gate"
+          ? `Gate ${asked.gate} reopened: ${asked.reask_reason}`
+          : `${step.state} asked: ${requestText(asked)}`;
       await this.move(
         run,
         state,
@@ -1462,9 +1466,9 @@ export class Engine<C extends Ctx = Ctx> {
               run,
               state,
               [
-                `Gate ${out.gate} waits for a reply in its `,
+                `Gate ${asked.gate} waits for a reply in its `,
                 threadUrl ? { url: threadUrl, label: "Run Thread" } : "Run Thread",
-                `.\nQuestion: ${String(out.prompt)}`,
+                `.\nQuestion: ${this.ctx.redactor.text(String(asked.prompt))}`,
               ],
               String(run.state_seq),
             )
@@ -1614,7 +1618,7 @@ export class Engine<C extends Ctx = Ctx> {
       if (!(error instanceof CommentRejectedError)) throw error;
       const reason = this.ctx.redactor.text(error.message);
       log.warning(`run ${run.id}: the ${output} comment was refused for good: ${reason}`);
-      const step = (await this.db.workflowStep(run)) ?? (await this.db.currentStep(run));
+      const step = (await this.db.workflowStep(run.id, run.state_seq)) ?? (await this.db.currentStep(run));
       if (step && !step.comment_undelivered) await this.db.recordCommentDelivery(step, { output, reason });
     }
   }

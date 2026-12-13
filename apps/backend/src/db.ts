@@ -686,7 +686,7 @@ export interface Db {
   claimFollowUpDecision(turn: FollowUpTurn, decision: "applying" | "rejected"): Promise<boolean>;
   finishFollowUpDecision(id: string, result: "approved" | "failed"): Promise<void>;
   recoverFollowUpDecisions(factory: string): Promise<void>;
-  workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
+  workflowStep(runId: string, stateSeq: number): Promise<Step | null>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
   /**
    * The step of one try of the run's current state, created `pending`. Only while the run is still at the state and
@@ -1426,11 +1426,11 @@ export class PgDb implements Db {
     );
   }
 
-  workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+  workflowStep(runId: string, stateSeq: number): Promise<Step | null> {
     return this.one<Step>(
       "SELECT * FROM steps WHERE run_id = $1 AND state_seq = $2 AND follow_up_id IS NULL ORDER BY try DESC LIMIT 1",
-      run.id,
-      run.state_seq,
+      runId,
+      stateSeq,
     );
   }
 

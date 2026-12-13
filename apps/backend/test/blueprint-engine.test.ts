@@ -249,6 +249,28 @@ async function cycle(eng: Engine<StepCtx>): Promise<void> {
   await Promise.all(eng.inflight);
 }
 
+async function sweepDuringTurn(eng: Engine<StepCtx>, db: PgDb, world: Outside, run: Run, skill: string): Promise<void> {
+  const turn = world.sb.holdNextTurn(skill);
+  const sleep = world.clock.sleep;
+  world.clock.sleep = () => world.sb.nextTurnEnd();
+  await eng.tick();
+  await turn.started;
+  try {
+    await awaitRecordedAgent(db, run);
+    const running = await db.currentStep(run);
+    if (!running?.sandbox_id) throw new Error("the running step has no sandbox");
+
+    await eng.sweepSandboxes();
+
+    expect(await world.sb.list()).toContainEqual(expect.objectContaining({ id: running.sandbox_id }));
+    expect(await db.getStep(running.id)).toMatchObject({ status: "running" });
+  } finally {
+    await turn.finish();
+    await Promise.all(eng.inflight);
+    world.clock.sleep = sleep;
+  }
+}
+
 const ENDED = new Set(["DONE", "ESCALATED", "REJECTED", "CANCELLED"]);
 
 /** Tick until the run ends: finished with its PR (DONE), escalated, rejected or cancelled. */
@@ -2036,12 +2058,18 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       ];
     });
     addOfsIntake(dir);
-    const { db, run } = await play(dir, (world) => {
-      world.results.transition = (call) => {
-        const context = transitionContext(call);
-        return chooseTransition(call, context.stage === "start" ? "implement" : undefined);
-      };
-    });
+    const world = outside(dir);
+    world.results.transition = (call) => {
+      const context = transitionContext(call);
+      return chooseTransition(call, context.stage === "start" ? "implement" : undefined);
+    };
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    await eng.intake();
+    const run = await db.runForIssue(`${world.gh.repo}#${ISSUE}`);
+    if (!run) throw new Error("intake did not queue the issue");
+    await sweepDuringTurn(eng, db, world, run, "transition");
+    await runToEnd(eng, db, world);
 
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
     expect((await db.stepsForRun(run.id))[0]?.outcome).toMatchObject({ skill: "transition", route: "implement" });
@@ -2247,7 +2275,7 @@ Use the automation's entry.
     world.results.followup = () => ({ skill: "followup", reply: "No runs escalated." });
 
     const { run } = await eng.createOperatorRun("alice", { kind: "question", text: question });
-    await cycle(eng);
+    await sweepDuringTurn(eng, db, world, run, "followup");
     await cycle(eng);
     const threads = runThreads(
       {
@@ -2263,6 +2291,22 @@ Use the automation's entry.
     expect(world.gh.pulls).toEqual([]);
     expect(sh(world.remote, "git for-each-ref --format='%(refname)' refs/heads")).toBe("refs/heads/main");
     expect(thread && thread.conversation?.followUps).toMatchObject([{ text: question, reply: "No runs escalated." }]);
+  });
+
+  dbTest("the sweep keeps a running follow-up's sandbox after the run is done", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { db, eng, o: world, run } = await play(dir);
+    world.results.followup = () => ({ skill: "followup", reply: "Here is what I found." });
+    if (run.state !== "DONE") throw new Error(`the run ended in ${run.state}`);
+    await eng.sendFollowUp(run.id, "alice", "What did you find?");
+
+    await sweepDuringTurn(eng, db, world, run, "followup");
+
+    expect((await db.followUps(run.id))[0]?.step).toMatchObject({
+      status: "succeeded",
+      outcome: { reply: "Here is what I found." },
+    });
   });
 
   dbTest("a question only sees the newest 500 factory runs and list_runs reports truncation", async () => {
@@ -2820,46 +2864,51 @@ Use the automation's entry.
     return followUp;
   }
 
-  dbTest("an Orchestrator restart re-attaches a running follow-up and records its reply once", async () => {
-    const world = outside(inlineStages());
-    const { db } = await freshDb();
-    const sandboxes = new Mortal(world.sb);
-    const first = factory(db, world, undefined, sandboxes);
-    const run = await untilState(first, db, world, "read");
-    await cycle(first);
-    world.results.followup = () => ({ skill: "followup", reply: "The issue has been read." });
-    const turn = world.sb.holdNextTurn("followup");
-    const sleep = world.clock.sleep.bind(world.clock);
-    world.clock.sleep = () => sandboxes.died;
-    await first.sendFollowUp(run.id, "alice", "Has the issue been read?");
-    await first.advance(run);
-    await turn.started;
-    await awaitRecordedAgent(db, run);
-    const running = (await db.currentStep(run))!;
-    sandboxes.die();
+  dbTest.each(["read", "OPEN_PR", "GRADE"])(
+    "an Orchestrator restart re-attaches a running follow-up in %s and records its reply once",
+    async (state) => {
+      const world = outside(inlineStages());
+      const { db } = await freshDb();
+      const sandboxes = new Mortal(world.sb);
+      const first = factory(db, world, undefined, sandboxes);
+      const reading = await untilState(first, db, world, "read");
+      await cycle(first);
+      if (state !== "read") await db.move(reading.id, state, "seeded");
+      const run = (await db.getRun(reading.id))!;
+      world.results.followup = () => ({ skill: "followup", reply: "The issue has been read." });
+      const turn = world.sb.holdNextTurn("followup");
+      const sleep = world.clock.sleep.bind(world.clock);
+      world.clock.sleep = () => sandboxes.died;
+      await first.sendFollowUp(run.id, "alice", "Has the issue been read?");
+      await first.advance(run);
+      await turn.started;
+      await awaitRecordedAgent(db, run);
+      const running = (await db.currentStep(run))!;
+      sandboxes.die();
 
-    world.clock.sleep = async (ms) => {
-      await sleep(ms);
-      await turn.finish();
-    };
-    const restarted = factory(db, world);
-    try {
-      await restarted.recover();
-      await Promise.all(restarted.inflight);
-      const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
+      world.clock.sleep = async (ms) => {
+        await sleep(ms);
+        await turn.finish();
+      };
+      const restarted = factory(db, world);
+      try {
+        await restarted.recover();
+        await Promise.all(restarted.inflight);
+        const steps = (await db.stepsForRun(run.id)).filter((step) => step.follow_up_id);
 
-      expect(steps).toHaveLength(1);
-      expect(steps[0]).toMatchObject({
-        id: running.id,
-        status: "succeeded",
-        agent_commands: running.agent_commands,
-        outcome: { reply: "The issue has been read." },
-      });
-      expect(steps[0]?.reattaches).toHaveLength(1);
-    } finally {
-      world.sb.cleanup();
-    }
-  });
+        expect(steps).toHaveLength(1);
+        expect(steps[0]).toMatchObject({
+          id: running.id,
+          status: "succeeded",
+          agent_commands: running.agent_commands,
+          outcome: { reply: "The issue has been read." },
+        });
+        expect(steps[0]?.reattaches).toHaveLength(1);
+      } finally {
+        world.sb.cleanup();
+      }
+    },
+  );
 
   dbTest.each([
     ["stopRun", "STOPPED"],
@@ -2927,7 +2976,7 @@ Use the automation's entry.
     const proposal = await proposeFollowUp(setup, { name: "cancel" });
     const routing = world.sb.holdNextTurn("transition");
     await eng.advance(run);
-    const during = await db.workflowStep(run);
+    const during = await db.workflowStep(run.id, run.state_seq);
     const before = await threads.read(run.factory, thread.id);
     if (during?.role === "foreman") await routing.started;
     try {
@@ -3795,6 +3844,69 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       const gradeStep = (await db.stepsForRun(run.id)).find((s) => s.state === "GRADE")!;
       expect(gradeStep.model).toBe("claude-opus-5-5");
       expect(o.gh.pulls).toHaveLength(1);
+    },
+  );
+
+  dbTest.each([
+    ["Stop", "Continue"],
+    ["Stop", "Rerun OPEN_PR"],
+    ["Escalate", "Continue"],
+    ["Escalate", "Rerun OPEN_PR"],
+  ])(
+    "%s from OPEN_PR and %s grade the unaided attachments again, so their lapses reach the PR and their schedule moves",
+    async (action, resume) => {
+      const o = outside(withStake());
+      o.results.grade = () => ({
+        skill: "grade",
+        grades: [
+          {
+            stake: "no-any",
+            grade: "again",
+            violation_count: 1,
+            cited_lines: [{ path: "src/index.js", line: 1 }],
+            reason: "the change used the any type",
+          },
+        ],
+      });
+      const { db } = await freshDb();
+      const eng = factory(db, o);
+      await cycle(eng);
+      await attachUnaided(db, o);
+      // The stake is in review, due for recall, with no lapse yet.
+      const seeded = (await db.runForIssue(`${o.gh.repo}#${ISSUE}`))!;
+      await db.q(
+        "INSERT INTO stake_schedules (factory, stake, phase, gap_days, ease_percent, due_at) VALUES ($1, 'no-any', 'review', 5, 250, now())",
+        seeded.factory,
+      );
+      const atPr = await untilState(eng, db, o, "OPEN_PR");
+      if (action === "Stop") await eng.stopRun(atPr.id, atPr.state_seq);
+      else await eng.escalate(atPr, "The PR step was interrupted");
+      const paused = (await db.getRun(atPr.id))!;
+      if (resume === "Continue") await eng.continueRun(paused.id, paused.state_seq);
+      else await eng.rerunRun(paused.id, "OPEN_PR", paused.state_seq);
+      const run = await runToEnd(eng, db, o);
+      // state verification
+      expect(await history(db, run)).toEqual([
+        "RECEIVED",
+        "triage",
+        "plan",
+        "implement",
+        "verify",
+        "GRADE",
+        "OPEN_PR",
+        action === "Stop" ? "STOPPED" : "ESCALATED",
+        "GRADE",
+        "OPEN_PR",
+        "DONE",
+      ]);
+      expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "again" }]);
+      expect(await db.q("SELECT stakes_scheduled_at FROM runs WHERE id = $1", run.id)).toMatchObject([
+        { stakes_scheduled_at: expect.any(Date) },
+      ]);
+      expect(await db.stakeSchedules(run.factory)).toMatchObject([{ stake: "no-any", phase: "relearning", lapses: 1 }]);
+      expect(o.gh.pulls).toHaveLength(1);
+      expect(o.gh.pulls[0]!.body).toContain("## Stake lapses");
+      expect(o.gh.pulls[0]!.body).toContain("- `no-any` (1 violation): the change used the any type");
     },
   );
 
