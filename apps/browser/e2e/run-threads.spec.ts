@@ -395,7 +395,8 @@ test("a finished run displays recorded states, steps and comments from an earlie
   await expect(phases.getByText(unknownStage, { exact: true }).first()).toBeVisible();
   await expect(phases.getByText(retiredWait, { exact: true }).first()).toBeVisible();
   await phases.getByRole("button", { name: `${unknownStage} workers` }).click();
-  await expect(phases.getByText("original-review-model", { exact: true })).toBeVisible();
+  const worker = phases.getByRole("group", { name: /, original-review-model$/ });
+  await expect(worker.getByRole("button", { name: /try 1/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Restart" })).toHaveCount(0);
   await page.getByRole("button", { name: "Create Thread" }).click();
   const conversation = page.getByRole("list", { name: "Run milestones and conversation" });

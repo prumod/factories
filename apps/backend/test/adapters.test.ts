@@ -9,7 +9,7 @@ import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
 test("marker round trip", () => {
   const body = `Question for you\n\n${marker("gate-notice:run-1")}`;
-  expect(markerKey(body)).toBe("needs-info:run-1");
+  expect(markerKey(body)).toBe("gate-notice:run-1");
   expect(markerKey("no marker")).toBeNull();
 });
 
