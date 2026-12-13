@@ -132,8 +132,25 @@ export const DOWNTIME_GAP_S = 120;
 export const SANDBOX_SWEEP_INTERVAL_S = 60;
 /** How long recovery tries to list the sandboxes after an Orchestrator restart before it re-attaches nothing. */
 export const RECOVER_LIST_S = 60;
+const UNREADABLE_RUN_REASON = "the run was stored before the definition format was recorded";
 
 /** Python's s[:n]: the first n code points. */
+/**
+ * An unfinished run stored before the definition format was recorded. The factory cannot advance it, so it holds no
+ * concurrency slot, blocks no new run for its issue and is left alone by recovery; an operator can only cancel it.
+ */
+export function isUnreadableOpenRun(run: Pick<Run, "definition_format" | "state">): boolean {
+  return run.definition_format === null && !isTerminalState(run.state);
+}
+
+/** A piece of a notice: text, which is escaped for Slack, or a link the factory builds, whose URL is not. */
+export type NoticePart = string | { url: string; label: string };
+
+/** Text in Slack's mrkdwn with no markup of its own: `&`, `<` and `>` are the only characters Slack reads as control. */
+function slackText(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 /** Was the ticket assigned to the factory again after this run ended? */
 function reassignedAfter(t: Ticket, run: Run): boolean {
   return !!t.assigned_at && new Date(t.assigned_at).getTime() > run.state_entered_at.getTime();
@@ -237,6 +254,11 @@ export class Engine<C extends Ctx = Ctx> {
     const held = new Set<string>();
     for (const step of running) {
       const run = await this.db.getRun(step.run_id);
+      if (run && isUnreadableOpenRun(run)) {
+        if (await this.db.interruptStep(step.id, `orchestrator restarted; ${UNREADABLE_RUN_REASON}`))
+          log.info(`step ${step.id} of run ${run.id} interrupted: ${UNREADABLE_RUN_REASON}`);
+        continue;
+      }
       const plan = decideReattach({
         enabled: this.ctx.reattach ?? true,
         step: {
@@ -459,7 +481,7 @@ export class Engine<C extends Ctx = Ctx> {
     // No step reads or pushes under a name that may now belong to another repository.
     if (this.ctx.intake.repository && !this.targetFollowed) return;
     // A Revert a crash left pending finishes first: its branch push is the one the run's state waits on.
-    for (const run of await this.db.pendingReverts(this.ctx.cfg.name)) {
+    for (const run of (await this.db.pendingReverts(this.ctx.cfg.name)).filter((run) => !isUnreadableOpenRun(run))) {
       const pending = run.revert_pending;
       if (!pending) continue;
       try {
@@ -504,10 +526,10 @@ export class Engine<C extends Ctx = Ctx> {
     const openRefs = new Set(matches.map(([, t]) => t.ref));
     for (const [automation, t] of matches) {
       const last = await this.db.runForIssue(t.ref, this.ctx.cfg.name);
-      if (last && !(isTerminalState(last.state) && reassignedAfter(t, last))) continue;
+      if (last && !isUnreadableOpenRun(last) && !(isTerminalState(last.state) && reassignedAfter(t, last))) continue;
       await this.startRun(t, automation, last?.id ?? null);
     }
-    for (const run of await this.db.openRuns(this.ctx.cfg.name)) {
+    for (const run of (await this.db.openRuns(this.ctx.cfg.name)).filter((run) => !isUnreadableOpenRun(run))) {
       if (run.ticket.source === "question" || run.state === "OPEN_PR" || run.state === "STOPPED") continue;
       try {
         if (!openRefs.has(run.issue_ref)) {
@@ -615,7 +637,7 @@ export class Engine<C extends Ctx = Ctx> {
       const ticket = await intake.get(`${cfg.currentTargetRepo}#${request.issue}`);
       if (ticket.state !== "open") throw new RunActionError("invalid", "Choose an open issue.");
       const last = await db.runForIssue(ticket.ref, cfg.name);
-      if (last && !isTerminalState(last.state))
+      if (last && !isTerminalState(last.state) && !isUnreadableOpenRun(last))
         throw new RunActionError("wrong_state", "This issue already has an open run.");
       const run = await this.startRun(ticket, null, last?.id ?? null);
       if (!run) throw new RunActionError("wrong_state", "A new run for this issue already started.");
@@ -856,7 +878,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async activeRuns(): Promise<number> {
-    const runs = await this.db.openRuns(this.ctx.cfg.name);
+    const runs = (await this.db.openRuns(this.ctx.cfg.name)).filter((run) => !isUnreadableOpenRun(run));
     const active = new Set(runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).map((run) => run.id));
     const starting = await Promise.all(
       runs
@@ -1427,14 +1449,6 @@ export class Engine<C extends Ctx = Ctx> {
         typeof out.reask_reason === "string" && out.skill === "gate"
           ? `Gate ${out.gate} reopened: ${out.reask_reason}`
           : `${step.state} asked: ${requestText(out)}`;
-      const thread = threadUrl ? `<${threadUrl}|Run Thread>` : "Run Thread";
-      const prompt = notify
-        ? this.ctx.redactor
-            .text(String(out.prompt))
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-        : "";
       await this.move(
         run,
         state,
@@ -1445,7 +1459,11 @@ export class Engine<C extends Ctx = Ctx> {
           ? this.notice(
               run,
               state,
-              `Gate ${out.gate} waits for a reply in its ${thread}.\nQuestion: ${prompt}`,
+              [
+                `Gate ${out.gate} waits for a reply in its `,
+                threadUrl ? { url: threadUrl, label: "Run Thread" } : "Run Thread",
+                `.\nQuestion: ${String(out.prompt)}`,
+              ],
               String(run.state_seq),
             )
           : [],
@@ -1525,7 +1543,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** `fields` override what the move sets: Continue's escalation of a stopped run clears `resume_state`, which would name STOPPED. */
   async escalate(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
-    await this.comment(run, `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
+    await this.commentOrNote(run, "escalated", `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isWaitState(run.state) ? null : run.state;
@@ -1542,7 +1560,8 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
   async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
-    if (explain) await this.comment(run, `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
+    if (explain)
+      await this.commentOrNote(run, "rejected", `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
     await this.killCurrentSandbox(run);
     await this.move(run, state, cut(this.ctx.redactor.text(reason), 1000));
   }
@@ -1561,18 +1580,41 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * The notice of `event` as a `notification` event, to record in the move that causes it (`move`'s `events`); none
    * when the factory does not notify that event. The notifier gets it on a later tick (the dispatcher), once per key.
-   * The message is redacted before it is stored.
+   * The message is redacted and escaped for Slack before it is stored: a string is text, and a link is built from its parts.
    */
-  notice(run: Run, event: string, message: string, key = ""): Array<NewEvent> {
+  notice(run: Run, event: string, message: string | Array<NoticePart>, key = ""): Array<NewEvent> {
     if (!this.ctx.cfg.notifyEvents.includes(event)) return [];
     return [
       notificationEvent(event, key, {
-        message: this.ctx.redactor.text(message),
+        message: [message]
+          .flat()
+          .map((part) =>
+            typeof part === "string"
+              ? slackText(this.ctx.redactor.text(part))
+              : `<${part.url}|${slackText(this.ctx.redactor.text(part.label))}>`,
+          )
+          .join(""),
         issue_ref: run.issue_ref,
         ticket_url: run.ticket.url,
         at: now().toISOString(),
       }),
     ];
+  }
+
+  /**
+   * Post a comment that must not hold up the move after it. A refusal for good is logged and recorded beside the current
+   * Step, unless that holds one already; any other failure throws, so the next tick posts again.
+   */
+  private async commentOrNote(run: Run, output: string, key: string, body: string): Promise<void> {
+    try {
+      await this.comment(run, key, body);
+    } catch (error) {
+      if (!(error instanceof CommentRejectedError)) throw error;
+      const reason = this.ctx.redactor.text(error.message);
+      log.warning(`run ${run.id}: the ${output} comment was refused for good: ${reason}`);
+      const step = await this.db.currentStep(run);
+      if (step && !step.comment_undelivered) await this.db.recordCommentDelivery(step, { output, reason });
+    }
   }
 
   /** Post on the issue once per key. Agent text is redacted before it leaves the factory. */

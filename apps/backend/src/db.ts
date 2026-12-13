@@ -706,8 +706,8 @@ export interface Db {
   updateStep(stepId: string, fields: StepFields): Promise<boolean>;
   /**
    * Record that the Stage's comment was refused for good (`undelivered`), or, with null, that it was delivered after all.
-   * Fenced as recordAgentCommands is: false, with nothing changed, unless the Step succeeded and its run is still in the
-   * visit it ended (same state_seq) with no Revert pending, so a Move or Rewind keeps the history it made.
+   * Fenced as recordAgentCommands is: false, with nothing changed, unless the Step is running or succeeded and its run is
+   * still in the visit it ran in (same state_seq) with no Revert pending, so a Move or Rewind keeps the history it made.
    */
   recordCommentDelivery(seen: Step, undelivered: CommentUndelivered | null): Promise<boolean>;
   /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
@@ -1486,7 +1486,7 @@ export class PgDb implements Db {
       if (fenced.length === 0) return false;
       const rows = await this.exec(
         c,
-        "UPDATE steps SET comment_undelivered = $2 WHERE id = $1 AND status = 'succeeded' AND state_seq = $3 RETURNING id",
+        "UPDATE steps SET comment_undelivered = $2 WHERE id = $1 AND status IN ('running', 'succeeded') AND state_seq = $3 RETURNING id",
         [seen.id, undelivered && j(undelivered), seen.state_seq],
       );
       return rows.length > 0;

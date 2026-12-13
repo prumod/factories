@@ -41,10 +41,13 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "grading-prompt",
 ];
 
+/** Text a model wrote, with no `@` left to mention a person or team: a zero-width joiner after it keeps the name from linking. */
+function neutralizeMentions(text: string): string {
+  return text.replaceAll("@", "@\u200d");
+}
+
 function escapeGateReason(reason: string): string {
-  return reason
-    .replaceAll(/[\r\n\u2028\u2029]+/g, " ")
-    .replaceAll("@", "@\u200d")
+  return neutralizeMentions(reason.replaceAll(/[\r\n\u2028\u2029]+/g, " "))
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -56,11 +59,11 @@ export function registerCoreTemplates(on: On): void {
   on("deliverable", ({ run, deliverable, verification }) => (
     <>
       <p>
-        <strong>Deliverable:</strong> {deliverable}
+        <strong>Deliverable:</strong> {neutralizeMentions(deliverable)}
       </p>
       {typeof verification === "string" ? (
         <p>
-          <strong>Verification:</strong> {verification}
+          <strong>Verification:</strong> {neutralizeMentions(verification)}
         </p>
       ) : (
         <p>
@@ -78,7 +81,7 @@ export function registerCoreTemplates(on: On): void {
       <p>
         <strong>{output}</strong> from the <code>{stage}</code> Stage:
       </p>
-      <p>{text}</p>
+      <p>{neutralizeMentions(text)}</p>
       <p>
         Work is in progress on this issue (run <code>{run.id}</code>).
       </p>
@@ -122,13 +125,13 @@ export function registerCoreTemplates(on: On): void {
 
   on("escalated", ({ run, reason }) => (
     <p>
-      Run <code>{run.id}</code> stopped and needs a person: {reason}
+      Run <code>{run.id}</code> stopped and needs a person: {neutralizeMentions(reason)}
     </p>
   ));
 
   on("rejected", ({ run, reason }) => (
     <p>
-      Work on this issue will not start (run <code>{run.id}</code>): {reason}
+      Work on this issue will not start (run <code>{run.id}</code>): {neutralizeMentions(reason)}
     </p>
   ));
 

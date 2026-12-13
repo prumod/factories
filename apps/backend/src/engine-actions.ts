@@ -23,7 +23,7 @@ import type { Run, RunFields, RunState } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
-import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
+import { isRewindable, isStepState, isStoppable, isUnreadableOpenRun, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
 import { spentSnapshot } from "./waits.js";
 
@@ -172,9 +172,15 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
   const db = ctx.db;
 
   /** One of this factory's runs: another factory's run is another engine's to act on. */
-  async function loadRun(runId: string): Promise<Run> {
+  async function fetchRun(runId: string): Promise<Run> {
     const run = await db.getRun(runId);
     if (!run || run.factory !== ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
+    return run;
+  }
+
+  /** A run an action may change: one stored without a definition format is read only. */
+  async function loadRun(runId: string): Promise<Run> {
+    const run = await fetchRun(runId);
     if (run.definition_format === null) {
       throw new RunActionError("wrong_state", `run ${run.id} is read only`);
     }
@@ -212,7 +218,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       if (error instanceof RunChangedError) throw changedWhileActing(action, run);
       throw error;
     }
-    return loadRun(run.id);
+    return fetchRun(run.id);
   }
 
   /**
@@ -418,7 +424,10 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     },
 
     async cancelRun(runId, stateSeq) {
-      const run = await loadRun(runId);
+      // The one action on an unfinished run stored without a definition format: the operator's way to clear it.
+      const run = await fetchRun(runId);
+      if (run.definition_format === null && !isUnreadableOpenRun(run))
+        throw new RunActionError("wrong_state", `run ${run.id} is read only`);
       if (isPermanentTerminalState(run.state)) {
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }

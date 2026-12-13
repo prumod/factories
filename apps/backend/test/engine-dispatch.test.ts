@@ -9,6 +9,7 @@ import { load } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
 import type { Db, Run, StakeAttachment, Step } from "../src/db.js";
 import { Engine } from "../src/engine.js";
+import type { NoticePart } from "../src/engine.js";
 import { eventId } from "../src/event-id.js";
 import { createEngineBus } from "../src/event-subscribers.js";
 import type { EventRow } from "../src/events.js";
@@ -143,7 +144,7 @@ interface Calls {
   finishes: Array<[state: string, reason: string, explain: boolean]>;
   fixes: Array<[feedback: Dict, reason: string]>;
   comments: Array<[key: string, body: string]>;
-  notices: Array<[event: string, message: string, key: string]>;
+  notices: Array<[event: string, message: string | Array<NoticePart>, key: string]>;
   reverifies: Array<Dict>;
 }
 

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isTerminalState, QUEUED_STATE } from "@factory/api/run-states";
 
-import { withOperatorComments } from "./adapters/intake.js";
+import { CommentRejectedError, withOperatorComments } from "./adapters/intake.js";
 import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./blueprint.js";
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
@@ -1052,11 +1052,19 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
   // The push and the PR are recorded: shutdown stops waiting for this step now, not after the checks, which can take minutes.
   ctx.pushBroker.endRecorded(step.id);
-  await ctx.intake.comment(
-    run.issue_ref,
-    `${run.id}:pr`,
-    ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})),
-  );
+  try {
+    await ctx.intake.comment(
+      run.issue_ref,
+      `${run.id}:pr`,
+      ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})),
+    );
+  } catch (error) {
+    // The PR exists: a link the Code host refuses for good must not fail the step and escalate the run.
+    if (!(error instanceof CommentRejectedError)) throw error;
+    const reason = ctx.redactor.text(error.message);
+    log.warning(`run ${run.id}: the pull request comment was refused for good: ${reason}`);
+    await ctx.db.recordCommentDelivery(step, { output: "pr-opened", reason });
+  }
   const [ci, detail] = ctx.cfg.waitForChecks
     ? await waitForChecks(ctx, run.head_sha!)
     : (["none", []] as [string, Array<Dict>]);

@@ -453,3 +453,28 @@ test("an unmarked run with current Stage names offers history and refuses run ac
   const errors = await Promise.all(responses.map(async (response) => [response.status(), await response.json()]));
   expect(errors).toEqual(Array.from({ length: 4 }, () => [409, { error: `run ${id} is read only` }]));
 });
+
+test("an unmarked run still open can only be cancelled", async ({ page }) => {
+  const id = await seed.add({
+    number: 314,
+    title: "Open before the cutover",
+    historical: true,
+    startedAt: START,
+    history: [
+      { state: "triage", at: after(MIN) },
+      { state: "implement", at: after(2 * MIN) },
+    ],
+  });
+  await openRun(page, id);
+  const header = page.getByRole("region", { name: "Run summary" });
+  await expect(header.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
+  for (const name of ["Stop", "Continue", "Restart"])
+    await expect(header.getByRole("button", { name, exact: true })).toBeDisabled();
+
+  const refused = await page.request.post(`/api/dashboard/runs/${id}/stop`, { data: {} });
+  expect(refused.status()).toBe(409);
+  await header.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await expect(header).toContainText("Cancelled");
+  await expect(header.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+});

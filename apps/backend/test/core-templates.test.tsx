@@ -275,3 +275,28 @@ describe("core context around a Stage's Markdown, on a Stage of any kind", () =>
     expect(out).toContain(".github/workflows/**");
   });
 });
+
+describe("text a model wrote", () => {
+  const mention = "ping @acme/security and @alice";
+  const defused = "ping @‍acme/security and @‍alice";
+  const cfg = () => load(makeDefinition());
+
+  test.each([
+    ["deliverable", () => cfg().emit("deliverable", SAMPLE_RUN, { deliverable: mention, verification: "run it" })],
+    [
+      "deliverable's verification",
+      () => cfg().emit("deliverable", SAMPLE_RUN, { deliverable: "d", verification: mention }),
+    ],
+    [
+      "output-comment",
+      () => cfg().emit("output-comment", SAMPLE_RUN, { stage: "plan", output: "summary", text: mention }),
+    ],
+    ["escalated", () => cfg().emit("escalated", SAMPLE_RUN, { reason: mention })],
+    ["rejected", () => cfg().emit("rejected", SAMPLE_RUN, { reason: mention })],
+  ])("mentions no one in a %s comment", (_name, render) => {
+    const body = render();
+
+    expect(body).toContain(defused);
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+});

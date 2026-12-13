@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { lastAssignment, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
 import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
-import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
+import { cutSlackText, NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
 test("marker round trip", () => {
   const body = `Question for you\n\n${marker("gate-notice:run-1")}`;
@@ -875,6 +875,29 @@ describe("gaps: notifier", () => {
         },
       },
     ]);
+  });
+
+  test("block text over Slack's 3,000 character limit is cut, not left to fail with HTTP 400", async () => {
+    const w = await webhook(200);
+    try {
+      await new SlackNotifier(w.url).notify("ESCALATED", "run-1", "o/r#1", "https://x/1", "y".repeat(5000));
+    } finally {
+      w.close();
+    }
+    const { body } = (w.received as Array<{ body: { text: string; blocks: Array<{ text: { text: string } }> } }>)[0]!;
+    expect(Array.from(body.blocks[0]!.text.text)).toHaveLength(3000);
+    expect(body.blocks[0]!.text.text.endsWith("y…")).toBe(true);
+    expect(body.text).toBe(body.blocks[0]!.text.text);
+  });
+
+  test.each([
+    ["an entity", "&amp;", "&am"],
+    ["a link", "<https://x/1|Run Thread>", "<https://x/1|Run"],
+  ])("a cut through %s drops the unfinished piece", (_name, whole, partial) => {
+    const head = "a".repeat(10);
+
+    expect(cutSlackText(`${head}${whole}`, head.length + partial.length + 1)).toBe(`${head}…`);
+    expect(cutSlackText(`${head}${whole}`, head.length + whole.length)).toBe(`${head}${whole}`);
   });
 
   test("a failing webhook raises with the status", async () => {

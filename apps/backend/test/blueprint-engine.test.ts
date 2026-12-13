@@ -3839,3 +3839,66 @@ async function untilState(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: str
   }
   throw new Error(`the run did not reach ${state}; it is in ${(await db.runForIssue(ref))?.state}`);
 }
+
+describe("a comment that GitHub refuses for good does not strand a run", () => {
+  const refusal = () => new GitHubError('POST /comments: HTTP 422: {"message":"Validation Failed"}', 422);
+  const stopsEarly = () =>
+    flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [
+        { stage: "end", when: "ready" },
+        { stage: "escalated", when: "needs human judgment" },
+        { stage: "rejected", when: "outside the scope" },
+      ];
+    });
+
+  dbTest.each([
+    ["escalated", "ESCALATED", "stopped and needs a person"],
+    ["rejected", "REJECTED", "will not start"],
+  ] as const)("a refused %s comment is recorded on the Step, and the run still ends", async (route, state, text) => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = (call) => ({ ...implementOk(call), route: "verify" });
+      world.results.transition = () => ({ skill: "transition", route, reason: "Needs a person" });
+      world.gh.commentFailure = (body) => (body.includes(text) ? refusal() : undefined);
+    });
+    const steps = await db.stepsForRun(run.id);
+
+    expect(run.state).toBe(state);
+    expect(await lastReason(db, run)).toContain("Needs a person");
+    expect(o.gh.comments.filter(({ body }) => body.includes(text))).toEqual([]);
+    expect(await o.sb.list()).toEqual([]);
+    expect(steps.map(({ comment_undelivered }) => comment_undelivered).filter(Boolean)).toEqual([
+      { output: route, reason: expect.stringContaining("422") },
+    ]);
+  });
+
+  dbTest("a refused escalation comment after a failed step still escalates and kills the sandbox", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = () => {
+        throw new Error("the Worker crashed");
+      };
+      world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    });
+
+    expect(run.state).toBe("ESCALATED");
+    expect(await lastReason(db, run)).toContain("implement step failed");
+    expect(await o.sb.list()).toEqual([]);
+  });
+
+  dbTest("a refused pull request comment still completes OPEN_PR", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.verify = (call) => verdict(call);
+      world.gh.commentFailure = (body) => (body.includes("A pull request was opened") ? refusal() : undefined);
+    });
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(run.pr).toMatchObject({ done: true });
+    expect(o.gh.pulls).toHaveLength(1);
+    expect(o.gh.comments.filter(({ body }) => body.includes("A pull request was opened"))).toEqual([]);
+  });
+});

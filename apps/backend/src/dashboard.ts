@@ -71,6 +71,7 @@ import { MAX_FOLLOW_UP_LENGTH } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
 import { matcherOf } from "./matcher.js";
 import { codepointCompare, repoRoot } from "./paths.js";
+import { deploymentSecrets } from "./deployment-secrets.js";
 import { Redactor } from "./redact.js";
 import type { Connector } from "./connections.js";
 import { ListingError } from "./registry.js";
@@ -212,6 +213,7 @@ export function dashboardFromDeployment(
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
   const factories = cfgs.map((cfg): DashboardFactory => {
     const redactor = new Redactor(cfg.redactionPolicyPath, [
+      ...deploymentSecrets(),
       ...(privateKey ? [privateKey] : []),
       clientSecret!,
       sessionSecret!,
@@ -349,8 +351,14 @@ export type DashboardDb = Pick<
 const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the Gate';
 
-const answerBodySchema = z.object({ answer: z.string(), stateSeq: gateSchema }) satisfies z.ZodType<AnswerRunRequest>;
-const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
+const answerBodySchema = z.object({
+  answer: z.string().max(MAX_FOLLOW_UP_LENGTH),
+  stateSeq: gateSchema,
+}) satisfies z.ZodType<AnswerRunRequest>;
+const replyBodySchema = z.object({
+  stateSeq: gateSchema,
+  reply: z.string().max(MAX_FOLLOW_UP_LENGTH),
+}) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
 const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<
   StopRunRequest & ContinueRunRequest & CancelRunRequest

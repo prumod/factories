@@ -5,11 +5,29 @@ export interface Notifier {
   notify(event: string, runId: string, ref: string, url: string, message: string): Promise<void>;
 }
 
+/** Slack refuses a section block whose text is longer than this (HTTP 400, `invalid_blocks`). */
+export const SLACK_BLOCK_TEXT_LIMIT = 3000;
+
+/**
+ * `text` cut to `limit` code points with an ellipsis. A cut that lands inside an entity (`&am`) or a link (`<https://…|Run`)
+ * drops the unfinished piece, so Slack never reads a half-written one as markup.
+ */
+export function cutSlackText(text: string, limit: number): string {
+  const points = Array.from(text);
+  if (points.length <= limit) return text;
+  const cut = points.slice(0, limit - 1).join("");
+  return `${cut.replace(/&[a-z]*$|<[^>]*$/, "")}…`;
+}
+
 export class SlackNotifier implements Notifier {
   constructor(readonly webhookUrl: string) {}
 
+  /** `message` is Slack text already: the engine escapes what a person or a model wrote and builds the links. */
   async notify(event: string, runId: string, ref: string, url: string, message: string): Promise<void> {
-    const text = `*${event}* factory run \`${runId}\` for <${url}|${ref}>: ${message}`;
+    const text = cutSlackText(
+      `*${event}* factory run \`${runId}\` for <${url}|${ref}>: ${message}`,
+      SLACK_BLOCK_TEXT_LIMIT,
+    );
     const payload = {
       text,
       blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
