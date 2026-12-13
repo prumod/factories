@@ -44,7 +44,7 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
-import { isWaitReplyReason, waitReplyOf, waitStateOf } from "./waits.js";
+import { isWaitReplyReason, waitReplyForStage, waitStateOf } from "./waits.js";
 import {
   completedStageStep,
   readSessionTranscript,
@@ -141,7 +141,7 @@ export function stageContext(
  * Worker continues its session); otherwise the stage's own prompt.
  */
 function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageContext): string {
-  const reply = sb.restored ? waitReplyOf(run.feedback) : null;
+  const reply = sb.restored ? waitReplyForStage(run.wait_snapshot_id, run.feedback, run.state) : null;
   if (reply === null) return ctx.cfg.emit("stage-prompt", run, { stage });
   return ctx.cfg.emit("wait-reply-prompt", run, {
     stage,
@@ -162,8 +162,7 @@ function restartPrompt(ctx: StepCtx, run: Run, stage: StageContext): { restartPr
  * make); else a fresh sandbox.
  */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
-  const waitReplied =
-    !step.follow_up_id && Boolean(run.wait_snapshot_id) && waitReplyOf(run.feedback)?.stage === step.state;
+  const waitReplied = !step.follow_up_id && waitReplyForStage(run.wait_snapshot_id, run.feedback, step.state) !== null;
   // An Orchestrator restart re-attached the step: its sandbox is the one it had, restored only if a wait's reply restored it.
   if (step.sandbox_id && step.reattaches.length > 0)
     return { reattach: { sandbox: step.sandbox_id, restored: waitReplied } };
@@ -1243,8 +1242,8 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       ...(!step.follow_up_id || !isTerminalState(run.state) ? { sessionSnapshot } : {}),
     });
     if (!transition && !step.follow_up_id) {
-      const reply = waitReplyOf(run.feedback);
-      if (reply?.stage === step.state && reply.gates) outcome = { ...outcome, gates: reply.gates };
+      const reply = waitReplyForStage(run.wait_snapshot_id, run.feedback, step.state);
+      if (reply?.gates) outcome = { ...outcome, gates: reply.gates };
       outcome = await recordChildRun(ctx, run, step, outcome);
     }
     outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted

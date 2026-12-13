@@ -53,7 +53,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
-import { askingStep, gateReason, gateVerdicts, waitReplyOf } from "./waits.js";
+import { askingStep, gateReason, gateVerdicts, waitReplyForStage } from "./waits.js";
 import type { GateWaitRequest } from "./waits.js";
 import {
   inputsForStage,
@@ -629,7 +629,7 @@ export class AgentSandbox {
 
   /**
    * Restore a paused step's sandbox from its snapshot, run fn with it, and release the sandbox afterwards. When fn returns, the
-   * step has finished, so the snapshot goes too and the run's wait record clears. A step that throws keeps the snapshot:
+   * step has finished, so the snapshot goes too and the run's wait record (snapshot and reply) clears while the run is still in that visit. A step that throws keeps the snapshot:
    * a retry restores from it.
    */
   static async resume<T>(
@@ -640,8 +640,9 @@ export class AgentSandbox {
     fn: (sb: AgentSandbox) => Promise<T>,
   ): Promise<T> {
     const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
+    if (!(await ctx.db.clearWait(run.id, run.state_seq, snapshotId)))
+      throw new Error(`run ${run.id} moved on while its step resumed from snapshot ${snapshotId}`);
     await ctx.sandboxes.deleteSnapshot(snapshotId);
-    await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
     return out;
   }
 
@@ -682,7 +683,10 @@ export class AgentSandbox {
       kind === "implement" ||
       kind === "stage" ||
       (this.step.role === SCOPE_START_ROLE && this.run.feedback?.scopeEntry === true);
-    const feedback = receivesFeedback && this.run.feedback ? { "feedback.json": this.run.feedback } : {};
+    const feedback =
+      receivesFeedback && this.run.feedback && this.run.feedback.source !== "wait"
+        ? { "feedback.json": this.run.feedback }
+        : {};
     const files = { ...feedback, ...inputs, ...(await inputsForStage(this.ctx, this.step)) };
     const entries = new Map(
       Object.entries(files).map(
@@ -1010,11 +1014,15 @@ export class AgentSandbox {
     return found.exit;
   }
 
+  private resumedWaitReply() {
+    if (!this.restored) return null;
+    return waitReplyForStage(this.run.wait_snapshot_id, this.run.feedback, this.step.state);
+  }
+
   private availableGates(): Array<StageGate> {
     if (this.assignment.kind === "transition" || this.assignment.kind === "followup") return [];
     const stage = ofsStage(this.ctx, this.step.state);
-    const reply = waitReplyOf(this.run.feedback);
-    const answered = reply?.stage === this.step.state ? (reply.gates ?? {}) : {};
+    const answered = this.resumedWaitReply()?.gates ?? {};
     return (stage?.gates ?? []).filter(({ name }) => !Object.hasOwn(answered, this.ctx.redactor.text(name)));
   }
 
@@ -1053,8 +1061,7 @@ export class AgentSandbox {
     const available = this.availableGates();
     const { gate: name, gate_verdicts: verdicts, reask_reason } = choice.data;
     const reasking = reask_reason !== undefined;
-    const reply = waitReplyOf(this.run.feedback);
-    const answered = this.restored && reply?.stage === this.step.state ? reply.gate?.name : undefined;
+    const answered = this.resumedWaitReply()?.gate?.name;
     const gate = reasking
       ? ofsStage(this.ctx, this.step.state)?.gates?.find(
           ({ name: declared }) => declared === name && this.ctx.redactor.text(declared) === answered,

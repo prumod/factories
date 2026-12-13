@@ -694,6 +694,14 @@ export class MemDb implements Partial<Db> {
     Object.assign(this.runs.get(id)!, structuredClone(fields));
     this.recordEvents(id, events);
   }
+  async clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean> {
+    const run = this.runs.get(runId);
+    if (!run || run.state_seq !== stateSeq || run.revert_pending || (run.wait_snapshot_id ?? null) !== snapshot)
+      return false;
+    run.wait_snapshot_id = null;
+    if (run.feedback?.source === "wait") run.feedback = null;
+    return true;
+  }
   /** As PgDb.updateStep: only a running step may be updated. */
   async updateStep(id: string, fields: StepFields): Promise<boolean> {
     const s = this.steps.get(id);

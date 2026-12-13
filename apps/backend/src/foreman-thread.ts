@@ -9,7 +9,7 @@ import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { FollowUpTurn, Run, Step } from "./db.js";
 import { RunActionError } from "./engine-actions.js";
 import type { OperatorRunActions, RunActionOutcome } from "./engine-actions.js";
-import { waitReplyOf, waitStateOf } from "./waits.js";
+import { waitReplyForStage, waitStateOf } from "./waits.js";
 
 export const MAX_FOLLOW_UP_LENGTH = 16_000;
 
@@ -103,7 +103,7 @@ export class ForemanThread {
     canStart: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.deciding.has(run.id)) return true;
-    const restoring = run.wait_snapshot_id && waitReplyOf(run.feedback)?.stage === run.state;
+    const restoring = waitReplyForStage(run.wait_snapshot_id, run.feedback, run.state) !== null;
     if (isWaitState(run.state) || (restoring && workflow?.status !== "succeeded")) return false;
     if (latest?.follow_up_id && latest.status === "running") return true;
     if (workflow?.status === "running" || (workflow?.status === "succeeded" && waitStateOf(workflow.outcome) !== null))

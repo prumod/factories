@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS runs (
   rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
   rework_start_seq INTEGER,
   scope_handoff JSONB,
+  fix_credit_scope TEXT,
   definition_format TEXT
 );
 CREATE TABLE IF NOT EXISTS run_states (
@@ -171,6 +172,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_start_seq INTEGER;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS scope_handoff JSONB;
+-- The Scope a fix attempt re-entered whose first implement entry is still unpaid (the fix credit). NULL means no credit, which is also what a run already in flight has.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS fix_credit_scope TEXT;
 -- A NULL format marks a run from before the cutover. Finished 0.1 runs already stored on
 -- staging or production also remain NULL and become read-only. Leave all existing rows as stored.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS definition_format TEXT;
@@ -319,6 +322,8 @@ export interface Run {
   rework_start_seq?: number | null;
   /** A nested Scope has ended and its enclosing Scope is ready to route on its output. */
   scope_handoff?: { stage: string; outputs: unknown } | null;
+  /** The Scope a fix attempt re-entered, while its first implement entry is still unpaid; null when no credit is held. */
+  fix_credit_scope?: string | null;
   plan: Dict | null;
   verdict: Dict | null;
   verdict_history: Array<Dict> | null;
@@ -647,6 +652,8 @@ export interface Db {
   runHistory(runIds: Array<string>): Promise<RunHistory>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
   updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
+  /** Clear the finished wait's snapshot and reply while the run is still in the same Stage visit. */
+  clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean>;
   /**
    * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
    * state_seq (no other move came first); false when it is not, with nothing changed. `events` are recorded in the
@@ -1139,6 +1146,17 @@ export class PgDb implements Db {
       await this.updateRunOn(c, runId, fields);
       await this.insertEventsOn(c, runId, events);
     });
+  }
+
+  async clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE runs SET wait_snapshot_id = NULL, updated_at = now(),
+         feedback = CASE WHEN feedback->>'source' = 'wait' THEN NULL ELSE feedback END
+       WHERE id = $1 AND state_seq = $2 AND wait_snapshot_id IS NOT DISTINCT FROM $3
+         AND revert_pending IS NULL`,
+      [runId, stateSeq, snapshot],
+    );
+    return result.rowCount === 1;
   }
 
   /** Record events on the caller's transaction. One that exists (same run, kind and subject) is left as it is. */

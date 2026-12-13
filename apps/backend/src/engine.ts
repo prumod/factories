@@ -773,9 +773,12 @@ export class Engine<C extends Ctx = Ctx> {
       !isResumableState(state) &&
       !(isResumableState(run.state) && state === run.resume_state) &&
       this.ctx.cfg.blueprint?.stages.get(state)?.parent !== run.state;
+    const clearWaitFeedback =
+      run.feedback?.source === "wait" && (isTerminalState(state) || fields.wait_snapshot_id === null);
     const applied: RunFields = {
-      ...(clearScopeFeedback ? { feedback: null } : {}),
+      ...(clearScopeFeedback || clearWaitFeedback ? { feedback: null } : {}),
       ...(clearHandoff ? { scope_handoff: null } : {}),
+      ...(this.losesFixCredit(run, state) ? { fix_credit_scope: null } : {}),
       ...fields,
       ...(spent ? { wait_snapshot_id: null } : {}),
     };
@@ -783,6 +786,22 @@ export class Engine<C extends Ctx = Ctx> {
       throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
+  }
+
+  /**
+   * Whether a move to `state` ends the fix credit the run holds. It ends on any implement entry (that entry spends it), and on
+   * any move out of the credit Scope's subtree, delivery phases included. A Stop, an Escalate, a wait and a Continue keep it.
+   */
+  private losesFixCredit(run: Run, state: string): boolean {
+    const scope = run.fix_credit_scope;
+    if (scope === undefined || scope === null) return false;
+    if (isResumableState(state) || isWaitState(state)) return false;
+    const stage = this.ctx.cfg.blueprint?.stages.get(state);
+    return (
+      stage === undefined ||
+      assignStage(this.ctx.cfg, stage).kind === "implement" ||
+      !this.lineage(stage).includes(scope)
+    );
   }
 
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
@@ -1065,7 +1084,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const outcome = step.outcome as Dict;
     // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
-    if (run.wait_snapshot_id) run = await this.spendWaitSnapshot(run);
+    if (run.wait_snapshot_id || run.feedback?.source === "wait") run = await this.spendWaitSnapshot(run);
     // A Worker's request in any Stage: the run waits for a person.
     const wait = waitStateOf(outcome);
     if (wait !== null) return this.enterWait(run, step, wait);
@@ -1222,9 +1241,18 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. Once the run has a change, routes into implement Stages and returns to previously entered Scopes count
-   * against max_fix_attempts. A root Transition to `end` goes through delivery. A Transition back to a Stage counts
+   * the run. A root Transition to `end` goes through delivery. A Transition back to a Stage in the current Scope visit counts
    * against that Stage's rework limit.
+   *
+   * The fix-attempt rule, the same at every depth: once the run has a change, a route into an implement Stage, or back to a
+   * Scope already entered in the current visit of its parent Scope, costs one fix attempt and carries route feedback. A
+   * Scope's start entering an implement Stage with no credit costs nothing: entering a Scope is forward progress (#334).
+   * Both paths go through `enterImplement`. The one exception is the fix credit (`runs.fix_credit_scope`): a fix attempt that sends the run into a Scope sets the credit to
+   * that Scope, and the first implement entry inside its subtree costs nothing, keeps any feedback the run already holds on
+   * that Scope's start (or carries route feedback when there is none), and spends the credit. The credit also ends when the
+   * run leaves the Scope's subtree, enters a delivery phase, or an operator Rerun or Rewind resets the fix attempts; a Stop,
+   * an Escalate, a wait and a Continue keep it. A fix attempt into a Scope outside the credit Scope's subtree replaces the
+   * credit; one into a Scope inside it keeps it.
    */
   private async go(
     run: Run,
@@ -1247,13 +1275,23 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, next.id);
-    const fixesChange = kind === "implement" || (target.scopeStart && previouslyEntered);
-    if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
-      const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
+    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
+    const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
+    if (kind === "implement") {
+      await this.enterImplement(run, target, {
+        reason,
+        fixReason: `${stage.id} sent the change back to ${next.id}: ${about}`,
+        feedback,
+        fields: over.fields,
+        sendBack,
+        sendBackReason: `${stage.id} sent the work back to ${next.id}: ${about}`,
+      });
+      return;
+    }
+    if (previouslyEntered && target.scopeStart && run.head_sha && run.head_sha !== run.base_sha) {
       await this.fixOrEscalate(
         run,
-        target.scopeStart ? { ...feedback, scopeEntry: true } : feedback,
+        { ...feedback, scopeEntry: true },
         `${stage.id} sent the change back to ${next.id}: ${about}`,
         next.id,
         { rework: sendBack },
@@ -1269,21 +1307,28 @@ export class Engine<C extends Ctx = Ctx> {
       run,
       next.id,
       reason,
-      kind === "implement" ? 1 : null,
-      target.scopeStart ? { ...over.fields, feedback: null } : (over.fields ?? {}),
+      null,
+      target.scopeStart ? { ...over.fields, feedback: null } : { ...over.fields },
       [],
       sendBack ? next.id : null,
     );
   }
 
-  /** Fix attempts use the whole Scope history. OFS rework counts start over after Rewind or Rerun. */
-  private async routeHistory(run: Run, from: string, to: string) {
+  /** A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. */
+  private async routeHistory(run: Run, from: string, target: FlatStage) {
     const states = await this.db.states(run.id);
-    const lastEntry = states.findLastIndex(({ state }) => state === to) + 1;
+    const scopeAt = target.parent === null ? -1 : states.findLastIndex(({ state }) => state === target.parent);
+    const lastEntry = states.findLastIndex(({ state }) => state === target.id) + 1;
+    const previouslyEntered = lastEntry > scopeAt + 1;
     return {
-      sendBack: from === to || lastEntry >= (run.rework_start_seq ?? 1),
-      previouslyEntered: lastEntry > 0,
+      sendBack: from === target.id || (previouslyEntered && lastEntry >= (run.rework_start_seq ?? 1)),
+      previouslyEntered,
     };
+  }
+
+  /** The Stage and its parents, innermost first. */
+  private lineage(stage: FlatStage): Array<string> {
+    return stage.parent === null ? [stage.id] : [stage.id, ...this.lineage(this.stage(stage.parent))];
   }
 
   /**
@@ -1298,8 +1343,58 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async enterStage(run: Run, id: string, reason: string): Promise<void> {
-    this.stage(id);
+    const target = this.stage(id);
+    if (assignStage(this.ctx.cfg, target).kind === "implement") {
+      await this.enterImplement(run, target, {
+        reason,
+        fixReason: `${run.state} sent the change back to ${id}: ${reason}`,
+        feedback: { source: "route", from: run.state, route: id, reason },
+        firstScopeEntry: true,
+      });
+      return;
+    }
     await this.move(run, id, reason);
+  }
+
+  /**
+   * The one implement-entry path shared by `go()` and `enterStage()`. With a change present, an entry without a fix credit
+   * covering `target`'s lineage charges a fix attempt through `fixOrEscalate`; an entry with a credit costs nothing, spends
+   * the credit via `losesFixCredit`, and keeps the Scope's held feedback or carries route feedback when there is none.
+   */
+  private async enterImplement(
+    run: Run,
+    target: FlatStage,
+    entry: {
+      reason: string;
+      fixReason: string;
+      feedback: Dict;
+      fields?: RunFields;
+      sendBack?: boolean;
+      sendBackReason?: string;
+      /** Entered by its Scope's start: with no credit, a first entry into a Scope is forward progress and costs nothing (#334). */
+      firstScopeEntry?: boolean;
+    },
+  ): Promise<void> {
+    const hasChange = Boolean(run.head_sha && run.head_sha !== run.base_sha);
+    const credit = run.fix_credit_scope ?? null;
+    const credited = credit !== null && this.lineage(target).slice(1).includes(credit);
+    if (hasChange && !credited && !entry.firstScopeEntry) {
+      await this.fixOrEscalate(run, entry.feedback, entry.fixReason, target.id, { rework: entry.sendBack === true });
+      return;
+    }
+    if (entry.sendBack && !(await this.takeSendBackOrEscalate(run, target.id, entry.sendBackReason ?? entry.fixReason)))
+      return;
+    const heldScopeFeedback = target.parent === run.state && run.feedback !== null;
+    const carryFeedback = hasChange && credited && !heldScopeFeedback;
+    await this.move(
+      run,
+      target.id,
+      entry.reason,
+      1,
+      { ...entry.fields, ...(carryFeedback ? { feedback: entry.feedback } : {}) },
+      [],
+      entry.sendBack ? target.id : null,
+    );
   }
 
   /**
@@ -1393,12 +1488,15 @@ export class Engine<C extends Ctx = Ctx> {
     const rework = options.rework === true ? target : null;
     if (rework !== null && !(await this.takeSendBackOrEscalate(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
+    const scope = this.ctx.cfg.blueprint?.stages.get(target)?.scopeStart === undefined ? null : this.stage(target);
+    const held = run.fix_credit_scope ?? null;
+    const credit = scope === null ? null : held !== null && this.lineage(scope).includes(held) ? held : target;
     await this.move(
       run,
       target,
       cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500),
       n + 1,
-      { fix_attempts: n, feedback },
+      { fix_attempts: n, feedback, ...(credit === null ? {} : { fix_credit_scope: credit }) },
       [],
       rework,
     );
@@ -1507,7 +1605,8 @@ export class Engine<C extends Ctx = Ctx> {
     };
     await this.move(run, asking.state, reason, null, { feedback: feedback as unknown as Dict });
     const resumed = await this.db.getRun(run.id);
-    if (resumed && run.wait_snapshot_id) await this.startRestored(resumed, run.wait_snapshot_id);
+    if (resumed?.state_seq === run.state_seq + 1 && resumed.wait_snapshot_id)
+      await this.startRestored(resumed, resumed.wait_snapshot_id);
   }
 
   /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
@@ -1529,13 +1628,14 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** The step resumed from the run's wait has ended: its snapshot goes, and so does the reply it carried as feedback. */
   private async spendWaitSnapshot(run: Run): Promise<Run> {
-    const fields: RunFields = {
+    const snapshot = run.wait_snapshot_id ?? null;
+    if (!(await this.db.clearWait(run.id, run.state_seq, snapshot))) throw new RunChangedError(run);
+    if (snapshot) await this.discardSnapshot(snapshot);
+    return {
+      ...run,
       wait_snapshot_id: null,
       ...(run.feedback?.source === "wait" ? { feedback: null } : {}),
     };
-    await this.db.updateRun(run.id, fields);
-    await this.discardSnapshot(run.wait_snapshot_id!);
-    return { ...run, ...fields };
   }
 
   /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */

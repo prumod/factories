@@ -123,6 +123,18 @@ function chooseTransition(call: AgentCall, route?: string, reason = "Follow the 
   return { skill: "transition", route: route ?? transitionContext(call).routes[0].to, reason };
 }
 
+/** What each implement call finds in `.factory/feedback.json`, in call order: null when the file is absent. */
+function recordImplementFeedback(world: Outside): Array<Dict | null> {
+  const seen: Array<Dict | null> = [];
+  const implement = world.results.implement!;
+  world.results.implement = (call) => {
+    const file = join(call.root, "workspace/.factory/feedback.json");
+    seen.push(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null);
+    return implement(call);
+  };
+  return seen;
+}
+
 // ---- the outside world ----
 
 class FakeClock implements Clock {
@@ -475,6 +487,641 @@ dbTest("a failed verifier sends feedback through a Scope and spends the fix budg
   expect(await lastReason(db, run)).toContain("after 2 fix attempts");
 });
 
+dbTest("re-entering a Scope through plan lets implement use the one available fix attempt", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    work.start.to = "plan";
+    work.stages.plan = { worker: "planner", prompt: "Plan the fix.", to: "implement" };
+    work.stages.implement.to = "end";
+    delete work.stages.review;
+    verify.to = [
+      { stage: "work", when: "The verdict failed" },
+      { stage: "end", when: "The verdict passed" },
+    ];
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  let feedback: Array<Dict | null> = [];
+  const { db, run } = await play(directory, (world) => {
+    implementEachRound(world);
+    feedback = recordImplementFeedback(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+  });
+  const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+  expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+  expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "plan", route: "implement" })]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  expect(run.rework_counts).toEqual({ work: 1, verify: 1 });
+  expect(await lastReason(db, run)).toContain("verify sent the change back to work");
+});
+
+dbTest.each(["root", "nested"] as const)(
+  "the first route back into a %s implement Stage costs one fix attempt and carries the route feedback",
+  async (depth) => {
+    const target = depth === "root" ? "implement" : "fix";
+    const ready = depth === "root" ? "verify" : "end";
+    const build = (limit: number) =>
+      nestedOfs((definition) => {
+        definition.max_fix_attempts = limit;
+        const { verify } = definition.blueprint.stages;
+        const review = {
+          worker: "reviewer",
+          prompt: "Review.",
+          to: [
+            { stage: target, when: "Changes remain" },
+            { stage: "end", when: "Ready" },
+          ],
+        };
+        const implement = { worker: "builder", prompt: "Make the change." };
+        verify.to = "end";
+        definition.blueprint.start.to = "implement";
+        definition.blueprint.stages =
+          depth === "root"
+            ? {
+                implement: { ...implement, to: "review" },
+                review: { ...review, to: [review.to[0], { stage: "verify", when: "Ready" }] },
+                verify,
+              }
+            : {
+                implement: { ...implement, to: "polish" },
+                polish: {
+                  worker: "builder",
+                  start: { to: "review" },
+                  stages: { review, fix: { ...implement, prompt: "Fix it.", to: "end" } },
+                  to: "verify",
+                },
+                verify,
+              };
+      });
+    const play326 = async (limit: number) => {
+      const directory = build(limit);
+      addOfsIntake(directory);
+      let reviews = 0;
+      let feedback: Array<Dict | null> = [];
+      const played = await play(directory, (world) => {
+        implementEachRound(world);
+        feedback = recordImplementFeedback(world);
+        world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+        world.results.transition = (call) =>
+          transitionContext(call).stage === "review"
+            ? chooseTransition(call, ++reviews === 1 ? target : ready)
+            : chooseTransition(call);
+      });
+      return { ...played, feedback };
+    };
+
+    const allowed = await play326(1);
+    expect(allowed.run).toMatchObject({ state: "DONE", fix_attempts: 1 });
+    expect(allowed.feedback).toEqual([
+      null,
+      expect.objectContaining({ source: "route", from: "review", route: target }),
+    ]);
+
+    const refused = await play326(0);
+    expect(refused.run).toMatchObject({ state: "ESCALATED", fix_attempts: 0 });
+    expect(await lastReason(refused.db, refused.run)).toContain("after 0 fix attempts");
+  },
+);
+
+const failingVerify = (to: string) => [
+  { stage: to, when: "The verdict failed" },
+  { stage: "end", when: "The verdict passed" },
+];
+
+/** Tick until a fix attempt has re-entered `state`: the run is in it with `fix_attempts` at 1. */
+async function untilFixEntered(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: string): Promise<Run> {
+  const ref = `${o.gh.repo}#${ISSUE}`;
+  for (let i = 0; i < 40; i++) {
+    const run = await db.runForIssue(ref);
+    if (run?.state === state && run.fix_attempts === 1) return run;
+    if (run && ENDED.has(run.state))
+      throw new Error(`the run ended in ${run.state} before a fix attempt entered ${state}`);
+    await cycle(eng);
+  }
+  throw new Error(`no fix attempt entered ${state}`);
+}
+
+/** `work` plans, then implements; `verify` always fails and sends the change back to `work`. One fix attempt is allowed. */
+function planThenImplement(definition: Record<string, any>): void {
+  definition.max_fix_attempts = 1;
+  const { work, verify } = definition.blueprint.stages;
+  work.start.to = "plan";
+  work.stages.plan = { worker: "planner", prompt: "Plan the fix.", to: "implement" };
+  work.stages.implement.to = "end";
+  delete work.stages.review;
+  verify.to = failingVerify("work");
+}
+
+dbTest("a second implement Stage in a Scope visit that a fix attempt opened costs a fix attempt", async () => {
+  const play326 = async (limit: number) => {
+    const directory = nestedOfs((definition) => {
+      definition.max_fix_attempts = limit;
+      const { work, verify } = definition.blueprint.stages;
+      work.stages.review.to = [
+        { stage: "fix", when: "Changes remain" },
+        { stage: "end", when: "Ready" },
+      ];
+      work.stages.fix = { worker: "builder", prompt: "Fix it.", to: "end" };
+      verify.to = failingVerify("work");
+    });
+    addOfsIntake(directory);
+    let reviews = 0;
+    const played = await play(directory, (world) => {
+      implementEachRound(world);
+      world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+      world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+      world.results.transition = (call) =>
+        transitionContext(call).stage === "review"
+          ? chooseTransition(call, ++reviews === 2 ? "fix" : "end")
+          : chooseTransition(call);
+    });
+    const fixes = (await played.db.stepsForRun(played.run.id)).filter(({ state }) => state === "fix");
+    return { ...played, fixes };
+  };
+
+  const spent = await play326(1);
+  expect(spent.run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  expect(spent.fixes).toHaveLength(0);
+  expect(await lastReason(spent.db, spent.run)).toContain("after 1 fix attempts");
+
+  const allowed = await play326(2);
+  expect(allowed.fixes.map(({ status }) => status)).toEqual(["succeeded"]);
+  expect(allowed.run).toMatchObject({ state: "ESCALATED", fix_attempts: 2 });
+});
+
+dbTest.each(["Stop", "Escalate"])(
+  "%s, then Continue, in a Scope a fix attempt re-entered leaves implement the one fix attempt",
+  async (action) => {
+    const directory = nestedOfs(planThenImplement);
+    writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+    addOfsIntake(directory);
+    const world = outside(directory);
+    implementEachRound(world);
+    const feedback = recordImplementFeedback(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const reentered = await untilFixEntered(eng, db, world, "work");
+    if (action === "Stop") await eng.stopRun(reentered.id, reentered.state_seq);
+    else await eng.escalate(reentered, "The Scope was interrupted");
+    const paused = (await db.getRun(reentered.id))!;
+    await eng.continueRun(paused.id, paused.state_seq);
+    const run = await runToEnd(eng, db, world);
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "plan", route: "implement" })]);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  },
+);
+
+dbTest("a loop that re-enters an outer and then an inner Scope costs one fix attempt", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    definition.blueprint.stages = {
+      work: {
+        worker: "reviewer",
+        start: { to: "inner" },
+        outputs: "The inner results.",
+        stages: {
+          inner: {
+            worker: "checker",
+            start: { to: "plan" },
+            stages: {
+              plan: { worker: "planner", prompt: "Plan the fix.", to: "implement" },
+              implement: { ...work.stages.implement, to: "end" },
+            },
+            to: "end",
+          },
+        },
+        to: "verify",
+      },
+      verify: { ...verify, to: failingVerify("work") },
+    };
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  let feedback: Array<Dict | null> = [];
+  const { db, run } = await play(directory, (world) => {
+    implementEachRound(world);
+    feedback = recordImplementFeedback(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+  });
+  const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+  expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+  expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "plan", route: "implement" })]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+});
+
+dbTest(
+  "a Rerun inside a Scope a fix attempt re-entered takes the fix attempt back, so implement costs one again",
+  async () => {
+    const directory = nestedOfs(planThenImplement);
+    writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+    addOfsIntake(directory);
+    const world = outside(directory);
+    implementEachRound(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const reentered = await untilFixEntered(eng, db, world, "work");
+    const plan = await untilState(eng, db, world, "plan");
+    expect(plan.fix_attempts).toBe(reentered.fix_attempts);
+    await eng.rerunRun(plan.id, "plan", plan.state_seq);
+    const run = await runToEnd(eng, db, world);
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  },
+);
+
+/** Tick until `done` holds for the run. A run that ends first fails the test. */
+async function untilRun(
+  eng: Engine<StepCtx>,
+  db: PgDb,
+  o: Outside,
+  done: (run: Run) => boolean,
+  max = 80,
+): Promise<Run> {
+  const ref = `${o.gh.repo}#${ISSUE}`;
+  for (let i = 0; i < max; i++) {
+    const run = await db.runForIssue(ref);
+    if (run && done(run)) return run;
+    if (run && ENDED.has(run.state)) throw new Error(`the run ended in ${run.state} before the condition held`);
+    await cycle(eng);
+  }
+  throw new Error("the condition did not hold");
+}
+
+/**
+ * `work` holds a Scope `prep` (drafts, then goes back to `prep` or on to `implement`) and an implement Stage; `verify` sends
+ * the change back to `work`. The first `prep` exit goes to implement, the `prepRoutes` that follow are chosen per exit.
+ */
+function scopeWithSiblingPrep(limit: number) {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = limit;
+    const { work, verify } = definition.blueprint.stages;
+    definition.blueprint.stages = {
+      work: {
+        worker: "reviewer",
+        start: { to: "prep" },
+        outputs: "Done.",
+        stages: {
+          prep: {
+            worker: "checker",
+            start: { to: "draft" },
+            stages: { draft: { worker: "planner", prompt: "Draft.", to: "end" } },
+            to: [
+              { stage: "prep", when: "Needs revision" },
+              { stage: "implement", when: "Ready" },
+            ],
+          },
+          implement: { ...work.stages.implement, to: "end" },
+        },
+        to: "verify",
+      },
+      verify: { ...verify, to: failingVerify("work") },
+    };
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nDraft.\n");
+  addOfsIntake(directory);
+  return directory;
+}
+
+/** Make the `prep` Scope choose `prep` on its `again`th exit and `implement` on every other. */
+function prepRepeatsOnExit(world: Outside, again: number): void {
+  let exits = 0;
+  world.results.transition = (call) =>
+    transitionContext(call).stage === "prep"
+      ? chooseTransition(call, ++exits === again ? "prep" : "implement")
+      : chooseTransition(call);
+}
+
+dbTest.each([2, 3])(
+  "a nested Scope re-entered inside a Scope a fix attempt re-entered keeps the credit: two loops cost two fix attempts (limit %i)",
+  async (limit) => {
+    const world = outside(scopeWithSiblingPrep(limit));
+    implementEachRound(world);
+    const feedback = recordImplementFeedback(world);
+    let verifies = 0;
+    world.results.verify = (call) =>
+      verdict(call, ++verifies === 1 ? { verdict: "fail", summary: "Subtraction fails" } : {});
+    prepRepeatsOnExit(world, 2);
+    world.results.transition = (
+      (previous) => (call: AgentCall) =>
+        transitionContext(call).stage === "verify"
+          ? chooseTransition(call, verifies === 1 ? "work" : "end")
+          : previous(call)
+    )(world.results.transition!);
+    const { db } = await freshDb();
+    const run = await runToEnd(factory(db, world), db, world);
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "prep", route: "implement" })]);
+    expect(run).toMatchObject({ state: "DONE", fix_attempts: 2 });
+  },
+);
+
+dbTest(
+  "a Rerun in a Scope a fix attempt re-entered leaves no credit for a nested Scope's rework to bring back",
+  async () => {
+    const world = outside(scopeWithSiblingPrep(1));
+    implementEachRound(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    prepRepeatsOnExit(world, 2);
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    await untilFixEntered(eng, db, world, "work");
+    const draft = await untilRun(eng, db, world, (run) => run.state === "draft" && run.fix_attempts === 1);
+    await eng.rerunRun(draft.id, "draft", draft.state_seq);
+    const run = await runToEnd(eng, db, world);
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations).toHaveLength(1);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+    expect(await lastReason(db, run)).toContain("after 1 fix attempts");
+  },
+);
+
+dbTest("a fix credit left unspent does not outlive delivery, a Rerun and a re-verification", async () => {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    definition.blueprint.stages = {
+      work: {
+        worker: "reviewer",
+        start: { to: "plan" },
+        outputs: "Done.",
+        stages: {
+          plan: {
+            worker: "planner",
+            prompt: "Plan.",
+            to: [
+              { stage: "implement", when: "Needs code" },
+              { stage: "verify", when: "Check only" },
+            ],
+          },
+          implement: { ...work.stages.implement, to: "verify" },
+          verify: { ...verify, to: failingVerify("plan") },
+        },
+        to: [
+          { stage: "work", when: "Reopen work" },
+          { stage: "end", when: "Deliver" },
+        ],
+      },
+    };
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  const world = outside(directory);
+  implementEachRound(world);
+  let plans = 0;
+  let works = 0;
+  let verifies = 0;
+  world.results.verify = (call) =>
+    verdict(call, ++verifies === 4 ? { verdict: "fail", summary: "The new commit broke it" } : {});
+  world.results.transition = (call) => {
+    const { stage } = transitionContext(call);
+    if (stage === "plan") return chooseTransition(call, ++plans === 2 ? "verify" : "implement");
+    if (stage === "work") return chooseTransition(call, ++works === 1 ? "work" : "end");
+    if (stage === "verify") return chooseTransition(call, verifies === 4 ? "plan" : "end");
+    return chooseTransition(call);
+  };
+  const { db } = await freshDb();
+  const eng = factory(db, world);
+  const delivering = await untilState(eng, db, world, "OPEN_PR", 80);
+  expect(delivering.fix_attempts).toBe(1);
+  await eng.rerunRun(delivering.id, "verify", delivering.state_seq);
+  const reopened = await untilRun(
+    eng,
+    db,
+    world,
+    (run) => run.state === "OPEN_PR" && run.state_seq > delivering.state_seq,
+  );
+  expect(reopened.fix_attempts).toBe(0);
+  const clone = tmp("factory-external-");
+  sh(
+    clone,
+    `git clone --quiet ${world.remote} work && cd work && git checkout --quiet ${reopened.head_sha} && printf '// external\\n' > ext.js && git add -A && git commit --quiet -m external && git push --quiet origin HEAD:refs/heads/${reopened.branch}`,
+    AUTHOR,
+  );
+  const run = await runToEnd(eng, db, world);
+  const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+  expect(implementations.map(({ status }) => status)).toEqual(["succeeded"]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  expect(await lastReason(db, run)).toContain("after 1 fix attempts");
+});
+
+dbTest(
+  "a Gate wait inside a Scope a fix attempt re-entered, and an Orchestrator restart, keep the credit",
+  async () => {
+    const directory = nestedOfs((definition) => {
+      planThenImplement(definition);
+      definition.blueprint.stages.work.stages.plan.gates = {
+        approve: { prompt: "Approve plan?", outputs: "yes or no" },
+      };
+    });
+    writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+    addOfsIntake(directory);
+    const world = outside(directory);
+    implementEachRound(world);
+    const feedback = recordImplementFeedback(world);
+    world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    const { db } = await freshDb();
+    const eng = factory(db, world);
+    const first = await untilState(eng, db, world, "AWAIT_GATE");
+    await eng.replyRun(first.id, first.state_seq, "yes");
+    await Promise.all(eng.inflight);
+    const waiting = await untilRun(eng, db, world, (run) => run.state === "AWAIT_GATE" && run.fix_attempts === 1);
+    const restarted = factory(db, world);
+    await restarted.replyRun(waiting.id, waiting.state_seq, "yes again");
+    await Promise.all(restarted.inflight);
+    const run = await runToEnd(restarted, db, world);
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "plan", route: "implement" })]);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  },
+);
+
+dbTest("a Rerun that reverts the change inside a re-entered Scope leaves no route feedback behind", async () => {
+  const directory = nestedOfs(planThenImplement);
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  const world = outside(directory);
+  implementEachRound(world);
+  const feedback = recordImplementFeedback(world);
+  let verifies = 0;
+  world.results.verify = (call) =>
+    verdict(call, ++verifies === 1 ? { verdict: "fail", summary: "Subtraction fails" } : {});
+  world.results.transition = (call) =>
+    transitionContext(call).stage === "verify"
+      ? chooseTransition(call, verifies === 1 ? "work" : "end")
+      : chooseTransition(call);
+  const { db } = await freshDb();
+  const eng = factory(db, world);
+  const reentered = await untilFixEntered(eng, db, world, "work");
+  await eng.rerunRun(reentered.id, "plan", reentered.state_seq, true);
+  const reverted = (await db.getRun(reentered.id))!;
+  const run = await runToEnd(eng, db, world);
+
+  expect(reverted.head_sha).toBe(reverted.base_sha);
+  expect(feedback).toEqual([null, null]);
+  expect(run).toMatchObject({ state: "DONE", fix_attempts: 0 });
+});
+
+dbTest("a Rewind and a Continue inside a Scope a fix attempt re-entered take the credit back", async () => {
+  const directory = nestedOfs(planThenImplement);
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  const world = outside(directory);
+  implementEachRound(world);
+  world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+  const { db } = await freshDb();
+  const eng = factory(db, world);
+  await untilFixEntered(eng, db, world, "work");
+  const plan = await untilRun(eng, db, world, (run) => run.state === "plan" && run.fix_attempts === 1);
+  const { run: stopped } = await eng.rewindRun(plan.id, "plan", plan.state_seq, false);
+  await eng.continueRun(stopped.id, stopped.state_seq);
+  const run = await runToEnd(eng, db, world);
+  const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+  expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+});
+
+dbTest(
+  "plan, implement, then a review that sends the change to fix: the credit pays implement and fix costs one",
+  async () => {
+    const play326 = async (limit: number) => {
+      const directory = nestedOfs((definition) => {
+        planThenImplement(definition);
+        definition.max_fix_attempts = limit;
+        const { work } = definition.blueprint.stages;
+        work.stages.review = {
+          worker: "reviewer",
+          prompt: "Review.",
+          to: [
+            { stage: "fix", when: "Changes remain" },
+            { stage: "end", when: "Ready" },
+          ],
+        };
+        work.stages.implement.to = "review";
+        work.stages.fix = { worker: "builder", prompt: "Fix it.", to: "end" };
+      });
+      writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+      addOfsIntake(directory);
+      let reviews = 0;
+      const played = await play(directory, (world) => {
+        implementEachRound(world);
+        world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+        world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+        world.results.transition = (call) =>
+          transitionContext(call).stage === "review"
+            ? chooseTransition(call, ++reviews === 2 ? "fix" : "end")
+            : chooseTransition(call);
+      });
+      const fixes = (await played.db.stepsForRun(played.run.id)).filter(({ state }) => state === "fix");
+      return { ...played, fixes };
+    };
+
+    const spent = await play326(1);
+    expect(spent.run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+    expect(spent.fixes).toHaveLength(0);
+
+    const allowed = await play326(2);
+    expect(allowed.fixes.map(({ status }) => status)).toEqual(["succeeded"]);
+    expect(allowed.run).toMatchObject({ state: "ESCALATED", fix_attempts: 2 });
+  },
+);
+
+/** `work` holds `plan`, then a nested Scope `inner` whose unconditional start enters `implement`. */
+function scopeWithNestedImplementStart() {
+  const directory = nestedOfs((definition) => {
+    definition.max_fix_attempts = 1;
+    const { work, verify } = definition.blueprint.stages;
+    definition.blueprint.stages = {
+      work: {
+        worker: "reviewer",
+        start: { to: "plan" },
+        outputs: "Done.",
+        stages: {
+          plan: { worker: "planner", prompt: "Plan.", to: "inner" },
+          inner: {
+            worker: "checker",
+            start: { to: "implement" },
+            stages: { implement: { ...work.stages.implement, to: "end" } },
+            to: "end",
+          },
+        },
+        to: "verify",
+      },
+      verify: { ...verify, to: failingVerify("work") },
+    };
+  });
+  writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
+  addOfsIntake(directory);
+  return directory;
+}
+
+dbTest(
+  "a credited nested Scope start entering implement after an earlier Stage carries route feedback and spends the credit",
+  async () => {
+    let feedback: Array<Dict | null> = [];
+    const { db, run } = await play(scopeWithNestedImplementStart(), (world) => {
+      implementEachRound(world);
+      feedback = recordImplementFeedback(world);
+      world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
+    });
+    const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
+
+    expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+    expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "inner", route: "implement" })]);
+    expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1, fix_credit_scope: null });
+  },
+);
+
+dbTest("forward Transitions in a re-entered Scope leave the inner Stage its rework allowance", async () => {
+  const directory = nestedOfs((definition) => {
+    const { work, verify } = definition.blueprint.stages;
+    work.start.to = "read";
+    work.stages.read = { worker: "reviewer", prompt: "Read.", rework_limit: 1, to: "review" };
+    work.stages.review.rework_limit = 1;
+    work.stages.review.to = [
+      { stage: "read", when: "More reading is needed" },
+      { stage: "end", when: "The work is ready" },
+    ];
+    delete work.stages.implement;
+    verify.worker = "reviewer";
+    verify.to = [
+      { stage: "work", when: "The Scope needs another pass" },
+      { stage: "end", when: "The work is ready" },
+    ];
+  });
+  addOfsIntake(directory);
+  let reviews = 0;
+  const { db, run } = await play(directory, (world) => {
+    world.results.stage = () => ({ skill: "stage", summary: "Read the work." });
+    world.results.transition = (call) => {
+      if (transitionContext(call).stage !== "review") return chooseTransition(call);
+      return chooseTransition(call, ++reviews === 1 ? "end" : "read");
+    };
+  });
+
+  expect(reviews).toBe(3);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 0 });
+  expect(run.rework_counts).toEqual({ read: 1, work: 1, review: 1 });
+  expect(await lastReason(db, run)).toContain("read reached its rework limit of 1");
+});
+
 dbTest("a Scope's start choice and first Stage alone read send-back feedback after a Rerun", async () => {
   const directory = nestedOfs((definition) => {
     const { work, verify } = definition.blueprint.stages;
@@ -797,6 +1444,113 @@ describe("declared Gates in a 0.1 Stage", () => {
 
   const gateComments = (o: Outside) =>
     o.gh.comments.filter(({ body }) => body.includes("waits at Gate")).map(({ body }) => body);
+
+  dbTest.each(["Rerun", "Rewind", "Escalate"] as const)(
+    "%s after a completion Gate reply gives the new Stage visit a fresh Gate",
+    async (action) => {
+      const directory = flatOfs((definition: Dict) => {
+        definition.blueprint.stages.implement.gates = { release: gate };
+        definition.blueprint.stages.implement.to = [
+          { stage: "verify", when: "The Gate reply approves the change" },
+          { stage: "rejected", when: "The Gate reply declines the change" },
+        ];
+      });
+      addOfsIntake(directory);
+      const world = outside(directory);
+      implementEachRound(world);
+      const { db } = await freshDb();
+      const eng = factory(db, world);
+      const firstWait = await untilState(eng, db, world, "AWAIT_GATE");
+      const { run: replied } = await eng.replyRun(firstWait.id, firstWait.state_seq, "superseded approval");
+      await Promise.all(eng.inflight);
+      let interrupted: Run;
+      if (action === "Rerun") {
+        ({ run: interrupted } = await eng.rerunRun(replied.id, "implement", replied.state_seq));
+      } else {
+        if (action === "Rewind") await eng.rewindRun(replied.id, "implement", replied.state_seq);
+        else await eng.escalate(replied, "The Stage was interrupted");
+        interrupted = (await db.getRun(replied.id))!;
+        await eng.continueRun(interrupted.id, interrupted.state_seq);
+      }
+      const fresh = await db.getRun(replied.id);
+      const secondWait = await untilState(eng, db, world, "AWAIT_GATE");
+      await eng.replyRun(secondWait.id, secondWait.state_seq, "current approval");
+      const run = await runToEnd(eng, db, world);
+      const routed = world.agentCalls.find((call) => call.skill === "transition")!;
+
+      expect(interrupted).toMatchObject({ feedback: null, wait_snapshot_id: null });
+      expect(fresh).toMatchObject({ state: "implement", feedback: null, wait_snapshot_id: null });
+      expect(secondWait.wait_snapshot_id).not.toBe(firstWait.wait_snapshot_id);
+      expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === firstWait.wait_snapshot_id)).toHaveLength(1);
+      expect(transitionContext(routed).gates.release).toEqual({ reply: "current approval", outputs: gate.outputs });
+      expect(run).toMatchObject({ state: "DONE", feedback: null, wait_snapshot_id: null });
+    },
+  );
+
+  dbTest(
+    "Stop during the resumed visit, then Continue, resumes the Worker with the reply and asks no second time",
+    async () => {
+      const directory = flatOfs((definition: Dict) => {
+        definition.blueprint.stages.implement.gates = { release: gate };
+        definition.blueprint.stages.implement.to = [
+          { stage: "verify", when: "The Gate reply approves the change" },
+          { stage: "rejected", when: "The Gate reply declines the change" },
+        ];
+      });
+      addOfsIntake(directory);
+      const world = outside(directory);
+      implementEachRound(world);
+      const feedback = recordImplementFeedback(world);
+      const { db } = await freshDb();
+      const eng = factory(db, world);
+      const wait = await untilState(eng, db, world, "AWAIT_GATE");
+      const turn = world.sb.holdNextTurn("implement");
+      const { run: replied } = await eng.replyRun(wait.id, wait.state_seq, "approved");
+      await turn.started;
+      await eng.stopRun(replied.id, replied.state_seq);
+      await turn.finish();
+      await Promise.all(eng.inflight);
+      const stopped = (await db.getRun(replied.id))!;
+      await eng.continueRun(stopped.id, stopped.state_seq);
+      const run = await runToEnd(eng, db, world);
+      const resumed = world.agentCalls.filter((call) => call.skill === "implement").at(-1)!;
+
+      expect(stopped).toMatchObject({
+        state: "STOPPED",
+        feedback: replied.feedback,
+        wait_snapshot_id: wait.wait_snapshot_id,
+      });
+      expect(run).toMatchObject({ state: "DONE", feedback: null, wait_snapshot_id: null });
+      expect((await history(db, run)).filter((state) => state === "AWAIT_GATE")).toHaveLength(1);
+      expect(resumed.command).toContain("--continue");
+      expect(replyBlockOf(resumed.command)).toBe("approved");
+      expect(feedback.at(-1)).toBeNull(); // the reply reaches the Worker through the prompt, not feedback.json
+      expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === wait.wait_snapshot_id)).toHaveLength(1);
+    },
+  );
+
+  dbTest("a reply without a wait snapshot neither answers a Gate nor appears in the Step outcome", async () => {
+    const { o, db, eng } = await gatedWorld();
+    const active = await untilState(eng, db, o, "decide");
+    const reply = "superseded approval";
+    await db.updateRun(active.id, {
+      feedback: {
+        source: "wait",
+        wait: "AWAIT_GATE",
+        stage: "decide",
+        reply,
+        request: gate.prompt,
+        gates: { release: { reply, outputs: gate.outputs } },
+      },
+    });
+
+    const waiting = await untilState(eng, db, o, "AWAIT_GATE");
+    const asking = (await db.stepsForRun(waiting.id)).find(({ outcome }) => outcome?.skill === "gate");
+
+    expect(asking?.outcome).toMatchObject({ gate: "release" });
+    expect(asking?.outcome?.gates).toBeUndefined();
+    expect(waiting.feedback).toBeNull();
+  });
 
   dbTest("a Gate posts its question, the Worker's reason, and the Run Thread URL once", async () => {
     const { o, db, eng } = await gatedWorld("Release risk is high", true);
