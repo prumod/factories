@@ -8,6 +8,7 @@
  * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
@@ -3951,3 +3952,168 @@ async function untilState(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: str
   }
   throw new Error(`the run did not reach ${state}; it is in ${(await db.runForIssue(ref))?.state}`);
 }
+
+describe("a comment that GitHub refuses for good does not strand a run", () => {
+  const refusal = () => new GitHubError('POST /comments: HTTP 422: {"message":"Validation Failed"}', 422);
+  const stopsEarly = () =>
+    flatOfs((definition: Dict) => {
+      definition.blueprint.stages.implement.to = [
+        { stage: "end", when: "ready" },
+        { stage: "escalated", when: "needs human judgment" },
+        { stage: "rejected", when: "outside the scope" },
+      ];
+    });
+
+  dbTest.each([
+    ["escalated", "ESCALATED", "stopped and needs a person"],
+    ["rejected", "REJECTED", "will not start"],
+  ] as const)("a refused %s comment is recorded on the Step, and the run still ends", async (route, state, text) => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = (call) => ({ ...implementOk(call), route: "verify" });
+      world.results.transition = () => ({ skill: "transition", route, reason: "Needs a person" });
+      world.gh.commentFailure = (body) => (body.includes(text) ? refusal() : undefined);
+    });
+    const steps = await db.stepsForRun(run.id);
+
+    expect(run.state).toBe(state);
+    expect(await lastReason(db, run)).toContain("Needs a person");
+    expect(o.gh.comments.filter(({ body }) => body.includes(text))).toEqual([]);
+    expect(await o.sb.list()).toEqual([]);
+    expect(steps.map(({ comment_undelivered }) => comment_undelivered).filter(Boolean)).toEqual([
+      { output: route, reason: expect.stringContaining("422") },
+    ]);
+  });
+
+  dbTest("a refused escalation comment after a failed step still escalates and kills the sandbox", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.implement = () => {
+        throw new Error("the Worker crashed");
+      };
+      world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    });
+
+    const failed = (await db.stepsForRun(run.id)).filter(({ status }) => status === "failed");
+
+    expect(run.state).toBe("ESCALATED");
+    expect(await lastReason(db, run)).toContain("implement step failed");
+    expect(await o.sb.list()).toEqual([]);
+    expect(failed.at(-1)?.comment_undelivered).toEqual({ output: "escalated", reason: expect.stringContaining("422") });
+  });
+
+  dbTest("a refused escalation comment after a timed-out Step is recorded and shown as a milestone", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.cfg.raw.timeouts_minutes.implement = 1;
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const turn = world.sb.holdNextTurn("transition");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() - 50_000);
+      const stage = await untilState(engine, db, world, "implement");
+      await cycle(engine);
+      vi.setSystemTime(stage.state_entered_at.getTime() + 55_000);
+      await engine.advance(stage);
+      await turn.started;
+      const choice = (await db.currentStep(stage))!;
+      vi.setSystemTime(choice.started_at!.getTime() + 61_000);
+      await engine.advance((await db.getRun(stage.id))!);
+      const run = (await db.getRun(stage.id))!;
+      const recorded = (await db.getStep(choice.id))!;
+
+      expect(run.state).toBe("ESCALATED");
+      expect(await lastReason(db, run)).toContain("timed out");
+      expect(recorded).toMatchObject({
+        status: "interrupted",
+        comment_undelivered: { output: "escalated", reason: expect.stringContaining("422") },
+      });
+      const milestones = runMilestones(run, await db.states(run.id), [], (text) => text, await db.stepsForRun(run.id));
+      expect(milestones.filter(({ kind }) => kind === "comment_undelivered")).toMatchObject([
+        { output: "escalated", stage: "implement" },
+      ]);
+    } finally {
+      await turn.finish();
+      await Promise.all(engine.inflight);
+      vi.useRealTimers();
+    }
+  });
+
+  dbTest("a refused escalation comment is recorded on the workflow Step, not on a Foreman follow-up Step", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const stage = await untilState(engine, db, world, "implement");
+    const workflow = (await db.createStep(stage, null, null, 1, "claude"))!;
+    const turn = randomUUID();
+    await db.addFollowUp(stage.id, turn, "operator", "How is it going?");
+    const followUp = (await db.createStep(stage, null, null, 2, "claude", turn))!;
+
+    await engine.escalate(stage, "needs a person");
+
+    expect((await db.getStep(workflow.id))?.comment_undelivered).toEqual({
+      output: "escalated",
+      reason: expect.stringContaining("422"),
+    });
+    expect((await db.getStep(followUp.id))?.comment_undelivered).toBeNull();
+  });
+
+  dbTest("a Stage that times out before its Step starts still records the refused escalation comment", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.cfg.raw.timeouts_minutes.implement = 1;
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const stage = await untilState(engine, db, world, "implement");
+      const pending = (await db.createStep(stage, null, null, 1, "claude"))!;
+      vi.setSystemTime(stage.state_entered_at.getTime() + 61_000);
+
+      await engine.advance((await db.getRun(stage.id))!);
+
+      expect((await db.getRun(stage.id))?.state).toBe("ESCALATED");
+      expect(pending.status).toBe("pending");
+      expect((await db.getStep(pending.id))?.comment_undelivered).toEqual({
+        output: "escalated",
+        reason: expect.stringContaining("422"),
+      });
+    } finally {
+      await Promise.all(engine.inflight);
+      vi.useRealTimers();
+    }
+  });
+
+  dbTest("a refused pull request comment still completes OPEN_PR", async () => {
+    const dir = flatOfs();
+    addOfsIntake(dir);
+    const { o, db, run } = await play(dir, (world) => {
+      world.results.verify = (call) => verdict(call);
+      world.gh.commentFailure = (body) => (body.includes("A pull request was opened") ? refusal() : undefined);
+    });
+
+    expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
+    expect(run.pr).toMatchObject({ done: true });
+    expect(o.gh.pulls).toHaveLength(1);
+    expect(o.gh.comments.filter(({ body }) => body.includes("A pull request was opened"))).toEqual([]);
+    expect((await db.stepsForRun(run.id)).find(({ state }) => state === "OPEN_PR")?.comment_undelivered).toEqual({
+      output: "pr-opened",
+      reason: expect.stringContaining("422"),
+    });
+  });
+});

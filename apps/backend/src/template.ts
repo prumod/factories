@@ -20,6 +20,12 @@ export function Fragment(props: { children?: Array<Node> }): string {
   return parts(props.children ?? []).join("\n\n");
 }
 
+/** An inline code span that no backtick in `text` can end: its fence is longer than any run of backticks inside. */
+function codeSpan(text: string): string {
+  const fence = "`".repeat(Math.max(1, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return /^`|`$/.test(text) ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
 /** The JSX factory the compiler calls (through jsx-runtime.ts) for every element. */
 export function jsx(type: string | Component, props: Props): string {
   const { children: raw, ...rest } = props;
@@ -33,7 +39,7 @@ export function jsx(type: string | Component, props: Props): string {
   if (level) return `${"#".repeat(Number(level))} ${items.join("")}`;
   if (type === "strong") return `**${items.join("")}**`;
   if (type === "em") return `*${items.join("")}*`;
-  if (type === "code") return `\`${items.join("")}\``;
+  if (type === "code") return codeSpan(items.join(""));
   if (type === "a") return `[${items.join("")}](${String(props.href)})`;
   if (type === "ul") return items.map((c) => `- ${c}`).join("\n");
   if (type === "ol") return items.map((c, i) => `${i + 1}. ${c}`).join("\n");

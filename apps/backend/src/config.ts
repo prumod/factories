@@ -24,6 +24,8 @@ import { render } from "./template.js";
 import { loadStakes } from "./stakes.js";
 import type { Stake } from "./stakes.js";
 import { coreHandlers } from "./core-templates.js";
+import { neutralizeMentions } from "./mentions.js";
+import { HOST_EVENTS } from "./templates.js";
 import type { EventData, EventName } from "./templates.js";
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
@@ -480,11 +482,15 @@ export class Config {
     ];
   }
 
-  /** Emit `event` for `run` with its data; returns the text its handler renders. */
+  /**
+   * Emit `event` for `run` with its data; returns the text its handler renders. What goes to the Code host leaves here
+   * with every mention defused: model and sandbox text reach a comment or a description through no other way.
+   */
   emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
     if (handler === undefined) throw new Error(`no handler for event "${event}"`);
-    return render(() => handler({ run, factory: this, ...data }));
+    const text = render(() => handler({ run, factory: this, ...data }));
+    return HOST_EVENTS.has(event) ? neutralizeMentions(text) : text;
   }
 
   /** `workerDefaults` in factory.yaml: what a worker (or a stage with none) takes where it sets nothing itself. */

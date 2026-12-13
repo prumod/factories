@@ -43,6 +43,7 @@ import { getLogger } from "./log.js";
 import { OpenSandbox, SANDBOX_HOME } from "./opensandbox.js";
 import { createPushBroker, idleTogether } from "./push-broker.js";
 import type { PushBroker } from "./push-broker.js";
+import { deploymentSecrets } from "./deployment-secrets.js";
 import { Redactor } from "./redact.js";
 import * as records from "./records.js";
 import { createRegistry } from "./registry.js";
@@ -363,7 +364,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         intake,
         sandboxes,
         pushBroker,
-        redactor: new Redactor(cfg.redactionPolicyPath),
+        redactor: new Redactor(cfg.redactionPolicyPath, deploymentSecrets()),
         notifier,
         publicUrl: process.env.FACTORY_PUBLIC_URL,
         threadSync,

@@ -227,6 +227,29 @@ describe("operator actions", () => {
     expect(calls).toEqual([]);
   });
 
+  test.each([
+    ["answer", (text: string) => ({ answer: text, stateSeq: 3 })],
+    ["reply", (text: string) => ({ reply: text, stateSeq: 3 })],
+  ] as const)("a %s over the follow-up length cap is refused before the engine sees it", async (action, body) => {
+    const cookie = await signIn();
+
+    const atCap = await post(`/api/dashboard/runs/run-1/${action}`, body("x".repeat(16_000)), cookie);
+    const overCap = await post(`/api/dashboard/runs/run-1/${action}`, body("x".repeat(16_001)), cookie);
+
+    expect([atCap.status, overCap.status]).toEqual([200, 400]);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a retry note over the follow-up length cap is refused before the engine sees it", async () => {
+    const cookie = await signIn();
+
+    const atCap = await post("/api/dashboard/runs/run-1/retry", { note: "x".repeat(16_000) }, cookie);
+    const overCap = await post("/api/dashboard/runs/run-1/retry", { note: "x".repeat(16_001) }, cookie);
+
+    expect([atCap.status, overCap.status]).toEqual([200, 400]);
+    expect(calls).toHaveLength(1);
+  });
+
   test("retrying passes the optional note to the engine and returns the new run", async () => {
     engineReply = run({ id: "run-2", state: "RECEIVED" });
     const cookie = await signIn();

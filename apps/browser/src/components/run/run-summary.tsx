@@ -1,5 +1,6 @@
 /** The top of a run's page, like a GitHub Actions run or a Vercel deployment: what the run is about, where it stands, how long it took and where its work lives. */
 import type { RunDetail } from "@factory/api";
+import { isTerminalState } from "@factory/api/run-states";
 import { CircleDot, GitBranch, GitPullRequest } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -51,6 +52,8 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
   const stoppedAt = run.endedAt ?? run.stop?.at ?? null;
   const total = (stoppedAt ? Date.parse(stoppedAt) : now) - Date.parse(run.startedAt);
   const { icon: ReasonIcon, tone } = RUN_STATE_CLASSES[run.stateClass];
+  // A run stored before the definition format was recorded is read only; while it is unfinished, Cancel is its way out.
+  const openWithoutDefinition = run.readOnly === true && !isTerminalState(run.state);
   return (
     <section aria-label="Run summary" className="border-b px-6 py-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -59,13 +62,13 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
           {run.kind !== "question" && <span className="font-normal text-muted-foreground">#{run.issue.number}</span>}
         </h2>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {!run.readOnly && (
+          {(!run.readOnly || openWithoutDefinition) && (
             <RunLifecycleButtons
-              canStop={controls.canStop}
-              canContinue={controls.canContinue}
+              canStop={!run.readOnly && controls.canStop}
+              canContinue={!run.readOnly && controls.canContinue}
               canCancel={controls.canCancel}
-              canRestart={controls.canRestart}
-              canRestartOnBranch={controls.canRestartOnBranch}
+              canRestart={!run.readOnly && controls.canRestart}
+              canRestartOnBranch={!run.readOnly && controls.canRestartOnBranch}
               isPending={controls.isPending}
               pendingAction={controls.pendingAction}
               onTrigger={controls.trigger}

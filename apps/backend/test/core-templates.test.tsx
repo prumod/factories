@@ -275,3 +275,176 @@ describe("core context around a Stage's Markdown, on a Stage of any kind", () =>
     expect(out).toContain(".github/workflows/**");
   });
 });
+
+describe("text a model wrote", () => {
+  const mention = "ping @acme/security and @alice";
+  const defused = "ping @‍acme/security and @‍alice";
+  const cfg = () => load(makeDefinition());
+
+  test.each([
+    ["deliverable", () => cfg().emit("deliverable", SAMPLE_RUN, { deliverable: mention, verification: "run it" })],
+    [
+      "deliverable's verification",
+      () => cfg().emit("deliverable", SAMPLE_RUN, { deliverable: "d", verification: mention }),
+    ],
+    [
+      "output-comment",
+      () => cfg().emit("output-comment", SAMPLE_RUN, { stage: "plan", output: "summary", text: mention }),
+    ],
+    ["escalated", () => cfg().emit("escalated", SAMPLE_RUN, { reason: mention })],
+    ["rejected", () => cfg().emit("rejected", SAMPLE_RUN, { reason: mention })],
+  ])("mentions no one in a %s comment", (_name, render) => {
+    const body = render();
+
+    expect(body).toContain(defused);
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+
+  test("mentions no one in a pull request body's plan, verdict summary or checks", () => {
+    const run = {
+      ...SAMPLE_RUN,
+      plan: { ...SAMPLE_RUN.plan, summary: mention, steps: [mention], risk_reason: mention },
+      verdict: {
+        ...SAMPLE_RUN.verdict,
+        summary: mention,
+        checks: [{ name: mention, result: "pass", detail: mention }],
+      },
+    } as Run;
+
+    const body = cfg().emit("pr-body", run, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
+
+    expect(body.split(defused)).toHaveLength(7);
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+
+  test("a gate reason's mention stays defused where Markdown escaping would unwrap its code", () => {
+    const body = cfg().emit("gate-wait", SAMPLE_RUN, {
+      name: "review",
+      prompt: "ok?",
+      reason: "see `@alice`",
+      threadUrl: null,
+    });
+
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+
+  describe("keeps what is not a mention", () => {
+    const render = (text: string) => cfg().emit("escalated", SAMPLE_RUN, { reason: text });
+
+    test("an email address", () => {
+      expect(render("write to dev@example.com")).toContain("write to dev@example.com");
+      expect(render("write to dev&#64;example.com")).toContain("write to dev&#64;example.com");
+    });
+
+    test("an @ that no login follows", () => {
+      expect(render("a lone @ and @-dash and trailing @")).toContain("a lone @ and @-dash and trailing @");
+    });
+
+    test("defuses a mention in plain text, at the start and after punctuation", () => {
+      const body = render("@alice, (@bob) and @acme/security");
+
+      expect(body).toContain("@‍alice, (@‍bob) and @‍acme/security");
+    });
+  });
+
+  describe("defuses a mention wherever Markdown puts it", () => {
+    const render = (text: string) => cfg().emit("escalated", SAMPLE_RUN, { reason: text });
+
+    test.each([
+      ["an inline code span", "run `bun add @scope/pkg` now"],
+      ["a fenced code block", "before\n```ts\nimport x from '@scope/pkg';\n```\nafter"],
+      ["emphasis", "_@alice_ and __@acme/security__ and *@bob*"],
+      ["an unbalanced fence in a line", "hello ``` @alice"],
+      ["an unbalanced tilde fence in a line", "hello ~~~ @alice"],
+      ["a fence closed by a longer fence", "```\nx\n``````\n@alice"],
+      ["a backtick in a fence's info string", "```a`b\n@alice"],
+      ["an escaped backtick", "\\` @alice \\`"],
+      ["a code span that a heading interrupts", "`start\n# @alice\n`"],
+      ["a code span that a quote interrupts", "`start\n> @alice\n`"],
+      ["a code span that a list interrupts", "`start\n- @alice\n`"],
+      ["a backslash", String.raw`\@alice`],
+      ["a decimal reference", "&#64;alice"],
+      ["a padded decimal reference", "&#0064;alice"],
+      ["a hexadecimal reference", "&#x40;alice and &#X40;bob"],
+      ["a named reference", "&commat;alice"],
+      ["a reference to the login", "@&#97;lice"],
+    ])("in %s", (_name, text) => {
+      const body = render(text);
+
+      expect(body).not.toMatch(/(?<![A-Za-z0-9])(?:@|&#0*64;|&#x0*40;|&commat;)(?=[A-Za-z0-9&])/i);
+      expect(body.match(/@|&#x?0*(?:64|40);|&commat;/gi)?.length ?? 0).toBe(
+        body.match(/(?:@|&#x?0*(?:64|40);|&commat;)\u200d/gi)?.length ?? 0,
+      );
+    });
+  });
+
+  describe("in a pull request body or a comment", () => {
+    const pr = (fields: Record<string, unknown>, data: Record<string, unknown> = {}) =>
+      cfg().emit(
+        "pr-body",
+        { ...SAMPLE_RUN, ...fields },
+        {
+          evidenceBranch: null,
+          evidenceNames: [],
+          testOutput: "",
+          lapses: [],
+          ...data,
+        },
+      );
+    const live = /(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/;
+
+    test("a lapse's reason", () => {
+      const body = pr(
+        {},
+        { lapses: [{ stake: "no-secrets", violation_count: 1, reason: "see @judy and `@acme/sec`" }] },
+      );
+
+      expect(body).toContain("see @‍judy and `@‍acme/sec`");
+      expect(body).not.toMatch(live);
+    });
+
+    test("a check's name and detail, cut before they are defused", () => {
+      const detail = `${"x".repeat(197)} @grace`;
+      const body = pr({
+        verdict: { ...SAMPLE_RUN.verdict, checks: [{ name: "`a | @frank`", result: "pass", detail }] },
+      });
+
+      expect(body).toContain("| `a \\| @‍frank` | pass |");
+      expect(body).not.toMatch(live);
+      expect(body).toContain(`${"x".repeat(197)} @‍g |`);
+    });
+
+    test("test output that closes its fence", () => {
+      const body = pr({}, { testOutput: "ok\n```\n@ivan\n```\n" });
+
+      expect(body).not.toMatch(live);
+      expect(body).toContain("````\nok\n```\n@‍ivan\n```\n\n````");
+    });
+
+    test("an evidence file name that closes its link label", () => {
+      const body = pr({}, { evidenceBranch: "b", evidenceNames: ["a] @heidi [b.txt", "@x@y.png"] });
+
+      expect(body).not.toMatch(live);
+      expect(body).toContain(String.raw`[a\] @‍heidi \[b.txt](https://github.com/`);
+      expect(body).toContain("blob/b/a%5D%20%40heidi%20%5Bb.txt)");
+    });
+
+    test("a verification command that closes its code span", () => {
+      const body = cfg().emit("deliverable", SAMPLE_RUN, { deliverable: "d", verification: { run: "echo ` @kate `" } });
+
+      expect(body).not.toMatch(live);
+      expect(body).toContain("`` echo ` @‍kate ` ``");
+    });
+
+    test("an operator's note and a pull request's link", () => {
+      expect(cfg().emit("operator-retry", SAMPLE_RUN, { note: "ask @alice" })).toContain("ask @‍alice");
+    });
+  });
+
+  test("leaves the prompts for the workers as they are", () => {
+    const out = cfg().emit("foreman-reply-prompt", SAMPLE_RUN, { workerPrompt: "Ask @alice.", question: false });
+
+    expect(out).toContain("Ask @alice.");
+    expect(out).not.toContain("\u200d");
+  });
+});
