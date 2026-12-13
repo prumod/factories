@@ -346,6 +346,13 @@ Check the result.
   expect(factory.scorers.get("second")?.front).toMatchObject({ model: "specialist", runner: "linux" });
 });
 
+test.each([0, 11, 1.5, "2"])("rejects an invalid Stage rework_limit of %j", (limit) => {
+  const root = flatOfs((definition: Dict) => {
+    definition.blueprint.stages.implement.rework_limit = limit;
+  });
+  rejects(root, /blueprint\/stages\/implement\/rework_limit/);
+});
+
 test("allows x- keys alongside validated plain extensions", () => {
   const root = flatOfs((definition: Dict) => {
     definition["x-integration"] = { external: true };
