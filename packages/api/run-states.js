@@ -57,72 +57,38 @@ export const isAttentionState = (state) => ATTENTION_STATES.includes(state);
  * or Historical (an unrecognized state).
  */
 export function describeRunState(state) {
-  if (state === QUEUED_STATE) {
-    return {
-      lifecycle: "Queued",
-      stoppable: true,
-      resumable: false,
-      terminal: false,
-      permanentTerminal: false,
-      wait: false,
-      needsOperator: false,
-    };
-  }
-  if (isPermanentTerminalState(state)) {
-    return {
-      lifecycle: "PermanentTerminal",
-      stoppable: false,
-      resumable: false,
-      terminal: true,
-      permanentTerminal: true,
-      wait: false,
-      needsOperator: false,
-    };
-  }
-  if (isResumableState(state)) {
-    const escalated = state === "ESCALATED";
-    return {
-      lifecycle: "Resumable",
-      stoppable: false,
-      resumable: true,
-      terminal: escalated,
-      permanentTerminal: false,
-      wait: false,
-      needsOperator: escalated,
-    };
-  }
-  if (isWaitState(state)) {
-    return {
-      lifecycle: "Wait",
-      stoppable: true,
-      resumable: false,
-      terminal: false,
-      permanentTerminal: false,
-      wait: true,
-      needsOperator: true,
-    };
-  }
-  if (looksLikeStepState(state)) {
-    return {
-      lifecycle: "Active",
-      stoppable: true,
-      resumable: false,
-      terminal: false,
-      permanentTerminal: false,
-      wait: false,
-      needsOperator: false,
-    };
-  }
-  return {
-    lifecycle: "Historical",
-    stoppable: false,
-    resumable: false,
-    terminal: false,
-    permanentTerminal: false,
-    wait: false,
-    needsOperator: false,
-  };
+  const lifecycle = lifecycleOf(state);
+  // ESCALATED is resumable and also an end the operator must act on.
+  const escalated = state === "ESCALATED";
+  return { lifecycle, ...LIFECYCLE_FLAGS[lifecycle], ...(escalated ? { terminal: true, needsOperator: true } : {}) };
 }
+
+const NO_FLAGS = {
+  stoppable: false,
+  resumable: false,
+  terminal: false,
+  permanentTerminal: false,
+  wait: false,
+  needsOperator: false,
+};
+
+/** What each lifecycle allows and means: Stop, Continue, an end, a permanent end, a wait, an operator's action. */
+const LIFECYCLE_FLAGS = {
+  Queued: { ...NO_FLAGS, stoppable: true },
+  PermanentTerminal: { ...NO_FLAGS, terminal: true, permanentTerminal: true },
+  Resumable: { ...NO_FLAGS, resumable: true },
+  Wait: { ...NO_FLAGS, stoppable: true, wait: true, needsOperator: true },
+  Active: { ...NO_FLAGS, stoppable: true },
+  Historical: NO_FLAGS,
+};
+
+const lifecycleOf = (state) => {
+  if (state === QUEUED_STATE) return "Queued";
+  if (isPermanentTerminalState(state)) return "PermanentTerminal";
+  if (isResumableState(state)) return "Resumable";
+  if (isWaitState(state)) return "Wait";
+  return looksLikeStepState(state) ? "Active" : "Historical";
+};
 
 /** Whether Stop is allowed in this run state (without consulting a blueprint). */
 export const canStopRunState = (state) => describeRunState(state).stoppable;

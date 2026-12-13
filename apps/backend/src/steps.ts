@@ -12,7 +12,7 @@ import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./bl
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
 import { now } from "./db.js";
-import type { Run, StakeAttachment, StakeGrade, Step, StepEnd } from "./db.js";
+import type { Run, RunState, StakeAttachment, StakeGrade, Step, StepEnd } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import type { Workspace } from "./gitops.js";
 import { headBindingViolations, tamperViolations } from "./guardrails.js";
@@ -44,9 +44,10 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
-import { waitReplyOf, waitStateOf } from "./waits.js";
+import { isWaitReplyReason, waitReplyOf, waitStateOf } from "./waits.js";
 import {
   completedStageStep,
+  readSessionTranscript,
   readStageOutputs,
   recordChildRun,
   scopeOutputInstructions,
@@ -62,7 +63,7 @@ const log = getLogger("factory.steps");
 type Dict = Record<string, any>;
 
 /** Python's str() of a value that may be None. */
-function py(v: unknown): string {
+function pythonStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
@@ -865,12 +866,37 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   return verdict;
 }
 
-/** The redacted transcript of the implement stage's step that produced the run's head. */
-function implementTranscript(steps: Array<Step>): string {
-  const implement = steps.filter((s) => s.role === "coder" && s.status === "succeeded").at(-1);
-  const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
-  if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no implement transcript");
-  return readFileSync(path, "utf8");
+/**
+ * The redacted transcript of the coder's work on the run's head: the coder Steps of the attempt that produced it. A Gate or
+ * a Question ends a Step and the reply resumes the Stage in a new Step, so the attempt is the final succeeded coder Step and
+ * the Steps before it that asked and were answered: in the same Stage, which the run resumed from its wait by a reply and
+ * not by a Rewind, Rerun or Continue. The run's state history says how each wait ended. Any other earlier Step belongs to an
+ * earlier attempt.
+ */
+async function implementTranscript(run: Run, steps: Array<Step>, states: Array<RunState>): Promise<string> {
+  const coders = steps
+    .filter((step) => step.role === "coder" && step.status === "succeeded")
+    .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
+  // The history ends at the run's current state_seq.
+  const stateAt = (seq: number): RunState | undefined => states[states.length - 1 - (run.state_seq - seq)];
+  const answeredBy = (asking: Step, resumed: Step): boolean =>
+    asking.state === resumed.state &&
+    resumed.state_seq === asking.state_seq + 2 &&
+    stateAt(asking.state_seq + 1)?.state === waitStateOf(asking.outcome) &&
+    isWaitReplyReason(stateAt(resumed.state_seq)?.reason ?? null);
+  const attemptEndingAt = (final: Step, earlier: Array<Step>): Array<Step> => {
+    const asking = earlier.at(-1);
+    return asking !== undefined && answeredBy(asking, final)
+      ? [...attemptEndingAt(asking, earlier.slice(0, -1)), final]
+      : [final];
+  };
+  const final = coders.at(-1);
+  const attempt = final === undefined ? [] : attemptEndingAt(final, coders.slice(0, -1));
+  const hasTranscript = (step: Step) =>
+    (step.transcripts ?? []).some((path) => path.endsWith(".jsonl") && isFile(path));
+  if (attempt.length === 0 || !attempt.every(hasTranscript))
+    throw new StepFailure("GRADE: the run has no implement transcript");
+  return readSessionTranscript(attempt);
 }
 
 /** What the factory saw when it ran a stake's command check. */
@@ -924,7 +950,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
   await ws.checkout(head);
   const base = await ws.mergeBase(head);
   const diff = ctx.redactor.text(await ws.diff(base, head));
-  const transcript = implementTranscript(await ctx.db.stepsForRun(run.id));
+  const transcript = await implementTranscript(run, await ctx.db.stepsForRun(run.id), await ctx.db.states(run.id));
   const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
   const commands = new Map<string, StakeCommand>();
   const result = await AgentSandbox.use(ctx, run, step, async (sb) => {
@@ -994,7 +1020,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     return {
       invalidated: true,
       remote_sha: remote,
-      reason: `verdict is for ${py(v.commit_sha)}, branch head is ${py(remote)}`,
+      reason: `verdict is for ${pythonStr(v.commit_sha)}, branch head is ${pythonStr(remote)}`,
     };
   }
   await ensureCurrent(ctx, step);

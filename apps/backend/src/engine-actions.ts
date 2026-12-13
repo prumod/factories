@@ -17,6 +17,7 @@ import type { RunAction } from "@factory/api/run-states";
 
 import { operatorComment } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
+import { GRADE_STATE } from "./blueprint.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now } from "./db.js";
 import type { Run, RunFields, RunState } from "./db.js";
@@ -25,7 +26,7 @@ import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
 import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
-import { spentSnapshot } from "./waits.js";
+import { spentSnapshot, waitReplyReason } from "./waits.js";
 
 const log = getLogger("factory.engine");
 
@@ -263,6 +264,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
   }
 
   /**
+   * The state an operator's Continue or Rerun moves `run` into. A move out of OPEN_PR drops the grades: a run that returns to
+   * OPEN_PR with unaided attachments ungraded would open its PR without the lapses and schedule none of the stakes, so it
+   * goes through GRADE again.
+   */
+  async function gradedBeforePr(run: Run, target: string): Promise<string> {
+    if (target !== "OPEN_PR") return target;
+    const ungraded = (await db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided" && a.grade === null);
+    return ungraded ? GRADE_STATE : target;
+  }
+
+  /**
    * The move of an operator's rewind or rerun. With `revert` and a branch, the push broker resets the factory/
    * branch to the step's baseline, pushes, and makes the move; the pushed sha becomes head_sha. Without a branch
    * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
@@ -340,7 +352,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
       // The operator may paste a secret: what the run stores, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(answer);
-      return replyToWait(run, "answer", text, `the operator answered: ${text}`);
+      return replyToWait(run, "answer", text, waitReplyReason("answered", text));
     },
 
     async retryRun(runId, note) {
@@ -373,7 +385,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       assertStateSeq(run, "reply", stateSeq);
       if (reply.trim() === "") throw new RunActionError("invalid", "the reply is empty");
       const text = ctx.redactor.text(reply);
-      return replyToWait(run, "reply", text, `the operator replied: ${text}`);
+      return replyToWait(run, "reply", text, waitReplyReason("replied", text));
     },
 
     async stopRun(runId, stateSeq) {
@@ -411,9 +423,14 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
           `cannot continue run ${runId}: ${run.resume_state} is no longer available`,
         );
       }
-      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
-        resume_state: null,
-      });
+      const resumed = await moveForOperator(
+        run,
+        "continue",
+        await gradedBeforePr(run, run.resume_state),
+        "resumed by operator",
+        null,
+        { resume_state: null },
+      );
       return { run: resumed };
     },
 
@@ -483,7 +500,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     async rerunRun(runId, step, stateSeq, revert = false) {
       const { run, states, target } = await loadReachedStep(runId, step, stateSeq, "rerun");
       const rerun = await operatorMove(run, states, "rerun", target, revert, {
-        state: target,
+        state: await gradedBeforePr(run, target),
         reason: `rerun from ${step} by operator`,
         fields: { resume_state: null, fix_attempts: 0, wait_snapshot_id: null },
       });

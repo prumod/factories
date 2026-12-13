@@ -23,12 +23,12 @@ import type {
   TryToolCalls,
   WorkspaceEvent,
 } from "@factory/api";
-import { describeRunState, isTerminalState } from "@factory/api/run-states";
+import { describeRunState, isTerminalState, looksLikeStepState } from "@factory/api/run-states";
 
 import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
+import { isStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";

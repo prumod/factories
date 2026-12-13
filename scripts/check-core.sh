@@ -54,12 +54,22 @@ for (const d of defs) {
   vals.add(f.name);
   vals.add(f.alias);
   vals.add((f.workerDefaults || {}).model);
+  vals.add(((f.workerDefaults || {}).harness || {}).model);
+  vals.add((f.scorerDefaults || {}).model);
   for (const r of f.repositories || []) for (const v of [r.owner, r.name, `${r.owner}/${r.name}`]) vals.add(v);
-  for (const p of files(d, "workers", "worker.md")) vals.add(front(p).model);
+  for (const p of files(d, "workers", "worker.md")) {
+    vals.add(front(p).model);
+    vals.add((front(p).harness || {}).model);
+  }
+  for (const p of files(d, "scorers", "scorer.md")) vals.add(front(p).model);
   for (const p of files(d, "automations", "automation.md")) {
+    vals.add(front(p).model);
+    vals.add((front(p).harness || {}).model);
     for (const t of front(p).triggers || []) {
       const flt = t.filter || {};
-      for (const v of [...(flt.repos || []), ...(flt.assignees || []), ...(flt.labels || [])]) vals.add(v);
+      // A filter value is a list, or (0.1) an object of lists: { in, not_in }.
+      const listed = (v) => (Array.isArray(v) ? v : [...((v || {}).in || []), ...((v || {}).not_in || [])]);
+      for (const v of ["repos", "assignees", "labels", "authors"].flatMap((k) => listed(flt[k]))) vals.add(v);
     }
   }
   for (const p of files(d, "runners").filter((x) => x.endsWith(".yaml"))) {
