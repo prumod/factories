@@ -116,9 +116,16 @@ describe("check-core.sh", () => {
     expect(r.status).toBe(0);
   });
 
-  test("reads the 0.1 fields: harness and scorer models, and { in, not_in } filters", () => {
+  test("reads the 0.1 fields: worker, automation and scorer models, and { in, not_in } filters", () => {
     const definition = tmpPath();
     mkdirSync(join(definition, "automations", "intake"), { recursive: true });
+    mkdirSync(join(definition, "workers", "coder"), { recursive: true });
+    mkdirSync(join(definition, "scorers", "judge"), { recursive: true });
+    writeFileSync(
+      join(definition, "workers", "coder", "worker.md"),
+      ["---", "model: worker-model-acme", "harness:", "  model: worker-harness-model-acme", "---", ""].join("\n"),
+    );
+    writeFileSync(join(definition, "scorers", "judge", "scorer.md"), "---\nmodel: scorer-file-model-acme\n---\n");
     writeFileSync(
       join(definition, "factory.yaml"),
       [
@@ -137,6 +144,9 @@ describe("check-core.sh", () => {
       join(definition, "automations", "intake", "automation.md"),
       [
         "---",
+        "model: automation-model-acme",
+        "harness:",
+        "  model: automation-harness-model-acme",
         "triggers:",
         "  - filter:",
         "      labels:",
@@ -148,7 +158,18 @@ describe("check-core.sh", () => {
         "",
       ].join("\n"),
     );
-    const literals = ["harness-model-acme", "scorer-model-acme", "label-in-acme", "label-out-acme", "author-acme"];
+    const literals = [
+      "harness-model-acme",
+      "scorer-model-acme",
+      "worker-model-acme",
+      "worker-harness-model-acme",
+      "automation-model-acme",
+      "automation-harness-model-acme",
+      "scorer-file-model-acme",
+      "label-in-acme",
+      "label-out-acme",
+      "author-acme",
+    ];
     plant("planted.ts", `${literals.map((l, i) => `export const v${i} = "${l}";`).join("\n")}\n`);
     const r = check(definition);
     expect(r.stderr).not.toContain("TypeError");

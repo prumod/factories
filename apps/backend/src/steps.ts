@@ -12,7 +12,7 @@ import { assignmentFor, isTransitionRole, SCOPE_START_ROLE, stageOf } from "./bl
 import type { StageAssignment } from "./blueprint.js";
 import type { StepCtx } from "./ctx.js";
 import { now } from "./db.js";
-import type { Run, StakeAttachment, StakeGrade, Step, StepEnd } from "./db.js";
+import type { Run, RunState, StakeAttachment, StakeGrade, Step, StepEnd } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import type { Workspace } from "./gitops.js";
 import { headBindingViolations, tamperViolations } from "./guardrails.js";
@@ -44,7 +44,7 @@ import { redactStakeCheck, stakeContentHash } from "./stakes.js";
 import * as tamper from "./tamper.js";
 import type { EnforcedRule, Lapse, StageContext, Verification } from "./templates.js";
 import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
-import { waitReplyOf, waitStateOf } from "./waits.js";
+import { isWaitReplyReason, waitReplyOf, waitStateOf } from "./waits.js";
 import {
   completedStageStep,
   readSessionTranscript,
@@ -869,15 +869,29 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
 /**
  * The redacted transcript of the coder's work on the run's head: the coder Steps of the attempt that produced it. A Gate or
  * a Question ends a Step and the reply resumes the Stage in a new Step, so the attempt is the final succeeded coder Step and
- * the Steps before it that ended in a wait. An earlier Step that ended in a Stage result belongs to an earlier attempt.
+ * the Steps before it that asked and were answered: in the same Stage, which the run resumed from its wait by a reply and
+ * not by a Rewind, Rerun or Continue. The run's state history says how each wait ended. Any other earlier Step belongs to an
+ * earlier attempt.
  */
-async function implementTranscript(steps: Array<Step>): Promise<string> {
-  const coders = steps.filter((step) => step.role === "coder" && step.status === "succeeded");
-  const asked = coders.slice(0, -1);
-  const attempt = [
-    ...asked.slice(asked.findLastIndex((step) => waitStateOf(step.outcome) === null) + 1),
-    ...coders.slice(-1),
-  ];
+async function implementTranscript(run: Run, steps: Array<Step>, states: Array<RunState>): Promise<string> {
+  const coders = steps
+    .filter((step) => step.role === "coder" && step.status === "succeeded")
+    .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
+  // The history ends at the run's current state_seq.
+  const stateAt = (seq: number): RunState | undefined => states[states.length - 1 - (run.state_seq - seq)];
+  const answeredBy = (asking: Step, resumed: Step): boolean =>
+    asking.state === resumed.state &&
+    resumed.state_seq === asking.state_seq + 2 &&
+    stateAt(asking.state_seq + 1)?.state === waitStateOf(asking.outcome) &&
+    isWaitReplyReason(stateAt(resumed.state_seq)?.reason ?? null);
+  const attemptEndingAt = (final: Step, earlier: Array<Step>): Array<Step> => {
+    const asking = earlier.at(-1);
+    return asking !== undefined && answeredBy(asking, final)
+      ? [...attemptEndingAt(asking, earlier.slice(0, -1)), final]
+      : [final];
+  };
+  const final = coders.at(-1);
+  const attempt = final === undefined ? [] : attemptEndingAt(final, coders.slice(0, -1));
   const hasTranscript = (step: Step) =>
     (step.transcripts ?? []).some((path) => path.endsWith(".jsonl") && isFile(path));
   if (attempt.length === 0 || !attempt.every(hasTranscript))
@@ -936,7 +950,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
   await ws.checkout(head);
   const base = await ws.mergeBase(head);
   const diff = ctx.redactor.text(await ws.diff(base, head));
-  const transcript = await implementTranscript(await ctx.db.stepsForRun(run.id));
+  const transcript = await implementTranscript(run, await ctx.db.stepsForRun(run.id), await ctx.db.states(run.id));
   const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
   const commands = new Map<string, StakeCommand>();
   const result = await AgentSandbox.use(ctx, run, step, async (sb) => {

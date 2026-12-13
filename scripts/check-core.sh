@@ -61,7 +61,10 @@ for (const d of defs) {
     vals.add(front(p).model);
     vals.add((front(p).harness || {}).model);
   }
+  for (const p of files(d, "scorers", "scorer.md")) vals.add(front(p).model);
   for (const p of files(d, "automations", "automation.md")) {
+    vals.add(front(p).model);
+    vals.add((front(p).harness || {}).model);
     for (const t of front(p).triggers || []) {
       const flt = t.filter || {};
       // A filter value is a list, or (0.1) an object of lists: { in, not_in }.

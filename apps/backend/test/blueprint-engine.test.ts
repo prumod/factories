@@ -3797,19 +3797,43 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
     },
   );
 
-  dbTest.each(["Stop", "Escalate"])(
-    "%s from OPEN_PR and Continue grade the unaided attachments again, so their grades reach the PR and the schedule",
-    async (action) => {
+  dbTest.each([
+    ["Stop", "Continue"],
+    ["Stop", "Rerun OPEN_PR"],
+    ["Escalate", "Continue"],
+    ["Escalate", "Rerun OPEN_PR"],
+  ])(
+    "%s from OPEN_PR and %s grade the unaided attachments again, so their lapses reach the PR and their schedule moves",
+    async (action, resume) => {
       const o = outside(withStake());
+      o.results.grade = () => ({
+        skill: "grade",
+        grades: [
+          {
+            stake: "no-any",
+            grade: "again",
+            violation_count: 1,
+            cited_lines: [{ path: "src/index.js", line: 1 }],
+            reason: "the change used the any type",
+          },
+        ],
+      });
       const { db } = await freshDb();
       const eng = factory(db, o);
       await cycle(eng);
       await attachUnaided(db, o);
+      // The stake is in review, due for recall, with no lapse yet.
+      const seeded = (await db.runForIssue(`${o.gh.repo}#${ISSUE}`))!;
+      await db.q(
+        "INSERT INTO stake_schedules (factory, stake, phase, gap_days, ease_percent, due_at) VALUES ($1, 'no-any', 'review', 5, 250, now())",
+        seeded.factory,
+      );
       const atPr = await untilState(eng, db, o, "OPEN_PR");
       if (action === "Stop") await eng.stopRun(atPr.id, atPr.state_seq);
       else await eng.escalate(atPr, "The PR step was interrupted");
       const paused = (await db.getRun(atPr.id))!;
-      await eng.continueRun(paused.id, paused.state_seq);
+      if (resume === "Continue") await eng.continueRun(paused.id, paused.state_seq);
+      else await eng.rerunRun(paused.id, "OPEN_PR", paused.state_seq);
       const run = await runToEnd(eng, db, o);
       // state verification
       expect(await history(db, run)).toEqual([
@@ -3825,7 +3849,14 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
         "OPEN_PR",
         "DONE",
       ]);
-      expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
+      expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "again" }]);
+      expect(await db.q("SELECT stakes_scheduled_at FROM runs WHERE id = $1", run.id)).toMatchObject([
+        { stakes_scheduled_at: expect.any(Date) },
+      ]);
+      expect(await db.stakeSchedules(run.factory)).toMatchObject([{ stake: "no-any", phase: "relearning", lapses: 1 }]);
+      expect(o.gh.pulls).toHaveLength(1);
+      expect(o.gh.pulls[0]!.body).toContain("## Stake lapses");
+      expect(o.gh.pulls[0]!.body).toContain("- `no-any` (1 violation): the change used the any type");
     },
   );
 

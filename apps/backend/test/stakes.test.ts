@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
 import { PgDb } from "../src/db.js";
 import { build } from "../src/records.js";
+import { waitReplyReason } from "../src/waits.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
 import { read, ROOT, tmpPath, write } from "./helpers.js";
@@ -160,9 +161,9 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     },
   );
 
-  storeTest(
-    "the grader gets every coder turn of the attempt that made the head: the turns before a wait and the turns after it, not an earlier attempt",
-    async () => {
+  describe("the grader's transcript of a Stage that asked", () => {
+    /** The run asked in `implement` and a move with `reason` resumed it; the transcript the grader got. */
+    const transcriptAfter = async (reason: string) => {
       const s = await start({ "no-any.md": NEW_STAKE });
       await s.unaided("run-1", "no-any");
       const db = s.w.ctx.db;
@@ -179,7 +180,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       await s.fixAttempt("run-1");
       await coderStep({ skill: "gate", gate: "check-in", outputs: {} }, "before the wait");
       await db.move("run-1", "AWAIT_GATE", "the coder asked");
-      await db.move("run-1", "implement", "the operator replied");
+      await db.move("run-1", "implement", reason);
       await implemented(s, "run-1");
 
       let seen = "";
@@ -188,12 +189,29 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
         return graderSays(good("no-any"))();
       };
       await grade(s, "run-1");
+      return seen;
+    };
 
-      expect(seen).toContain("before the wait");
-      expect(seen.indexOf("before the wait")).toBeLessThan(seen.indexOf("[REDACTED]"));
-      expect(seen).not.toContain("earlier attempt");
-    },
-  );
+    storeTest(
+      "a Stage the operator's reply resumed gives every coder turn of the attempt that made the head: the turns before the wait and after it, not an earlier attempt",
+      async () => {
+        const seen = await transcriptAfter(waitReplyReason("replied", "go on"));
+        expect(seen).toContain("before the wait");
+        expect(seen.indexOf("before the wait")).toBeLessThan(seen.indexOf("[REDACTED]"));
+        expect(seen).not.toContain("earlier attempt");
+      },
+    );
+
+    storeTest.each(["rerun from implement by operator", "resumed by operator"])(
+      "a Stage that asked and then ran again by a move that was no reply (%s) leaves the abandoned turns out",
+      async (reason) => {
+        const seen = await transcriptAfter(reason);
+        expect(seen).not.toContain("before the wait");
+        expect(seen).not.toContain("earlier attempt");
+        expect(seen).toContain("[REDACTED]");
+      },
+    );
+  });
 
   storeTest("a passing command check keeps the grader's effort grade", async () => {
     const s = await start({
