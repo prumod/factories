@@ -244,6 +244,7 @@ export class Engine<C extends Ctx = Ctx> {
           provider: step.provider,
           state: step.state,
           stateSeq: step.state_seq,
+          isFollowUp: Boolean(step.follow_up_id),
           sandboxId: step.sandbox_id,
           reattaches: step.reattaches.length,
           agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
@@ -372,8 +373,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Whether a step that still runs needs this sandbox: its run is at the step's state and state_seq, not reverting, in a
-   * state that runs steps, and the step is running and holds the sandbox. A running step with no sandbox id yet is in
+   * Whether a running step still holds this sandbox at the same run state and state_seq, with no pending Revert.
+   * Follow-ups and conditional start Transitions can run outside Stage states. A running step with no sandbox id is in
    * AgentSandbox.enter()'s creation window (the sandbox exists, the step has not recorded it), so that sandbox counts as
    * live and the sweep must not delete it mid-creation. If the run moved on in that window, enter() deletes the sandbox
    * itself; if the step ends without recording it, the next sweep finds the step no longer running and deletes it.
@@ -383,7 +384,7 @@ export class Engine<C extends Ctx = Ctx> {
     const stepId = sb.metadata?.["factory-step"];
     if (!runId || !stepId) return false;
     const run = await this.db.getRun(runId);
-    if (!run || run.revert_pending || !isStepState(this.ctx.cfg, run.state)) return false;
+    if (!run || run.revert_pending) return false;
     const step = await this.db.getStep(stepId);
     if (
       !step ||
@@ -393,7 +394,14 @@ export class Engine<C extends Ctx = Ctx> {
       step.status !== "running"
     )
       return false;
-    return step.sandbox_id === null || step.sandbox_id === sb.id;
+    if (step.sandbox_id !== null && step.sandbox_id !== sb.id) return false;
+    return (
+      isStepState(this.ctx.cfg, run.state) ||
+      Boolean(step.follow_up_id) ||
+      (run.state === QUEUED_STATE &&
+        step.role === RECORD_ROLE.transition &&
+        this.ctx.cfg.startTransitions(run.automation) !== undefined)
+    );
   }
 
   /** Run a claimed step in the background (engine.py start_step_thread). */
