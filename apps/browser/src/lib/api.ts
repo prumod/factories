@@ -6,13 +6,11 @@ import type {
   WorkerList,
   AnswerRunRequest,
   ApiError,
-  ApproveRunRequest,
   AutomationList,
   CancelRunRequest,
   ConnectStarted,
   ContinueRunRequest,
   CurrentUser,
-  DeclineRunRequest,
   DefinitionFileContent,
   DefinitionList,
   FactoryList,
@@ -21,12 +19,10 @@ import type {
   RegisterRepositoryRequest,
   RepositoryList,
   ReplyRunRequest,
-  RequestChangesRunRequest,
   RerunRunRequest,
   RestartRunRequest,
   RetryRunRequest,
   RewindRunRequest,
-  RouteRunRequest,
   RunActionResult,
   RunDetail,
   RunList,
@@ -174,10 +170,10 @@ export type RunActionResponse =
   | { ok: false; status: 400 | 404 | 409; error: string };
 
 /** Operator actions available from a Run Thread. */
-export type RunThreadAction = RunAction | "route" | "reply";
+export type RunThreadAction = RunAction;
 
 /**
- * Run an action with its body (answer: AnswerRunRequest, approve: ApproveRunRequest, request-changes: RequestChangesRunRequest, retry: RetryRunRequest);
+ * Run an action with its body;
  * throws on anything but its outcome or a refusal (no session, a server error).
  *
  * @param thread the Run Thread the action comes from; the backend then acts only on that thread's own run.
@@ -185,15 +181,7 @@ export type RunThreadAction = RunAction | "route" | "reply";
 export async function runAction(
   id: string,
   action: RunThreadAction,
-  body: Partial<
-    AnswerRunRequest &
-      ApproveRunRequest &
-      DeclineRunRequest &
-      RequestChangesRunRequest &
-      RetryRunRequest &
-      RouteRunRequest &
-      ReplyRunRequest
-  > = {},
+  body: Partial<AnswerRunRequest & RetryRunRequest & ReplyRunRequest> = {},
   thread?: { factory: string; threadId: string },
 ): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";

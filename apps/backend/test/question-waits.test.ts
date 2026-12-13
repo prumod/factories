@@ -14,34 +14,36 @@ const { dbTest, freshDb } = usePostgres("question-waits.test.ts");
 
 /** A value the definition's redaction policy (helpers.ts REDACTION) masks. */
 const SECRET = "sk-ant-abcdefghijklmnop";
-const PLAN_BACK_TO_SPEC = {
+const PLAN = {
   skill: "plan",
   summary: "Rework",
   steps: ["write it"],
   files: ["src/index.js"],
   tests: ["test/index.test.js"],
   risk: "low",
-  route: "spec",
 };
+const SEND_BACK = { skill: "transition", route: "spec", reason: "The plan needs rework" };
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
 
 describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
-    "an answer after which the Worker routes work back to its Stage, at that Stage's Rework limit, escalates and deletes the snapshot once",
+    "an answer after which the Foreman sends work back to its Stage, at that Stage's Rework limit, escalates and deletes the snapshot once",
     async () => {
       // state verification
       const { db } = await freshDb();
       const w = await startWaits(db, "spec");
       // The first send-back spends the spec Stage's Rework limit of 1.
       await w.startWorker();
-      await w.submit(PLAN_BACK_TO_SPEC);
+      await w.submit(PLAN);
+      await w.submit(SEND_BACK);
       expect((await w.run()).state).toBe("spec");
       await enterWait(w, "AWAIT_ANSWER", QUESTION);
       const snapshot = w.sb.snapshots[0]!.snapshot;
       await w.actions.answerRun(w.runId, "v1", (await w.run()).state_seq);
       await w.engine.tick();
 
-      await w.submit(PLAN_BACK_TO_SPEC);
+      await w.submit(PLAN);
+      await w.submit(SEND_BACK);
 
       const run = await w.run();
       expect(run.state).toBe("ESCALATED");
@@ -52,7 +54,7 @@ describe("Questions (AWAIT_ANSWER)", () => {
   );
 
   dbTest(
-    "an answer adds nothing to the Stage's Rework count: the Worker's route back after it counts once, and the next one escalates",
+    "an answer adds nothing to the Stage's Rework count: the Foreman's Transition back after it counts once, and the next one escalates",
     async () => {
       // state verification
       const { db } = await freshDb();
@@ -62,13 +64,15 @@ describe("Questions (AWAIT_ANSWER)", () => {
       await w.actions.answerRun(w.runId, "v1", (await w.run()).state_seq);
       expect(await db.reworkCount(w.runId, "spec")).toBe(0);
       await w.engine.tick();
-      await w.submit(PLAN_BACK_TO_SPEC);
+      await w.submit(PLAN);
+      await w.submit(SEND_BACK);
 
       expect((await w.run()).state).toBe("spec");
       expect(await db.reworkCount(w.runId, "spec")).toBe(1);
 
       await w.startWorker();
-      await w.submit(PLAN_BACK_TO_SPEC);
+      await w.submit(PLAN);
+      await w.submit(SEND_BACK);
 
       expect((await w.run()).state).toBe("ESCALATED");
       expect((await w.lastMove()).reason).toContain("reached its rework limit of 1");

@@ -205,14 +205,14 @@ describe("IMPLEMENT and the push broker", () => {
     const w = await world("implement", { plan: PLAN_OK });
     w.results.implement = (c) => {
       writeFileSync(join(c.root, "workspace/repo/src/draft.js"), "module.exports = 'wip';\n");
-      return { skill: "approval", kind: "content", text: "Review draft.js before committing" };
+      return { skill: "question", prompt: "Is draft.js ready to commit?", choices: ["approve", "decline"] };
     };
 
     const waitOut = await doImplement(w.ctx, w.run, stepFor(w));
     expect(waitOut).toEqual({
-      skill: "approval",
-      kind: "content",
-      text: "Review draft.js before committing",
+      skill: "question",
+      prompt: "Is draft.js ready to commit?",
+      choices: ["approve", "decline"],
       snapshot_id: "snap-sb-1-1",
     });
     expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();

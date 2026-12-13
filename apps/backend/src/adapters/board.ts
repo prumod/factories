@@ -12,7 +12,7 @@ import type { Run } from "../db.js";
 import { marker, markerKey, positiveIntFromId } from "./intake.js";
 import type { IntakeAdapter, Ticket, TicketComment } from "./intake.js";
 import type { Notifier } from "./notify.js";
-import type { ThreadReply, ThreadSyncAdapter } from "./thread-sync.js";
+import type { ThreadSyncAdapter } from "./thread-sync.js";
 
 /** Minimal subset of `@vercel/board`'s `Board` handle used by the adapters. */
 export type BoardHandle = Pick<Board, "url" | "post" | "reply" | "thread" | "threads">;
@@ -251,20 +251,5 @@ export class BoardThreadSync implements ThreadSyncAdapter {
     if (view.replies.some((r) => !r.deleted && markerKey(r.text) === key)) return;
     const body = `**Operator ${action}**${text ? `\n\n${text}` : ""}\n\n${marker(key)}`;
     await this.#board.reply(threadId, { text: body, id: key });
-  }
-
-  async pollReplies(run: Run): Promise<Array<ThreadReply>> {
-    const threadId = await this.#findRunThread(run.id);
-    if (!threadId) return [];
-    const view = await this.#board.thread(threadId);
-    const sinceMs = run.waiting_since ? run.waiting_since.getTime() : 0;
-    return view.replies
-      .filter((r) => !r.deleted && markerKey(r.text) === null && Date.parse(r.createdAt) > sinceMs)
-      .map((r) => ({
-        id: r.id,
-        author: formatAuthor(r.by),
-        body: r.text,
-        created_at: r.createdAt,
-      }));
   }
 }

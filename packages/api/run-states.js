@@ -3,10 +3,8 @@
  * the action in any other state; the dashboard's card warns before the operator approves it there.
  */
 export const ACTION_STATES = {
-  answer: ["NEEDS_INFO", "AWAIT_ANSWER"],
-  approve: ["AWAIT_PLAN_APPROVAL", "AWAIT_APPROVAL"],
-  decline: ["AWAIT_APPROVAL"],
-  "request-changes": ["AWAIT_PLAN_APPROVAL"],
+  answer: ["AWAIT_ANSWER"],
+  reply: ["AWAIT_GATE"],
   retry: ["ESCALATED", "REJECTED"],
 };
 
@@ -16,15 +14,8 @@ export const QUEUED_STATE = "RECEIVED";
 /** The core's active phases after the blueprint: a step each, and none of them a stage a route can name. */
 export const CORE_PHASES = ["GRADE", "OPEN_PR"];
 
-/**
- * The fixed states in which a run waits on a person: a Run Thread's messages do not go to the Foreman there. AWAIT_ANSWER
- * AWAIT_APPROVAL, and AWAIT_GATE are mid-Stage waits, with the sandbox snapshotted and released
- * until the person responds (ADR 0002).
- */
-export const FIXED_WAIT_STATES = ["NEEDS_INFO", "AWAIT_PLAN_APPROVAL", "AWAIT_ANSWER", "AWAIT_APPROVAL", "AWAIT_GATE"];
-
-/** The prefix of a blueprint gate's wait state: `gate:` and the gate's Stage ID (apps/backend/src/blueprint.ts gateWaitOf). */
-export const GATE_WAIT_PREFIX = "gate:";
+/** Human waits inside a Stage. The sandbox is snapshotted and released until a reply arrives. */
+export const FIXED_WAIT_STATES = ["AWAIT_ANSWER", "AWAIT_GATE"];
 
 /** States from which Continue may resume a run (when resume_state is non-null). */
 export const RESUMABLE_STATES = ["STOPPED", "ESCALATED"];
@@ -38,19 +29,11 @@ export const TERMINAL_STATES = ["DONE", "REJECTED", "ESCALATED", "CANCELLED"];
 /** Fixed states in which a run needs a person's attention (Run Thread opened on entry). */
 export const ATTENTION_STATES = [...FIXED_WAIT_STATES, "ESCALATED"];
 
-/** One Stage name segment: the names a 0.1 Blueprint may use, and each dot-separated part of a v1alpha2 Stage ID. */
+/** Stage names supported by the runtime. */
 export const STAGE_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
-const STAGE_ID_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
-
-/** Whether a run state is a blueprint gate's `gate:<stage>` wait. */
-export const isGateWait = (state) => state.startsWith(GATE_WAIT_PREFIX);
-
-/** Whether a run state is one of the fixed wait states. */
-export const isFixedWait = (state) => FIXED_WAIT_STATES.includes(state);
-
-/** Whether a run state is a wait state (fixed wait or blueprint gate `gate:<stage>`). */
-export const isWaitState = (state) => isFixedWait(state) || isGateWait(state);
+/** Whether a run waits for a reply inside a Stage. */
+export const isWaitState = (state) => FIXED_WAIT_STATES.includes(state);
 
 /** Whether a run state is a resumable state (STOPPED or ESCALATED). */
 export const isResumableState = (state) => RESUMABLE_STATES.includes(state);
@@ -62,15 +45,16 @@ export const isPermanentTerminalState = (state) => PERMANENT_TERMINAL_STATES.inc
 export const isTerminalState = (state) => TERMINAL_STATES.includes(state);
 
 /** Whether a run state looks like a step state (blueprint leaf stage ID or core phase) without consulting a blueprint. */
-export const looksLikeStepState = (state) => STAGE_ID_PATTERN.test(state) || CORE_PHASES.includes(state);
+export const looksLikeStepState = (state) => STAGE_NAME_PATTERN.test(state) || CORE_PHASES.includes(state);
 
-/** Whether a run state needs a person's attention (fixed waits, blueprint gates, or ESCALATED). */
-export const isAttentionState = (state) => ATTENTION_STATES.includes(state) || isGateWait(state);
+/** Whether a run state needs a person's attention (Gates, Questions or ESCALATED). */
+export const isAttentionState = (state) => ATTENTION_STATES.includes(state);
 
 /**
- * Classify a run state into one of the five lifecycle classes:
- * Queued (RECEIVED), Active (leaf stage, GRADE, OPEN_PR), Wait (fixed waits and gate waits),
- * Resumable (STOPPED, ESCALATED), or PermanentTerminal (DONE, REJECTED, CANCELLED).
+ * Classify a run state by its lifecycle:
+ * Queued (RECEIVED), Active (leaf stage, GRADE, OPEN_PR), Wait (Gates and Questions),
+ * Resumable (STOPPED, ESCALATED), PermanentTerminal (DONE, REJECTED, CANCELLED),
+ * or Historical (an unrecognized state).
  */
 export function describeRunState(state) {
   if (state === QUEUED_STATE) {
@@ -81,8 +65,6 @@ export function describeRunState(state) {
       terminal: false,
       permanentTerminal: false,
       wait: false,
-      fixedWait: false,
-      gateWait: false,
       needsOperator: false,
     };
   }
@@ -94,8 +76,6 @@ export function describeRunState(state) {
       terminal: true,
       permanentTerminal: true,
       wait: false,
-      fixedWait: false,
-      gateWait: false,
       needsOperator: false,
     };
   }
@@ -108,8 +88,6 @@ export function describeRunState(state) {
       terminal: escalated,
       permanentTerminal: false,
       wait: false,
-      fixedWait: false,
-      gateWait: false,
       needsOperator: escalated,
     };
   }
@@ -121,8 +99,6 @@ export function describeRunState(state) {
       terminal: false,
       permanentTerminal: false,
       wait: true,
-      fixedWait: isFixedWait(state),
-      gateWait: isGateWait(state),
       needsOperator: true,
     };
   }
@@ -134,20 +110,16 @@ export function describeRunState(state) {
       terminal: false,
       permanentTerminal: false,
       wait: false,
-      fixedWait: false,
-      gateWait: false,
       needsOperator: false,
     };
   }
   return {
-    lifecycle: "Wait",
+    lifecycle: "Historical",
     stoppable: false,
     resumable: false,
     terminal: false,
     permanentTerminal: false,
-    wait: true,
-    fixedWait: false,
-    gateWait: false,
+    wait: false,
     needsOperator: false,
   };
 }

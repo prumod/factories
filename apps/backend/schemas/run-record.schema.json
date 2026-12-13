@@ -62,35 +62,9 @@
         ],
         "properties": {
           "state": {
-            "anyOf": [
-              {
-                "enum": [
-                  "RECEIVED",
-                  "GRADE",
-                  "OPEN_PR",
-                  "AWAIT_PLAN_APPROVAL",
-                  "NEEDS_INFO",
-                  "AWAIT_ANSWER",
-                  "AWAIT_GATE",
-                  "AWAIT_APPROVAL",
-                  "STOPPED",
-                  "DONE",
-                  "REJECTED",
-                  "ESCALATED",
-                  "CANCELLED"
-                ]
-              },
-              {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
-                "description": "a leaf stage of the blueprint, by its canonical dot-path ID"
-              },
-              {
-                "type": "string",
-                "pattern": "^gate:[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
-                "description": "waiting at a blueprint gate Stage for a person's route choice or reply, by the gate's canonical dot-path ID"
-              }
-            ]
+            "type": "string",
+            "minLength": 1,
+            "description": "State name as recorded at the time of the Move."
           },
           "at": {
             "type": "string"
@@ -123,15 +97,9 @@
         ],
         "properties": {
           "role": {
-            "enum": [
-              "triage",
-              "planner",
-              "coder",
-              "verifier",
-              "grader",
-              "worker",
-              "foreman"
-            ]
+            "type": "string",
+            "minLength": 1,
+            "description": "Role recorded by the Step."
           },
           "model": {
             "type": "string"

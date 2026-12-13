@@ -3,8 +3,6 @@
  * reattach-harness.ts: two engines on one real Postgres, sharing one fake OpenSandbox server whose agent outlives the
  * Orchestrator that called it. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
 
 import { load } from "../src/config.js";
@@ -609,45 +607,6 @@ describe("an Orchestrator restart while a step's agent works", () => {
     }
   });
 
-  dbTest(
-    "a stage its definition now runs on another provider: the step is interrupted, not re-attached to a Claude sandbox",
-    async () => {
-      const world = outside();
-      try {
-        const { url } = await freshDb();
-        const first = orchestrator(url, world);
-        const { run } = await triageRunning(first, world);
-        first.sandboxes.die();
-        const stepId = `${run.id}-s2-t1`;
-        const sandbox = (await first.db.getStep(stepId))!.sandbox_id;
-        // The definition change that restarted the Orchestrator (exit 75): the foreman's Worker now runs on agy.
-        const changed = load(
-          variant((_factory, dir) => {
-            const worker = join(dir, "workers", "foreman", "worker.md");
-            const text = readFileSync(worker, "utf8").replace(
-              "workerRole: FOREMAN",
-              "workerRole: FOREMAN\nprovider: agy",
-            );
-            writeFileSync(worker, text);
-          }),
-        );
-
-        const second = orchestrator(url, world, { config: changed });
-        await second.eng.recover();
-
-        const step = (await second.db.getStep(stepId))!;
-        expect(step).toMatchObject({
-          status: "interrupted",
-          error: "orchestrator restarted; its stage now runs on agy",
-        });
-        expect(step.reattaches).toEqual([]);
-        expect(world.sb.deleted).toContain(sandbox);
-      } finally {
-        world.sb.cleanup();
-      }
-    },
-  );
-
   dbTest("a stage the definition no longer has: the step is interrupted with that reason", async () => {
     const world = outside();
     try {
@@ -659,8 +618,9 @@ describe("an Orchestrator restart while a step's agent works", () => {
       const sandbox = (await first.db.getStep(stepId))!.sandbox_id;
       const changed = load(
         variant((factory) => {
-          stageOf(factory, "triage").id = "intake";
-          factory.blueprint.entry = "intake";
+          factory.blueprint.stages.intake = stageOf(factory, "triage");
+          delete factory.blueprint.stages.triage;
+          factory.blueprint.start.to = "intake";
           factory.timeouts_minutes.intake = factory.timeouts_minutes.triage;
           delete factory.timeouts_minutes.triage;
         }),

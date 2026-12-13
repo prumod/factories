@@ -1,5 +1,5 @@
-# Test fixture: a minimal valid v1alpha2 definition. Tests load it, copy it and break it.
-schemaVersion: v1alpha2
+# Test fixture: a minimal Open Factory Spec definition.
+schemaVersion: "0.1"
 name: factory-test
 description: >-
   Assigning a labeled GitHub issue to the factory starts one scoped
@@ -12,45 +12,35 @@ workerDefaults:
   model: claude-sonnet-5-5
   runner: linux-small
 blueprint:
-  entry: triage
+  worker: foreman
+  start:
+    to: triage
   stages:
-    - id: triage
+    triage:
+      displayName: Triage
       worker: foreman
+      prompt: { file: stages/triage.md }
       skills: [triage]
-      routes:
-        - to: approve-plan
-          when: the issue is actionable and its plan needs approval
-        - to: implement
-          when: the issue is actionable
-        - to: rejected
-          when: the issue is out of scope
-    - id: approve-plan
-      kind: gate
-      label: Plan approval
-      routes:
-        - to: implement
-          when: the operator approves the plan
-          label: Approve
-        - to: triage
-          when: the operator requests changes
-          label: Request changes
-    - id: implement
+      comment: deliverable
+      to: implement
+    implement:
+      displayName: Implement
       worker: implementer
+      prompt: { file: stages/implement.md }
       skills: [implement]
       goal_rounds: true
-      routes:
-        - to: verify
-          when: the change is committed
-    - id: verify
+      to: verify
+    verify:
+      displayName: Verify
       worker: reviewer
+      prompt: { file: stages/verify.md }
       skills: [verify]
-      routes:
-        - to: done
-          when: every check passes
-        - to: implement
-          when: a check failed and a fix is needed
-        - to: escalated
-          when: the failure cannot be fixed
+      to: end
+networkPolicy:
+  allowedHosts:
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
 
 max_fix_attempts: 2
 max_goal_rounds: 3
@@ -66,10 +56,6 @@ timeouts_minutes:
   triage: 15
   implement: 40
   verify: 30
-gate_timeouts_minutes:
-  approve-plan: 10080
-plan_approval:
-  required_for_risk: []
 wait_for_ci_checks: true
 git_author:
   name: prumod-factory
@@ -79,4 +65,4 @@ sandbox_user:
   gid: 1000
 notify:
   adapter: slack
-  events: [ESCALATED, NEEDS_INFO]
+  events: [ESCALATED, AWAIT_GATE]

@@ -129,7 +129,21 @@ export async function world(state = "triage", runOver: Partial<Run> = {}, cfg = 
   const trig = cfg.automations.size === 0 ? undefined : cfg.issueTriggers()[0];
   const gh = new FakeGitHub(repo);
   gh.issue(7, { title: "Add subtraction", labels: trig ? [trig.filter.labels[0], "other"] : ["other"] });
-  const intake = new GitHubIntake(gh, repo, trig ? [[trig.name, trig.filter.assignees, trig.filter.labels]] : []);
+  const intake = new GitHubIntake(
+    gh,
+    repo,
+    trig
+      ? [
+          {
+            name: trig.name,
+            event: "issue_assigned",
+            assignees: trig.filter.assignees,
+            labels: trig.filter.labels,
+            authors: [],
+          },
+        ]
+      : [],
+  );
   const mem = new MemDb();
   const ticket = await intake.get(`${repo}#7`);
   const run = mem.addRun({ id: "run-1", ticket, state, automation: trig?.name ?? null, ...runOver });

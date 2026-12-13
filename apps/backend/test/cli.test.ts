@@ -326,34 +326,8 @@ describe("serve", () => {
 
   test("the dashboard gets the engine's operator actions", async () => {
     const served = await servedDashboard();
-    expect(typeof served.actions.approveRun).toBe("function");
+    expect(typeof served.actions.answerRun).toBe("function");
     expect(typeof served.actions.retryRun).toBe("function");
-  });
-
-  test("with several definitions, the dashboard's operator action goes to the engine of the run's own factory", async () => {
-    const cfgs = config.loadAll(twoDefinitions());
-    expect(cfgs.length).toBeGreaterThan(1);
-    const second = cfgs[1]!;
-    const db = new CliDb();
-    const waiting = db.addRun({
-      id: "run-second",
-      factory: second.name,
-      state: "AWAIT_PLAN_APPROVAL",
-      waiting_since: new Date(),
-      ticket: { ref: `${second.targetRepo}#5` },
-    });
-    // The plan the operator approves was written by the plan stage's Worker, which chose the route it goes on.
-    db.addStep(waiting, {
-      id: "run-second-s2-t1",
-      state: "plan",
-      role: "planner",
-      status: "succeeded",
-      outcome: { route: "implement" },
-    });
-    const served = await servedDashboard(tmp("factory-data-"), { db, cfgs });
-    const { run } = await served.actions.approveRun("run-second", db.runs.get("run-second")!.state_seq);
-    expect(run).toMatchObject({ id: "run-second", factory: second.name, state: "implement" });
-    expect(db.runs.get("run-second")!.state).toBe("implement");
   });
 
   test("a Slack webhook turns the notifier on", async () => {

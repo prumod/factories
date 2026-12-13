@@ -9,13 +9,13 @@ type Outcome = NonNullable<Step["outcome"]>;
 
 export function ofsStage(ctx: StepCtx, state: string) {
   const blueprint = ctx.cfg.blueprint;
-  return blueprint?.format === "0.1" ? blueprint.stages.get(state) : undefined;
+  return blueprint?.stages.get(state);
 }
 
 /** Null is the root Scope. Undefined means this Step runs in a separate child session. */
 export function sessionScope(ctx: StepCtx, step: Step): string | null | undefined {
   const bp = ctx.cfg.blueprint;
-  if (bp?.format !== "0.1") return undefined;
+  if (!bp) return undefined;
   if (step.follow_up_id) return null;
   const scope = scopeForStep(bp, step.state, step.role);
   if (isTransitionRole(step.role) || ofsStage(ctx, step.state)?.worker === scopeWorker(bp, scope)) return scope;
@@ -99,7 +99,7 @@ export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<s
 
 /** A turn taking `end` supplies outputs for every enclosing Scope that ends without another turn. */
 export function scopeOutputInstructions(blueprint: Blueprint, stage: FlatStage): Array<string> {
-  if (blueprint.format !== "0.1" || stage.parent === null || !stage.routes.some(({ to }) => to === "end")) return [];
+  if (stage.parent === null || !stage.routes.some(({ to }) => to === "end")) return [];
   const scope = blueprint.stages.get(stage.parent)!;
   return [
     ...(scope.outputs === undefined ? [] : [scope.outputs]),

@@ -49,7 +49,7 @@ describe("checking the core schemas", () => {
 
     expect(checker.errors).toEqual([]);
     expect(lines).toContain("ok schemas/open-factory-spec/common.schema.json (JSON Schema 2020-12)");
-    expect(lines).toContain("ok schemas/factory.schema.json (JSON Schema 2020-12)");
+    expect(lines).toContain("ok schemas/factory-extensions.schema.json (JSON Schema 2020-12)");
   });
 
   test("reports an invalid schema in a nested folder by its path under the schema root", () => {

@@ -6,12 +6,11 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { BoardIntake, BoardNotifier, BoardThreadSync, isBoardRef } from "../src/adapters/board.js";
+import { BoardIntake, BoardNotifier, isBoardRef } from "../src/adapters/board.js";
 import { CompositeIntake } from "../src/adapters/intake.js";
 import type { IntakeAdapter, Ticket } from "../src/adapters/intake.js";
 import { CompositeNotifier } from "../src/adapters/notify.js";
 import type { Notifier } from "../src/adapters/notify.js";
-import type { Run } from "../src/db.js";
 
 const ticketSchema = JSON.parse(readFileSync(join(import.meta.dirname, "../schemas/ticket.schema.json"), "utf8"));
 const ajv = new Ajv2020();
@@ -22,35 +21,6 @@ function makeMemoryBoard() {
   const backend = local({ memory: true });
   const handle = board({ backend });
   return { backend, handle };
-}
-
-function fakeRun(overrides: Partial<Run> = {}): Run {
-  const now = new Date("2026-01-01T00:00:00Z");
-  return {
-    id: "run-20260101-abcdef",
-    factory: "test-factory",
-    issue_ref: "prumod/factory-test#1",
-    factory_version: "sha256:0000",
-    automation: "issue-assigned",
-    state: "NEEDS_INFO",
-    state_seq: 2,
-    state_entered_at: now,
-    arrival_at: now,
-    waiting_since: now,
-    resume_state: null,
-    fix_attempts: 0,
-    ticket: { title: "Fix login", url: "https://github.com/prumod/factory-test/issues/1", comments: [] },
-    plan: null,
-    verdict: null,
-    verdict_history: null,
-    feedback: null,
-    branch: null,
-    head_sha: null,
-    pr: null,
-    created_at: now,
-    updated_at: now,
-    ...overrides,
-  };
 }
 
 describe("Vercel Board adapters", () => {
@@ -128,31 +98,6 @@ describe("Vercel Board adapters", () => {
     expect(notes.threads[0]!.message.text).toContain("run-1");
     expect(escs.threads).toHaveLength(1);
     expect(escs.threads[0]!.message.text).toContain("run-2");
-  });
-
-  test("BoardThreadSync mirrors state changes, operator actions, and polls human replies", async () => {
-    const { backend, handle } = makeMemoryBoard();
-    cleanups.push(() => backend.close());
-
-    const sync = new BoardThreadSync({ board: handle, channel: "factory/runs" });
-    const run = fakeRun({ waiting_since: new Date(Date.now() - 60_000) });
-
-    await sync.onStateChange(run, "NEEDS_INFO", "Which OAuth scopes do we need?");
-    await sync.onStateChange(run, "NEEDS_INFO", "Which OAuth scopes do we need?");
-    await sync.onOperatorAction(run, "answer", "read:user only");
-
-    const page = await handle.threads({ channel: "factory/runs", label: { run: run.id } });
-    expect(page.threads).toHaveLength(1);
-    const threadId = page.threads[0]!.message.id;
-    const view = await handle.thread(threadId);
-    // 1 state change (deduped) + 1 operator action = 2 factory replies
-    expect(view.replies).toHaveLength(2);
-
-    // Human replies on the Board thread
-    await handle.reply(threadId, "Also include user:email");
-    const humanReplies = await sync.pollReplies(run);
-    expect(humanReplies).toHaveLength(1);
-    expect(humanReplies[0]!.body).toBe("Also include user:email");
   });
 
   test("CompositeIntake and CompositeNotifier route and fan out across adapters", async () => {

@@ -182,17 +182,6 @@ describe("issue_comment and pr_comment", () => {
       await found(intake(gh, { ...onIssue, authors: ["maintainer"], labels: ["go"], assignees: ["dev"] })),
     ).toEqual([["auto", 1]]);
   });
-
-  test("without an authors filter, only Owner or Member comments start a run", async () => {
-    const gh = new FakeGitHub(REPO);
-    gh.issue(1);
-    gh.issue(2);
-    gh.issue(3);
-    gh.comment(1, "drive-by", { login: "stranger", author_association: "NONE", at: minutesAgo(5) });
-    gh.comment(2, "from contributor", { login: "contrib", author_association: "CONTRIBUTOR", at: minutesAgo(5) });
-    gh.comment(3, "from member", { login: "teammate", author_association: "MEMBER", at: minutesAgo(5) });
-    expect(await found(intake(gh, onIssue))).toEqual([["auto", 3]]);
-  });
 });
 
 describe("issue_assigned", () => {
@@ -204,7 +193,12 @@ describe("issue_assigned", () => {
     ];
     gh.issue(1, { labels: ["go"], assignees: ["dev"], events: assigned("maintainer") });
     gh.issue(2, { labels: ["go"], assignees: ["dev"], events: assigned("stranger") });
-    const i = new GitHubIntake(gh, REPO, [["auto", ["dev"], ["go"], ["maintainer"]]], { now: () => NOW });
+    const i = new GitHubIntake(
+      gh,
+      REPO,
+      [{ name: "auto", event: "issue_assigned", assignees: ["dev"], labels: ["go"], authors: ["maintainer"] }],
+      { now: () => NOW },
+    );
     expect(await found(i)).toEqual([["auto", 1]]);
   });
 
@@ -223,56 +217,6 @@ describe("issue_assigned", () => {
     expect(polled.map(([name, t]) => [name, t.number, t.assigned_at])).toEqual([
       ["assigned", 7, "2026-11-25T09:01:00Z"],
     ]);
-  });
-
-  describe("a v1alpha2 definition keeps its own matching rules (the 0.1 policies do not reach it)", () => {
-    const assignedBy = (by: string) => [
-      { event: "assigned", assignee: { login: "dev" }, actor: person(by), created_at: "2026-11-25T09:01:00Z" },
-    ];
-
-    test("an assignment trigger with no labels starts no run", async () => {
-      const cfg = load(definitionDir());
-      cfg.automations.get("assigned")!.triggers[0]!.filter.labels = [];
-      const gh = new FakeGitHub(cfg.targetRepo);
-      gh.issue(7, { labels: ["anything"], assignees: ["dev"], events: assignedBy("alice") });
-      expect(await automationIntake(cfg, gh, { now: () => NOW }).poll()).toEqual([]);
-    });
-
-    test("logins compare exactly", async () => {
-      const cfg = load(definitionDir());
-      const gh = new FakeGitHub(cfg.targetRepo);
-      gh.issue(7, {
-        labels: ["route:assigned"],
-        assignees: ["Dev"],
-        events: [
-          labeled("route:assigned", person("alice"), "2026-11-25T09:00:00Z"),
-          { event: "assigned", assignee: { login: "Dev" }, actor: person("alice"), created_at: "2026-11-25T09:01:00Z" },
-        ],
-      });
-      expect(await automationIntake(cfg, gh, { now: () => NOW }).poll()).toEqual([]);
-    });
-
-    test("an authors list the 0.1 parser would discard keeps its original handling: the entries stay the allowlist", async () => {
-      const cfg = load(definitionDir());
-      cfg.automations.get("on-comment")!.triggers[0]!.filter.authors = ["alice", ""];
-      const gh = new FakeGitHub(cfg.targetRepo);
-      gh.issue(1);
-      gh.issue(2);
-      gh.comment(1, "from a listed collaborator", {
-        login: "alice",
-        author_association: "CONTRIBUTOR",
-        at: minutesAgo(5),
-      });
-      gh.comment(2, "from an unlisted owner", { login: "bob", author_association: "OWNER", at: minutesAgo(5) });
-      const polled = await automationIntake(cfg, gh, { now: () => NOW }).poll();
-      expect(polled.map(([name, t]) => [name, t.number])).toEqual([["on-comment", 1]]);
-    });
-
-    test("a trigger that names no repository is not one of this factory's", async () => {
-      const cfg = load(definitionDir());
-      cfg.automations.get("on-label")!.triggers[0]!.filter.repos = [];
-      expect(cfg.githubTriggers().map((t) => t.name)).not.toContain("on-label");
-    });
   });
 
   test("a label added after the assignment still starts the run", async () => {
@@ -392,7 +336,7 @@ function verdict(call: AgentCall): Dict {
 const AUTOMATIONS: Record<string, string> = {
   // Starts at the planning stage, not at the blueprint's entry.
   assigned: `---
-entryStage: plan
+stage: plan
 triggers:
   - provider: github
     event: issue_assigned
@@ -400,7 +344,7 @@ triggers:
 ---
 ASSIGNED-INSTRUCTION: read the assigned issue.
 `,
-  // No entryStage: the blueprint's entry (triage).
+  // No stage: the blueprint's entry (triage).
   "on-label": `---
 triggers:
   - provider: github
@@ -410,28 +354,29 @@ triggers:
 LABELED-INSTRUCTION: the label is the request.
 `,
   "on-comment": `---
-entryStage: plan
+stage: plan
 triggers:
   - provider: github
-    event: issue_comment
+    event: issue_commented
     filter: { repos: [PRUMOD], authors: [maintainer] }
 ---
 COMMENT-INSTRUCTION: act on the comment.
 `,
   "on-pr-comment": `---
-entryStage: plan
+stage: plan
 triggers:
   - provider: github
-    event: pr_comment
+    event: pull_request_commented
     filter: { repos: [PRUMOD], authors: [maintainer] }
 ---
 PR-COMMENT-INSTRUCTION: act on the comment on the pull request.
 `,
   nightly: `---
-entryStage: plan
+stage: plan
 triggers:
   - provider: schedule
-    cron: "0 9 * * *"
+    event: cron_fired
+    schedule: { cron: "0 9 * * *" }
 ---
 NIGHTLY-INSTRUCTION: check the repository.
 `,
@@ -839,7 +784,7 @@ describe("a schedule automation", () => {
   const scheduleRuns = async (db: PgDb) => (await allRuns(db)).filter((r) => r.automation === "nightly");
 
   dbTest(
-    "fires once for its window however often the engine ticks, and starts at its entryStage with its instruction",
+    "fires once for its window however often the engine ticks, and starts at its target Stage with its instruction",
     async () => {
       const w = world();
       w.time = new Date("2026-11-25T09:00:20Z");
@@ -945,10 +890,11 @@ describe("a schedule automation", () => {
 describe("a schedule that fires more often than the engine polls", () => {
   const FREQUENT = {
     frequent: `---
-entryStage: plan
+stage: plan
 triggers:
   - provider: schedule
-    cron: "*/5 * * * *"
+    event: cron_fired
+    schedule: { cron: "*/5 * * * *" }
 ---
 FREQUENT-INSTRUCTION: check the repository.
 `,

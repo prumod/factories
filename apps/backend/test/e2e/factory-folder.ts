@@ -43,11 +43,13 @@ export function ofsFactoryFolder({ name = "factory-ofs" }: { name?: string } = {
 export function invalidFactoryFolder(): Record<string, string> {
   return {
     ...validFactoryFolder(),
-    [`${FACTORY_FOLDER}/factory.yaml`]: "schemaVersion: v1alpha2\nname: broken-factory\n",
+    [`${FACTORY_FOLDER}/factory.yaml`]: 'schemaVersion: "0.1"\n',
   };
 }
 export const INVALID_FIRST_REASON =
-  "factory.yaml: (root): 'description' is a required property [schema factory.schema.json]";
+  ".prumod-factory/factory.yaml: /: 'name' must have required property 'name'; " +
+  "/: 'repositories' must have required property 'repositories'; " +
+  "/: 'workerDefaults' must have required property 'workerDefaults' [OFS factory.schema.json]";
 
 /** A folder that holds a file but no factory.yaml. */
 export function folderWithoutFactory(): Record<string, string> {

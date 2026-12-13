@@ -247,7 +247,15 @@ export function outside(): Outside {
   return {
     config,
     gh,
-    intake: new GitHubIntake(gh, config.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
+    intake: new GitHubIntake(gh, config.targetRepo, [
+      {
+        name: trig.name,
+        event: "issue_assigned",
+        assignees: trig.filter.assignees,
+        labels: trig.filter.labels,
+        authors: [],
+      },
+    ]),
     sb,
     clock,
     remote,

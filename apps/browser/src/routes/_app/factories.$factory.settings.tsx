@@ -81,14 +81,6 @@ function Settings() {
                 {minutes(n)}
               </Field>
             ))}
-            {Object.entries(data.gateTimeoutsMinutes).map(([gate, n]) => (
-              <Field key={`gate:${gate}`} term={`gate:${gate}`}>
-                {minutes(n)}
-              </Field>
-            ))}
-          </Section>
-          <Section title="Plan approval">
-            <Field term="Plan risks that wait for approval">{list(data.planApprovalRisks)}</Field>
           </Section>
           <Section title="Verification">
             <Field term="Test command">{data.testCommand === null ? "None" : <Mono>{data.testCommand}</Mono>}</Field>

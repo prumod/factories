@@ -8,7 +8,6 @@ import {
   IssueRef,
   Plan,
   ProtectedPaths,
-  Questions,
   RunRef,
   StepProtocol,
   TestCommand,
@@ -270,18 +269,6 @@ describe("StepProtocol", () => {
           "/workspace/schemas/plan.result.schema.json to the file named by the FACTORY_RESULT_FILE environment variable.",
       ].join("\n"),
     );
-  });
-});
-
-describe("Questions", () => {
-  it("prints one bullet per question", () => {
-    expect(render(<Questions items={["Include hidden columns?", "Is there a row limit?"]} />)).toBe(
-      "- Include hidden columns?\n- Is there a row limit?",
-    );
-  });
-
-  it("prints nothing without questions", () => {
-    expect(render(<Questions items={[]} />)).toBe("");
   });
 });
 

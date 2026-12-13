@@ -7,8 +7,7 @@ It runs on one host under Docker Compose. One deployment runs the factory of eve
 ## Core and definitions
 
 The core (`apps/backend/`, `scripts/`) is the same for every organization.
-A factory definition holds everything that belongs to one factory and everything plugged into it, in the `v1alpha2`
-layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automations/`, `runners/`, `skills/` and `policies/`
+A factory definition holds everything that belongs to one factory and everything plugged into it, in the Open Factory Spec 0.1 layout: `factory.yaml` (with its `blueprint`), `workers/`, `stages/`, `automations/`, `runners/`, `skills/` and `policies/`
 (see `docs/layout.md`).
 The definitions are the only input that names an organization, repo, person, model or runner image;
 `scripts/check-core.sh` fails CI if the core does. Secrets come from `deploy/.env`.
@@ -36,39 +35,29 @@ To add a factory, add a `.prumod-factory/` folder to its repository and register
 | Service | Role |
 |---|---|
 | `init` | One-shot. Generates internal secrets (database password, sandbox API key, dashboard session secret) into the `secrets` volume. Runs before every start; existing secrets are kept. |
-| `postgres` | Database `factory` (runs, states, steps, effects). |
-| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: for a v1alpha2 definition, the core hosts in the definition's `policies/egress.yaml` plus the runner's `egress` list; for a 0.1 definition, the core allowlist (`apps/backend/defaults/policies/egress.yaml`) with the Worker's or factory's `networkPolicy` applied; enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
+| `postgres` | Database `factory` (runs, states, steps, events). |
+| `opensandbox` | OpenSandbox server. Starts one fresh sandbox per step from the image of the Stage's Runner (`.prumod-factory/runners/*.yaml`: `dockerImage`, the target repo's toolchain), as `sandbox_user` (uid 1000), with deny-by-default egress: the core allowlist (`apps/backend/defaults/policies/egress.yaml`) with the Worker's or factory's `networkPolicy` applied; enforced by name and by IP (`deploy/opensandbox.toml`: `mode = "dns+nft"`). The factory mounts its agent tools read-only at `/opt/factory-tools` (see below). |
 | `factory` | The orchestrator: one engine per definition polls issues, interprets the blueprint, starts each step, runs Claude Code in sandboxes, pushes branches, opens the PR, writes run records. It also serves the dashboard. |
 
 ## Flow
 
-The definition's `blueprint` is the flow; the engine follows the routes each stage's Worker chooses (see [layout.md](layout.md#how-the-core-runs-a-blueprint)). A typical blueprint, and the core's own phases after it:
+The Blueprint declares the Stages and their Transitions. The Foreman drives the root Scope. When the Blueprint reaches its root `end`, the core checks the current Verify verdict before moving to Grading or opening a pull request. See [the Blueprint lifecycle](layout.md#how-the-core-runs-a-blueprint).
 
-```
-RECEIVED → triage → plan → [AWAIT_PLAN_APPROVAL] → implement → verify → [GRADE] → OPEN_PR
-              ↓                                        ↑  fail     ↓
-          NEEDS_INFO                                    └──────────┘ (max_fix_attempts)
-                                                                   → ESCALATED
-```
-
-- The stage IDs (`triage`, `plan`, `implement`, `verify`, or dot paths such as `work.verify`) come from the blueprint; `GRADE` and `OPEN_PR` are the core's phases and belong to no blueprint.
-- A triage stage (the FOREMAN Worker) posts the restated deliverable on the issue before any coding, or asks a question (NEEDS_INFO) when the issue is unclear. The run resumes on the next comment from an Owner or Member (not from the factory or a bot).
 - In an Open Factory Spec 0.1 definition, a Stage can open a Gate and wait in `AWAIT_GATE`. Each visit posts one comment on the issue with the Gate's question and any reason the Worker gave. An Owner or Member replies in the Run Thread. The comment links to the thread when `FACTORY_PUBLIC_URL` is set and directs people to the factory dashboard otherwise.
 
-  To send Slack notices for Gate waits, set `FACTORY_SLACK_WEBHOOK_URL` and include `AWAIT_GATE` in the definition's `notify.events` list with `notify.adapter: slack`. When migrating a definition to 0.1, replace `NEEDS_INFO` with `AWAIT_GATE` in `notify.events` to keep receiving notices for triage clarification.
+  To send Slack notices for Gate waits, set `FACTORY_SLACK_WEBHOOK_URL` and include `AWAIT_GATE` in the definition's `notify.events` list with `notify.adapter: slack`.
 
 - A Worker in any stage can ask a Question with options or for free text. The run waits in `AWAIT_ANSWER` with no sandbox running (a snapshot keeps the sandbox's files and the Worker's session), and its Run Thread shows the Question with a button per option and a reply box. The answer resumes the asking stage, whose Worker continues where it stopped. Set its limit with `timeouts_minutes.AWAIT_ANSWER`; the run escalates when it runs out.
-- Each stage runs the Worker its blueprint entry, its `stages/<id>.md` or its `worker.md` names, with that stage's skills (repo-wide, the Worker's own and the ones the stage references). `GRADE` runs the definition's one GRADER Worker.
-- Plans with a risk listed in `plan_approval.required_for_risk` (empty by default) wait for a `/factory approve` comment.
-- Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory.schema.json`). A setting left out takes Anki's default.
-- Each Worker runs on `workerDefaults.model`, or on `model` in its `worker.md` front matter. The IMPLEMENT and REVIEW Workers must run on different models; `scripts/validate.sh` enforces it. `effort` (`low` to `max`) works the same way and becomes Claude Code's `--effort`; without it, Claude Code uses its default. The reviewer gets the diff, the factory's own test run (`test_command`) and deterministic tamper findings; a red test run or any tamper finding fails the verdict.
+- Each Stage runs its assigned Worker with the repository-wide Skills, that Worker's Skills and the Stage's named Skills. The core configures Grading from `scorerDefaults`.
+- Stake scheduling is tuned in the optional `scheduler` block of `factory.yaml` (snake_case keys such as `learning_steps_minutes` and `max_gap_days`; see `apps/backend/schemas/factory-extensions.schema.json`). A setting left out takes Anki's default.
+- Each Worker resolves its model or Harness from its declaration and `workerDefaults`. For a Harness, `reasoningLevel` sets its reasoning budget. The Verify Worker gets the diff, the factory's test run and deterministic tamper findings. A failing test or tamper check fails the verdict.
 - GRADE runs after VERIFY passes, only when the run has an unaided stake attachment. The factory first runs each command check in the grader's sandbox at the head commit; a non-zero exit is Again, whatever the grader answers. The grader grades each attachment Again, Hard, Good or Easy. The PR body lists each lapse (a grade of Again); a lapse does not block the PR. A failed GRADE step retries like any step, and an escalated or rejected run keeps no grades.
 - After opening the PR, the factory waits for the GitHub Actions workflow runs on its head commit (`wait_for_ci_checks`, default true); CI from other services is not seen.
 - TRIAGE writes the deliverable's `verification` as a command (`{"run": "..."}`) when one can show the result, otherwise as a criterion. With a command, an implement stage with `goal_rounds: true` is a goal loop: after each Claude Code session the factory runs the command in the sandbox and, while it fails, continues the session (`claude -p --continue`) with its output, up to `max_goal_rounds` sessions within the stage timeout. The verify stage runs the command again; a non-zero exit fails the verdict. A criterion is judged by the reviewer.
 - A failing verdict or red CI goes back to the implement stage up to `max_fix_attempts` times, then the run is ESCALATED: a comment on the issue and a Slack notice. A red CI fix attempt gets each failed job's log, the last 200 lines and redacted, in its `feedback.json` (`checks[].log`); the core fetches it, because the coder's sandbox holds no GitHub token.
 - The PR body holds the `run_id`, the plan, the verifier verdict and links to the evidence branch. The work branch is `factory/issue-<n>-<slug>-<run id>`, the run's own Workspace, so a second run for the issue starts on a branch of its own from the base branch; the evidence branch is the same name plus `-evidence`. To make new runs start on the branch of the run they follow instead, set `runs.new.workspace: current-checkout` in `factory.yaml` (default `new-worktree`); the dashboard's **New run on this branch** does it for one run. The PR body says `Closes #<n>`, and the factory comments the PR link on the issue.
 - Closing the issue rejects its run, except in OPEN_PR: once the PR is open, the PR decides.
-- When TRIAGE rejects an issue as out of scope, the factory comments the reason and leaves the issue open. To retry a REJECTED or ESCALATED run, fix the issue, then unassign and reassign the factory: the new assignment starts a new run. An issue that only stays assigned does not start another run.
+- When a Transition rejects an issue as out of scope, the factory comments the reason and leaves the issue open. To retry a REJECTED or ESCALATED run, fix the issue, then unassign and reassign the factory: the new assignment starts a new run. An issue that only stays assigned does not start another run.
 
 ## Set up
 
@@ -151,7 +140,7 @@ The factory takes its GitHub token from a stored Code host connection ([ADR 0001
    FACTORY_SLACK_WEBHOOK_URL=...                    # optional; Slack incoming webhook
    ```
 
-   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be in the definition's `policies/egress.yaml`. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
+   Optional: `FACTORY_CLAUDE_GATEWAY_URL` and `FACTORY_CLAUDE_GATEWAY_TOKEN` (the base URL and the key of an Anthropic-compatible proxy such as CLIProxyAPI). When both are set, Claude Code in an agent sandbox sends its requests to that URL with that key, and the sandbox gets no `CLAUDE_CODE_OAUTH_TOKEN`; with only one set, the subscription token is used. The URL must be reachable from a sandbox, and its host must be allowed by the effective network policy. Add it to `networkPolicy.allowedHosts` on the factory or on the Worker if the Worker declares its own policy. Add `FACTORY_CLAUDE_GATEWAY_TOKEN` to the definition's `policies/redaction.yaml` `env_values`.
 
    Optional: `FACTORY_DATA_DIR` (host directory for run data, default `deploy/data`),
    `FACTORY_SUBNET` (compose network, default `10.213.47.0/24`; change it if it overlaps a network on the host).
@@ -298,7 +287,7 @@ Each automation's `filter` lists the values a field matches (`repositories`, `as
 
 ### Ask a factory a question
 
-On **Runs**, select **New run**, choose an Open Factory Spec 0.1 factory, and select **Question**. Submit the question to open its Run Thread and read the Foreman's answer. A question run does not create a branch or pull request. Open **Threads** under a factory in the sidebar to return to its existing Run Threads. Threads for v1alpha2 runs show milestones and controls for open waits.
+On **Runs**, select **New run**, choose an Open Factory Spec 0.1 factory, and select **Question**. Submit the question to open its Run Thread and read the Foreman's answer. A question run does not create a branch or pull request. Open **Threads** under a factory in the sidebar to return to its existing Run Threads. Finished runs keep their recorded history and milestones.
 
 The Foreman's `factory` MCP server runs over stdio in the sandbox when it answers a question or a Run Thread follow-up. It uses a redacted snapshot of up to 500 runs from that factory, ordered by creation time with the newest first. `list_runs` filters by state, time window and labels, and reports `truncated: true` when the snapshot omits older runs. `read_run` shows milestones and outcomes for runs in the snapshot. The tools use the same snapshot throughout the turn and require no network access or database credentials. If setup fails, the Orchestrator logs a warning and the Foreman continues without the tools.
 
@@ -443,28 +432,22 @@ never reachable without it.
 - Handle different labels differently: add one `automations/<name>/automation.md` per label, each with its own
   `labels` filter and its own instruction for the foreman. An issue goes to the first automation (by name) it
   matches, and that automation's name is stored on the run.
-- Answer a question: reply on the issue (Owner or Member).
-- Approve a high-risk plan: comment `/factory approve` (Owner or Member).
+- To answer a Gate or Question, open the run’s **Run Thread** and submit a reply as an Owner or Member.
 - Inspect a run: `scripts/run-record.sh --issue prumod/factory-test#12` prints its record as JSON (`apps/backend/schemas/run-record.schema.json`). Transcripts and evidence are under `deploy/data/runs/<run_id>/`. Stored transcripts are redacted (the definition's `policies/redaction.yaml`).
 - Try the sandbox: `scripts/sandbox-exec.sh -- id -u` (the first factory's runner), or `scripts/sandbox-exec.sh --factory cairn -- id -u`.
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.
 
-## Deploying the v1alpha2 cutover (paired `prumod/cairn` change)
+## Migrate a definition to Open Factory Spec 0.1
 
-The core accepts only `schemaVersion: v1alpha2` definitions. A v1alpha1 definition fails validation and its factory does not start. prumod/factory-test's and this repo's `.prumod-factory/` are already migrated. The `prumod/cairn` definition is not migrated by this change: make the paired change there first, then deploy the core.
+Update the registered repository’s `.prumod-factory/` directory in one change. Use [the factory in this repository](../.prumod-factory/factory.yaml) as a worked example and [the definition layout](layout.md#open-factory-spec-01) for the supported fields.
 
-Do this in `prumod/cairn`'s `.prumod-factory/`, in one pull request:
-
-1. In `factory.yaml`, set `schemaVersion: v1alpha2`. Rename `agentDefaults` to `workerDefaults` (same keys: `model`, `runner`, optional `provider` and `effort`). Add a `blueprint` with an `entry` stage ID and `stages`. Copy the four stages of this repo's `.prumod-factory/factory.yaml` (`triage`, `plan`, `implement`, `verify`) as the starting point; each stage names a `worker`, its `skills` and its `routes`. The `plan` stage names `worker: planner`, and a v1alpha1 definition has no planner worker: copy this repo's `.prumod-factory/workers/planner/worker.md` to `workers/planner/worker.md` in cairn's `.prumod-factory/`. A worker's name is its folder name: the copied file must sit in a folder named `planner`, because the `plan` stage's `worker: planner` looks it up by that name, and a stage that names a worker the definition does not have fails validation. In `timeouts_minutes`, rename the keys `TRIAGE`, `PLAN`, `IMPLEMENT` and `VERIFY` to the lowercase stage IDs `triage`, `plan`, `implement` and `verify`, and leave the other keys as they are: the core looks up each stage's limit by its lowercase ID, and an uppercase key is ignored, so the stage gets the 60-minute default. If cairn defines any `gate` stages, put their wait timeouts under `gate_timeouts_minutes` (keyed by gate stage ID), not under `timeouts_minutes` (validation rejects gate IDs under `timeouts_minutes` and step IDs under `gate_timeouts_minutes`). Any other key is rejected: remove `scorers`, `benchmarks`, `hooks`, `mcp`.
-2. Rename each `agents/<name>/agent.md` to `workers/<name>/worker.md`. Replace `agentType` with `workerRole` (`FOREMAN`, `TRIAGE`, `SPEC`, `IMPLEMENT`, `REVIEW`, `GRADER` or `CUSTOM`). The tree under each agent directory (for example `skills/`) moves with it.
-3. Move each step's instructions that were in `prompts/*.tsx` to `stages/<stage id>.md`, as Markdown. Keep the instructions only; the core now adds the Worker prompt, the run context and the routes.
-4. Delete `messages/` and `prompts/`. Validation rejects both: the core owns those templates (`apps/backend/src/core-templates.tsx`). Text the old templates carried that cairn still needs goes into a stage's instructions or a Worker's prompt.
-5. Delete any `tsconfig.definition.json` or other `.tsx` tooling left for the templates.
-6. Run `scripts/validate.sh <path to cairn's .prumod-factory>` from this repo. It must print 0 problems.
-
-Deploy order: merge the cairn pull request, then deploy this core. Then run `docker compose -f deploy/docker-compose.yml logs -f factory` and open the dashboard's Workers page for cairn to confirm it lists the migrated Workers. A v1alpha1 cairn definition under the new core fails validation, so land the two changes together.
-
-Runs in flight: their stored states (`TRIAGE`, `PLAN`, `IMPLEMENT`, `VERIFY`) are not migrated, and blueprint stage IDs are lowercase. Finish or Cancel open cairn runs before the deploy, then Restart them after it. This is unverified against a live cairn deployment.
+1. In `factory.yaml`, set `schemaVersion: "0.1"`. Set `blueprint.worker` to the Foreman, put the starting Transition under `blueprint.start.to`, and declare Stages in a map keyed by unique names. Use `displayName` for a title and `to` for each Stage’s Transitions. A conditional Transition has `stage` and `when` fields. Use `end` for delivery. Give a nested Scope its own `worker`, `start` and `stages`.
+2. Assign a Worker and a prompt to each Stage. Use plain Markdown for prompt files and reference them with `prompt: { file: stages/<name>.md }`. Move settings out of prompt front matter into the Blueprint or Worker declaration.
+3. In each `workers/<name>/worker.md`, use a lowercase `workerRole`. Declare exactly one `foreman`. Give the Worker that returns the binding verdict the `verify` role. Configure the Stake judge’s model and Runner with `scorerDefaults`. Choose `model` or `harness` for each Worker and its defaults. The Harness objects support `type: claude-code` or `type: agy` and `reasoningLevel`.
+4. Put planned waits under a Stage’s `gates` map with `prompt`, `outputs` and optional `when`. For unplanned decisions, have the Worker ask a Question. Use `AWAIT_GATE` in `notify.events` to keep receiving Gate notices. Set wait limits in `timeouts_minutes` under `AWAIT_GATE` and `AWAIT_ANSWER`, and use the new Stage names for Step limits.
+5. Declare extra network hosts under `networkPolicy.allowedHosts` on the factory or Worker and remove the definition’s `policies/egress.yaml`. Linux Runner declarations select an image in `platform.linux.dockerImage` and use `aarch64` for ARM64.
+6. In `automations/<name>/automation.md`, use `stage` for an explicit start target. Change GitHub comment events to `issue_commented` or `pull_request_commented`. Give scheduled triggers `event: cron_fired` and put the expression under `schedule.cron`.
+7. From the factory core repository, run `scripts/validate.sh /absolute/path/to/.prumod-factory`. Expect zero problems. Finish or cancel open runs before switching formats, then deploy the validated definition. Finished runs keep their stored history.
 
 ## Staging
 
@@ -527,7 +510,7 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 
 - The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` (or, with a gateway set, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`) only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
-- Sandboxes run as uid 1000 and reach only the core hosts in their definition's `policies/egress.yaml` and their runner's `egress` hosts. Each sandbox is destroyed after its step.
+- Sandboxes run as uid 1000 and reach the hosts in the core allowlist (`apps/backend/defaults/policies/egress.yaml`) with the Worker's or factory's `networkPolicy` applied. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
 - The dashboard changes runs only through the operator actions (answer, approve, retry: `POST /api/dashboard/runs/:id/…`); each goes to the engine of the run's factory. Every dashboard page and API request needs a session: a cookie signed with a deployment secret, `HttpOnly`, `Secure` and `SameSite`, issued only to `FACTORY_DASHBOARD_LOGIN`. Sign-in checks the OAuth `state`, returns only to paths on the dashboard, and keeps no GitHub user token (the connect flow uses it once, to ask GitHub which installations the user can access, and drops it). The App's client secret and the session secret never reach the browser or the logs.
 - Docker publishes each sandbox's ports (its command API among them) only on the Docker host gateway address, never on the host's other interfaces (`deploy/opensandbox-start.sh`). Other containers on the host can still reach that address.

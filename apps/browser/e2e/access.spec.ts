@@ -148,8 +148,8 @@ test.describe("dashboard access approval", () => {
 
     const runId = await deployment.seed.add({
       number: 202,
-      title: "Member approves plan",
-      state: "AWAIT_PLAN_APPROVAL",
+      title: "Member replies to a Gate",
+      state: "AWAIT_GATE",
       startedAt: new Date("2026-11-23T10:00:00Z"),
       plan: {
         summary: "Plan",
@@ -170,8 +170,10 @@ test.describe("dashboard access approval", () => {
     const threadId: unknown = (await thread.json()).id;
     if (typeof threadId !== "string") throw new Error("Member could not open the Run Thread.");
     await pendingPage.goto(`${deployment.url}/factories/${FACTORY_NAME}/threads/${threadId}`);
-    await pendingPage.getByRole("region", { name: "Review the plan" }).getByRole("button", { name: "Approve" }).click();
-    await expect(pendingPage.getByRole("region", { name: "Review the plan" })).toHaveCount(0);
+    const gate = pendingPage.getByRole("region", { name: "Decide at Review" });
+    await gate.getByRole("textbox", { name: "Reply" }).fill("Ready to proceed.");
+    await gate.getByRole("button", { name: "Send reply" }).click();
+    await expect(gate).toHaveCount(0);
 
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
     expect((await runResp.json()).state).toBe("implement");
@@ -189,7 +191,7 @@ test.describe("dashboard access approval", () => {
     await runHeader.getByRole("button", { name: "Restart", exact: true }).click();
     await pendingPage.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${runId}`));
     await expect(runHeader).toContainText("triage");
-    await expect(runHeader).toContainText("Member approves plan");
+    await expect(runHeader).toContainText("Member replies to a Gate");
 
     // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.
     const origin = { Origin: deployment.url };

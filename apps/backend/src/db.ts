@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS runs (
   wait_snapshot_id TEXT,
   rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
   rework_start_seq INTEGER,
-  scope_handoff JSONB
+  scope_handoff JSONB,
+  definition_format TEXT
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -170,6 +171,9 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_start_seq INTEGER;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS scope_handoff JSONB;
+-- A NULL format marks a run from before the cutover. Finished 0.1 runs already stored on
+-- staging or production also remain NULL and become read-only. Leave all existing rows as stored.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS definition_format TEXT;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -308,6 +312,7 @@ export interface Run {
   state_entered_at: Date;
   arrival_at: Date;
   factory_version: string;
+  definition_format: string | null;
   fix_attempts: number;
   rework_counts?: Record<string, number>;
   /** The state sequence of the latest 0.1 Rewind or Rerun. */
@@ -508,7 +513,7 @@ export interface StakeGradeEntry {
 }
 
 /** Columns update_run may set (db.py takes them as keyword arguments). */
-export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at">>;
+export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at" | "definition_format">>;
 
 /** A run to insert: its id, factory, ticket snapshot, factory version and automation. */
 export interface NewRun {
@@ -1042,8 +1047,8 @@ export class PgDb implements Db {
       if ((latest[0]?.id ?? null) !== after) return false;
     }
     await c.query(
-      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation, branch)
-       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8, $9)`,
+      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation, branch, definition_format)
+       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8, $9, '0.1')`,
       [
         run.runId,
         run.factory,

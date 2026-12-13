@@ -150,7 +150,7 @@ test("a run's phases show in pipeline order, each bar starting where the previou
   const moves = [
     { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
     { state: "plan", at: after(start, 3 * MIN), reason: "triage accepted" },
-    { state: "AWAIT_PLAN_APPROVAL", at: after(start, 10 * MIN), reason: "high risk plan" },
+    { state: "AWAIT_GATE", at: after(start, 10 * MIN), reason: "high risk plan" },
     { state: "implement", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
   ];
   const id = await seed.add({ number: 111, title: "Rework the cache", startedAt: start, history: moves });
@@ -158,7 +158,13 @@ test("a run's phases show in pipeline order, each bar starting where the previou
   await openFromRunsList(page, "Rework the cache", id);
 
   // Queued is the time between the issue's arrival (RECEIVED) and triage.
-  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan(?! approval)/, /^Plan approval/, /^Implement/]);
+  await expect(phases(page)).toHaveText([
+    /^Queued/,
+    /^Triage/,
+    /^Plan(?! approval)/,
+    /^Awaiting Gate reply/,
+    /^Implement/,
+  ]);
   await expect(phases(page).nth(0)).toContainText("1m 0s");
   await expect(phases(page).nth(1)).toContainText("2m 0s");
   await expect(phases(page).nth(2)).toContainText("7m 0s");
@@ -217,7 +223,7 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
     startedAt: start,
     history: [
       { state: "triage", at: after(start, 1 * MIN) },
-      { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which format?" },
+      { state: "AWAIT_ANSWER", at: after(start, 2 * MIN), reason: "which format?" },
       { state: "triage", at: after(start, 30 * MIN), reason: "the author answered" },
       { state: "plan", at: after(start, 32 * MIN) },
       { state: "implement", at: after(start, 40 * MIN), attempt: 1 },
@@ -228,10 +234,10 @@ test("phases the run never entered have no row, and a phase entered twice keeps 
 
   await openFromRunsList(page, "Clarify the export format", id);
 
-  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Needs info/, /^Plan/, /^Implement/, /^Verify/]);
-  await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Plan approval" })).toHaveCount(
-    0,
-  );
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Awaiting answer/, /^Plan/, /^Implement/, /^Verify/]);
+  await expect(
+    page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Awaiting Gate reply" }),
+  ).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: "Open PR" })).toHaveCount(0);
   await expect(phases(page).nth(1).locator("[data-start]")).toHaveCount(2);
   await expect(phases(page).nth(4).locator("[data-start]")).toHaveCount(2);
@@ -245,10 +251,10 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
     startedAt: start,
     history: [
       { state: "triage", at: after(start, 1 * MIN) },
-      { state: "NEEDS_INFO", at: after(start, 2 * MIN), reason: "which queue?" },
+      { state: "AWAIT_ANSWER", at: after(start, 2 * MIN), reason: "which queue?" },
       { state: "triage", at: after(start, 20 * MIN), reason: "the author answered" },
       { state: "plan", at: after(start, 22 * MIN) },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(start, 30 * MIN), reason: "high risk plan" },
+      { state: "AWAIT_GATE", at: after(start, 30 * MIN), reason: "high risk plan" },
       { state: "implement", at: after(start, 60 * MIN), reason: "plan approved", attempt: 1 },
     ],
   });
@@ -263,7 +269,7 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
       .first();
   // Background: a hatched fill for waits, a plain one for work (bar colours differ per phase, so compare the pattern).
   const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
-  const waits = ["Plan approval", "Needs info"];
+  const waits = ["Awaiting Gate reply", "Awaiting answer"];
   const work = ["Triage", "Plan", "Implement"];
   for (const phase of waits) await expect(bar(phase)).toHaveAccessibleName(/waiting on a human/);
   for (const phase of work) await expect(bar(phase)).not.toHaveAccessibleName(/waiting/);
@@ -484,14 +490,14 @@ test("phases follow the order the run first entered them, a wait among them", as
     history: [
       { state: "triage", at: after(start, 1 * MIN) },
       { state: "plan", at: after(start, 3 * MIN) },
-      // The planner asked a question: the blueprint fixes no order, so NEEDS_INFO stands where the run first entered it, after PLAN.
-      { state: "NEEDS_INFO", at: after(start, 9 * MIN), reason: "which tabs stay?" },
+      // The planner asked a question: the blueprint fixes no order, so AWAIT_ANSWER stands where the run first entered it, after PLAN.
+      { state: "AWAIT_ANSWER", at: after(start, 9 * MIN), reason: "which tabs stay?" },
       { state: "plan", at: after(start, 30 * MIN), reason: "the author answered" },
       { state: "implement", at: after(start, 40 * MIN), attempt: 1 },
     ],
   });
   await openFromRunsList(page, "Split the settings page", id);
-  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/, /^Needs info/, /^Implement/]);
+  await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/, /^Awaiting answer/, /^Implement/]);
 });
 
 test("each duration label sits on its bar: inside when it fits, right beside it when not", async ({ page }) => {
@@ -504,10 +510,10 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
     startedAt: start,
     history: [
       { state: "triage", at: at(2) },
-      { state: "NEEDS_INFO", at: at(6) },
+      { state: "AWAIT_ANSWER", at: at(6) },
       { state: "triage", at: at(34) },
       { state: "plan", at: at(39) },
-      { state: "AWAIT_PLAN_APPROVAL", at: at(52) },
+      { state: "AWAIT_GATE", at: at(52) },
       { state: "implement", at: at(84) },
       { state: "verify", at: at(122) },
       { state: "implement", at: at(134) },
@@ -643,8 +649,8 @@ test("Continue is disabled on ESCALATED and STOPPED runs when resumeState is nul
     resumeState: null,
     history: [
       { state: "triage", at: after(start, 1 * MIN) },
-      { state: "NEEDS_INFO", at: after(start, 2 * MIN) },
-      { state: "ESCALATED", at: after(start, 10 * MIN), reason: "NEEDS_INFO timed out" },
+      { state: "AWAIT_ANSWER", at: after(start, 2 * MIN) },
+      { state: "ESCALATED", at: after(start, 10 * MIN), reason: "AWAIT_ANSWER timed out" },
     ],
   });
   const stoppedNoTarget = await seed.add({

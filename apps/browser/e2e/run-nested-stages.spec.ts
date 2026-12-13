@@ -28,7 +28,7 @@ const summary = (page: Page) => page.getByRole("region", { name: "Run summary" }
 const phases = (page: Page) => page.getByRole("list", { name: "Phases" });
 const phaseRow = (page: Page, label: string) => phases(page).getByRole("listitem", { name: label, exact: true });
 
-/** A run that went triage, plan, work.implement, work.verify, work.implement (a fix) and work.verify: two commits on its branch. */
+/** A run that went triage, plan, implement, verify, implement (a fix) and verify: two commits on its branch. */
 function nestedRun(
   number: number,
   title: string,
@@ -47,16 +47,16 @@ function nestedRun(
     history: [
       { state: "triage", at: after(start, 1 * MIN), reason: "picked", baselineSha: null },
       { state: "plan", at: after(start, 4 * MIN), reason: "triage accepted", baselineSha: null },
-      { state: "work.implement", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1, baselineSha: null },
-      { state: "work.verify", at: after(start, 20 * MIN), reason: "candidate 1", baselineSha: git.commit1 },
+      { state: "implement", at: after(start, 10 * MIN), reason: "plan ready", attempt: 1, baselineSha: null },
+      { state: "verify", at: after(start, 20 * MIN), reason: "candidate 1", baselineSha: git.commit1 },
       {
-        state: "work.implement",
+        state: "implement",
         at: after(start, 25 * MIN),
         reason: "fix attempt 1",
         attempt: 2,
         baselineSha: git.commit1,
       },
-      { state: "work.verify", at: after(start, 35 * MIN), reason: "candidate 2", baselineSha: git.commit2 },
+      { state: "verify", at: after(start, 35 * MIN), reason: "candidate 2", baselineSha: git.commit2 },
     ],
   };
 }
@@ -82,12 +82,12 @@ test("the timeline draws nested Stages in execution order, each leaf badged with
     /queued/i,
     /triage/i,
     /plan/i,
-    /work.*implement/i,
-    /work.*verify/i,
+    /build and verify.*implement/i,
+    /build and verify.*verify/i,
   ]);
   for (const [row, group] of [
-    ["work / Implement", "work"],
-    ["work / Verify", "work"],
+    ["Build and verify / Implement", "Build and verify"],
+    ["Build and verify / Verify", "Build and verify"],
   ] as const) {
     await expect(phaseRow(page, row).locator('[data-slot="stage-group"]')).toHaveText(group);
   }
@@ -115,8 +115,8 @@ test("the dashboard API names each Stage's ID, label, parent group and kind", as
     ["RECEIVED", null, null, "queued"],
     ["triage", "Triage", null, "work"],
     ["plan", "Plan", null, "work"],
-    ["work.implement", "Implement", "work", "work"],
-    ["work.verify", "Verify", "work", "work"],
+    ["implement", "Implement", "Build and verify", "work"],
+    ["verify", "Verify", "Build and verify", "work"],
   ]);
 });
 
@@ -127,7 +127,7 @@ test("Rewind and Rerun appear on each reached nested leaf, and the Revert toggle
 
   await openRun(page, id);
 
-  for (const row of ["work / Implement", "work / Verify"]) {
+  for (const row of ["Build and verify / Implement", "Build and verify / Verify"]) {
     await expect(phaseRow(page, row).getByRole("button", { name: `Rewind to ${row}`, exact: true })).toBeVisible();
     await expect(phaseRow(page, row).getByRole("button", { name: `Rerun from ${row}`, exact: true })).toBeVisible();
     await expect(
@@ -141,11 +141,11 @@ test("Rewind to a nested leaf stops the run there, keeps the branch and posts no
   const id = await seed.add(nestedRun(604, "Nested rewind", git));
 
   await openRun(page, id);
-  await page.getByRole("button", { name: "Rewind to work / Implement", exact: true }).click();
+  await page.getByRole("button", { name: "Rewind to Build and verify / Implement", exact: true }).click();
 
   // result verification
   await expect(summary(page)).toContainText("Stopped");
-  await expect(summary(page)).toContainText("Resume at work.implement");
+  await expect(summary(page)).toContainText("Resume at implement");
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit2);
   expect(await seed.issueComments(604)).toEqual([]);
 });
@@ -158,17 +158,17 @@ test("Rerun with Revert from a nested leaf force-pushes the branch back to that 
 
   await openRun(page, id);
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit2);
-  const toggle = phaseRow(page, "work / Implement").getByRole("checkbox", {
-    name: "Revert branch for work / Implement",
+  const toggle = phaseRow(page, "Build and verify / Implement").getByRole("checkbox", {
+    name: "Revert branch for Build and verify / Implement",
     exact: true,
   });
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await page.getByRole("button", { name: "Rerun from work / Implement", exact: true }).click();
+  await page.getByRole("button", { name: "Rerun from Build and verify / Implement", exact: true }).click();
 
-  // result verification: the latest work.implement began from commit1, so the branch goes there; the run runs that Stage again.
+  // result verification: the latest implement began from commit1, so the branch goes there; the run runs that Stage again.
   await expect(summary(page)).toContainText("Running");
-  await expect(summary(page)).toContainText("work.implement");
+  await expect(summary(page)).toContainText("implement");
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit1);
   expect(await seed.issueComments(605)).toEqual([]);
 });

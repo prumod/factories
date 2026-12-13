@@ -5,7 +5,7 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
 
 // The fixture definition's Workers, a repo-wide skill, a Worker-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
-const WORKERS = ["foreman", "grader", "implementer", "planner", "reviewer"];
+const WORKERS = ["foreman", "implementer", "planner", "reviewer"];
 
 async function signIn(page: Page) {
   await page.goto("/factories/e2e-factory/workers");
@@ -220,7 +220,7 @@ test("Settings shows the planted setting redacted and no secret, on the screen a
   expectNoSecrets(settings, "the settings endpoint");
   expect(JSON.parse(settings).notifications).toEqual({
     adapter: "slack",
-    events: ["ESCALATED", "NEEDS_INFO"],
+    events: ["ESCALATED", "AWAIT_GATE"],
     configured: true,
   });
 });

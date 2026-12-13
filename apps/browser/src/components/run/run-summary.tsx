@@ -59,16 +59,18 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
           {run.kind !== "question" && <span className="font-normal text-muted-foreground">#{run.issue.number}</span>}
         </h2>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <RunLifecycleButtons
-            canStop={controls.canStop}
-            canContinue={controls.canContinue}
-            canCancel={controls.canCancel}
-            canRestart={controls.canRestart}
-            canRestartOnBranch={controls.canRestartOnBranch}
-            isPending={controls.isPending}
-            pendingAction={controls.pendingAction}
-            onTrigger={controls.trigger}
-          />
+          {!run.readOnly && (
+            <RunLifecycleButtons
+              canStop={controls.canStop}
+              canContinue={controls.canContinue}
+              canCancel={controls.canCancel}
+              canRestart={controls.canRestart}
+              canRestartOnBranch={controls.canRestartOnBranch}
+              isPending={controls.isPending}
+              pendingAction={controls.pendingAction}
+              onTrigger={controls.trigger}
+            />
+          )}
           {action}
         </div>
       </div>

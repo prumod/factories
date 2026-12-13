@@ -87,10 +87,6 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
   instructions: "Do what the stage says.",
   verification: null,
   enforced: [],
-  routes: [
-    { to: "next", when: "the stage is done" },
-    { to: "rejected", when: "the issue is out of scope", label: "Reject" },
-  ],
   skills: ["triage", "local-check"],
   goalRounds: false,
   ...over,
@@ -115,7 +111,6 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
     { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } },
   ],
   "output-comment": [{ stage: "triage", output: "assessment", text: "Low risk; one file changes." }],
-  "needs-info": [{ questions: ["Include hidden columns?", "Is there a row limit?"] }],
   "gate-wait": [
     { name: "release", prompt: "Approve the release?", reason: undefined, threadUrl: null },
     {
@@ -125,19 +120,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
       threadUrl: "https://factory.example.test/factories/example/threads/thread-1",
     },
   ],
-  gate: [
-    {
-      label: "Plan approval",
-      text: "Approve the plan before any code is written?",
-      routes: [
-        { to: "implement", when: "the operator approves", label: "Approve" },
-        { to: "plan", when: "the operator asks for changes" },
-      ],
-    },
-  ],
-  "operator-answer": [{ answer: "Yes, include hidden columns." }],
   "operator-retry": [{ note: "Use the v2 client." }],
-  "plan-approval": [{}],
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
@@ -179,7 +162,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
   "stage-prompt": [
     [cfg, { stage: stageOf("triage") }],
     [cfg, { stage: stageOf("plan") }],
-    [cfg, { stage: stageOf("verify", { routes: [] }) }],
+    [cfg, { stage: stageOf("verify") }],
     [cfg, { stage: stageOf("stage", { skills: [], workerPrompt: "" }) }],
     [
       cfg,
@@ -218,7 +201,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
     [cfg, { stage: stageOf("implement", { goalRounds: true }) }],
   ],
   "session-recovery-prompt": [[cfg, { transcript: "/workspace/.factory/session-transcript.jsonl" }]],
-  "grading-prompt": [[cfg, { worker: cfg.workers.get("grader")! }]],
+  "grading-prompt": [[cfg, {}]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
   list.forEach(

@@ -92,6 +92,14 @@ function ForemanConversation({
       at: milestone.at,
       node: <Divider key={`milestone-${index}`} milestone={milestone} />,
     })),
+    ...thread.comments.map((comment) => ({
+      at: comment.at,
+      node: (
+        <li key={`issue-comment-${comment.id}`}>
+          <ForemanMessage author={comment.author}>{comment.text}</ForemanMessage>
+        </li>
+      ),
+    })),
     ...conversation.messages.map((message) => ({
       at: message.at,
       node: (
@@ -117,7 +125,7 @@ function ForemanConversation({
               {turn.reply ??
                 (turn.failed ? "The Foreman could not answer this follow-up." : "Waiting for the Foreman…")}
             </ForemanMessage>
-            <ForemanProposal thread={thread} turn={turn} />
+            {!thread.readOnly && <ForemanProposal thread={thread} turn={turn} />}
           </li>
         ),
       },
@@ -129,7 +137,10 @@ function ForemanConversation({
       <ol aria-label="Run milestones and conversation" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {entries.map(({ node }) => node)}
       </ol>
-      {gate ?? ((thread.run.kind !== "question" || thread.run.state === "DONE") && <ForemanComposer thread={thread} />)}
+      {gate ??
+        (!thread.readOnly && (thread.run.kind !== "question" || thread.run.state === "DONE") && (
+          <ForemanComposer thread={thread} />
+        ))}
     </>
   );
 }

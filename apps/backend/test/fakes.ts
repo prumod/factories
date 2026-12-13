@@ -632,6 +632,7 @@ export class MemDb implements Partial<Db> {
       state_entered_at: t,
       arrival_at: t,
       factory_version: "v",
+      definition_format: "0.1",
       fix_attempts: 0,
       plan: null,
       verdict: null,
@@ -800,6 +801,24 @@ export class MemDb implements Partial<Db> {
     }
     Object.assign(s, structuredClone(end));
     return true;
+  }
+  async pendingFollowUpRuns(): Promise<Array<Run>> {
+    return [];
+  }
+  async recoverFollowUpDecisions(): Promise<void> {}
+  async currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+    return (
+      (await this.stepsForRun(run.id))
+        .filter((step) => step.state_seq === run.state_seq)
+        .sort((a, b) => b.try - a.try)[0] ?? null
+    );
+  }
+  async workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+    return (
+      (await this.stepsForRun(run.id))
+        .filter((step) => step.state_seq === run.state_seq && !step.follow_up_id)
+        .sort((a, b) => b.try - a.try)[0] ?? null
+    );
   }
   async stepsForRun(runId: string): Promise<Array<Step>> {
     return [...this.steps.values()].flatMap((s) => (s.run_id === runId ? [structuredClone(s)] : []));

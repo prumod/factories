@@ -46,9 +46,9 @@ function Settings({ worker }: { worker: WorkerDetail }) {
         <span className="font-mono">{worker.model}</span>
         {worker.modelIsDefault && <DefaultBadge />}
       </Field>
-      <Field term="Effort">
-        {worker.effort ?? "Claude Code's default"}
-        {worker.effort && worker.effortIsDefault && <DefaultBadge />}
+      <Field term="Reasoning level">
+        {worker.reasoningLevel ?? "Harness default"}
+        {worker.reasoningLevel && worker.reasoningLevelIsDefault && <DefaultBadge />}
       </Field>
       <Field term="Runner">
         {worker.runner}

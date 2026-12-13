@@ -8,7 +8,7 @@ import type { StageContext } from "../src/templates.js";
 import { golden } from "./fixtures.js";
 import { tmpPath, write } from "./helpers.js";
 
-function makeMinimalV1Alpha2(root: string = tmpPath()): string {
+function makeDefinition(root: string = tmpPath()): string {
   mkdirSync(join(root, "workers/foreman"), { recursive: true });
   mkdirSync(join(root, "workers/implementer"), { recursive: true });
   mkdirSync(join(root, "stages"), { recursive: true });
@@ -19,7 +19,7 @@ function makeMinimalV1Alpha2(root: string = tmpPath()): string {
 
   write(
     join(root, "factory.yaml"),
-    `schemaVersion: v1alpha2
+    `schemaVersion: "0.1"
 name: acme-factory
 description: Automated factory for Acme Corp.
 alias: Acme
@@ -30,20 +30,11 @@ workerDefaults:
   model: example-sonnet-1
   runner: linux-small
 blueprint:
-  entry: triage
+  worker: foreman
+  start: { to: triage }
   stages:
-    - id: triage
-      worker: foreman
-      routes:
-        - to: implement
-          when: issue is ready
-        - to: rejected
-          when: issue is out of scope
-    - id: implement
-      worker: implementer
-      routes:
-        - to: done
-          when: implementation complete
+    triage: { worker: foreman, prompt: { file: stages/triage.md }, to: implement }
+    implement: { worker: implementer, prompt: { file: stages/implement.md }, to: end }
 max_fix_attempts: 2
 max_goal_rounds: 3
 max_concurrent_runs: 1
@@ -60,7 +51,7 @@ sandbox_user:
   gid: 1000
 notify:
   adapter: slack
-  events: [ESCALATED, NEEDS_INFO]
+  events: [ESCALATED, AWAIT_GATE]
 git_author:
   name: acme-bot
   email: bot@acme.example
@@ -71,7 +62,7 @@ git_author:
     join(root, "workers/foreman/worker.md"),
     `---
 description: Triages incoming issues and coordinates runs.
-workerRole: FOREMAN
+workerRole: foreman
 ---
 # Foreman
 `,
@@ -81,7 +72,7 @@ workerRole: FOREMAN
     join(root, "workers/implementer/worker.md"),
     `---
 description: Implements scoped changes in the target repository.
-workerRole: IMPLEMENT
+workerRole: implement
 ---
 # Implementer
 `,
@@ -128,7 +119,6 @@ triggers:
 `,
   );
 
-  write(join(root, "policies/egress.yaml"), "kind: egress\ndefault_action: deny\nallow:\n  - api.github.com\n");
   write(join(root, "policies/redaction.yaml"), "kind: redaction\nenv_values: []\npatterns: []\n");
 
   return root;
@@ -174,7 +164,7 @@ const SAMPLE_RUN = {
 
 describe("core-owned .tsx templates", () => {
   test("renders Code host comments and the PR body without per-repo messages/ or prompts/", () => {
-    const dir = makeMinimalV1Alpha2();
+    const dir = makeDefinition();
     const cfg = load(dir);
 
     const deliverable = cfg.emit("deliverable", SAMPLE_RUN, {
@@ -185,19 +175,8 @@ describe("core-owned .tsx templates", () => {
     expect(deliverable).toContain("npm test");
     expect(deliverable).toContain("run-42");
 
-    const needsInfo = cfg.emit("needs-info", SAMPLE_RUN, { questions: ["Which OAuth provider?"] });
-    expect(needsInfo).toContain("Which OAuth provider?");
-    expect(needsInfo).toContain("run-42");
-
-    const opAnswer = cfg.emit("operator-answer", SAMPLE_RUN, { answer: "Use GitHub OAuth." });
-    expect(opAnswer).toContain("Use GitHub OAuth.");
-
     const opRetry = cfg.emit("operator-retry", SAMPLE_RUN, { note: "Retry after flaky CI." });
     expect(opRetry).toContain("Retry after flaky CI.");
-
-    const planApproval = cfg.emit("plan-approval", SAMPLE_RUN, {});
-    expect(planApproval).toContain("medium");
-    expect(planApproval).toContain("/factory approve");
 
     const prOpened = cfg.emit("pr-opened", SAMPLE_RUN, {});
     expect(prOpened).toContain("https://github.com/acme/app/pull/12");
@@ -235,13 +214,7 @@ const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>)
         text: "Low risk; one file changes.",
       }),
   ],
-  [
-    "needs-info",
-    (cfg) => cfg.emit("needs-info", SAMPLE_RUN, { questions: ["Which OAuth provider?", "Which scopes?"] }),
-  ],
-  ["operator-answer", (cfg) => cfg.emit("operator-answer", SAMPLE_RUN, { answer: "Use GitHub OAuth." })],
   ["operator-retry", (cfg) => cfg.emit("operator-retry", SAMPLE_RUN, { note: "Retry after flaky CI." })],
-  ["plan-approval", (cfg) => cfg.emit("plan-approval", SAMPLE_RUN, {})],
   ["pr-opened", (cfg) => cfg.emit("pr-opened", SAMPLE_RUN, {})],
   ["escalated", (cfg) => cfg.emit("escalated", SAMPLE_RUN, { reason: "CI failed twice" })],
   ["rejected", (cfg) => cfg.emit("rejected", SAMPLE_RUN, { reason: "Out of scope" })],
@@ -261,7 +234,7 @@ describe("the Foreman's Run Thread prompt", () => {
   test.each([false, true])(
     "tells the Foreman to say it could not read the runs, never to guess, when the read tools are missing (question: %s)",
     (question) => {
-      const cfg = load(makeMinimalV1Alpha2());
+      const cfg = load(makeDefinition());
 
       const prompt = cfg.emit("foreman-reply-prompt", SAMPLE_RUN, { workerPrompt: "Drive the run.", question });
 
@@ -272,7 +245,7 @@ describe("the Foreman's Run Thread prompt", () => {
 });
 
 describe("core-owned .tsx templates: exact rendered output", () => {
-  const cfg = load(makeMinimalV1Alpha2());
+  const cfg = load(makeDefinition());
 
   test.each(RENDERINGS)("%s renders exactly its golden Markdown", (name, render) => {
     expect(render(cfg)).toBe(golden(`core-templates/${name}`));
@@ -281,7 +254,7 @@ describe("core-owned .tsx templates: exact rendered output", () => {
 
 describe("core context around a Stage's Markdown, on a Stage of any kind", () => {
   test("a non-implement work Stage renders the enforced rules and the protected paths", () => {
-    const cfg = load(makeMinimalV1Alpha2());
+    const cfg = load(makeDefinition());
     const stage: StageContext = {
       id: "review",
       kind: "stage",
@@ -290,7 +263,6 @@ describe("core context around a Stage's Markdown, on a Stage of any kind", () =>
       instructions: "# Review\nCheck the change.\n",
       verification: null,
       enforced: [{ stake: "no-secrets", rule: "Never commit credentials." }],
-      routes: [],
       skills: [],
       goalRounds: false,
     };

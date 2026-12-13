@@ -141,7 +141,15 @@ function outside(): Outside {
   return {
     cfg,
     gh,
-    intake: new GitHubIntake(gh, repo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
+    intake: new GitHubIntake(gh, repo, [
+      {
+        name: trig.name,
+        event: "issue_assigned",
+        assignees: trig.filter.assignees,
+        labels: trig.filter.labels,
+        authors: [],
+      },
+    ]),
     sb,
     clock: new FakeClock(),
     remote,
@@ -276,7 +284,7 @@ describe("the whole run", () => {
         expect(o.gh.comments).toHaveLength(2);
         expect(o.gh.calls.filter((c) => c === `POST /repos/${o.gh.repo}/issues/${ISSUE}/comments`)).toHaveLength(2);
         const markers = o.gh.markers(ISSUE);
-        expect([...markers.keys()].sort()).toEqual([`${run.id}:deliverable:2`, `${run.id}:pr`].sort());
+        expect([...markers.keys()].sort()).toEqual([`${run.id}:comment:triage:2`, `${run.id}:pr`].sort());
         for (const [key, count] of markers) expect([key, count]).toEqual([key, 1]);
 
         // ---- redaction: stored and posted text never carries the token; the redacted form does ----

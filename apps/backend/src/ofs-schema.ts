@@ -7,7 +7,7 @@ import type { Dict } from "./config.js";
 
 const validators = new Map<string, Ajv2020>();
 
-// The extension schemas reuse the legacy constraints for keys whose meaning did not change.
+const extensions = "factory-extensions.schema.json";
 const factoryKeys = [
   "alias",
   "base_branch",
@@ -27,13 +27,7 @@ const factoryKeys = [
   "timeouts_minutes",
   "wait_for_ci_checks",
 ];
-const legacyFactory = "v1alpha2-factory.schema.json";
-const legacyWorker = "v1alpha2-worker.schema.json";
-
-function addLegacy(ajv: Ajv2020, coreDir: string, file: string, name: string): void {
-  const schema: Dict = JSON.parse(readFileSync(join(coreDir, "schemas", file), "utf8"));
-  ajv.addSchema({ ...schema, $id: name }, name);
-}
+const stageSkills = { $ref: `${extensions}#/$defs/stage/properties/skills` };
 
 /** Adds our keys to an upstream `properties` object; a key upstream already defines means the overlay no longer matches. */
 function addKeys(name: string, pointer: string, target: unknown, keys: Dict): void {
@@ -49,18 +43,18 @@ export function overlaySchema(name: string, schema: Dict): Dict {
       name,
       "/properties",
       schema.properties,
-      Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${legacyFactory}#/properties/${key}` }])),
+      Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${extensions}#/properties/${key}` }])),
     );
     addKeys(name, "/$defs/blueprintStage/properties", schema.$defs?.blueprintStage?.properties, {
-      skills: { $ref: `${legacyFactory}#/$defs/stage/properties/skills` },
+      skills: stageSkills,
       comment: {
         type: "string",
         minLength: 1,
         description:
           "The name of one output of the Stage's result (a field of `outputs`, else a top-level field) that the core posts on the issue once per visit.",
       },
-      goal_rounds: { $ref: `${legacyFactory}#/$defs/stage/properties/goal_rounds` },
-      rework_limit: { $ref: `${legacyFactory}#/$defs/stage/properties/rework_limit` },
+      goal_rounds: { $ref: `${extensions}#/$defs/stage/properties/goal_rounds` },
+      rework_limit: { $ref: `${extensions}#/$defs/stage/properties/rework_limit` },
     });
   }
   if (name === "automation.schema.json") {
@@ -69,7 +63,7 @@ export function overlaySchema(name: string, schema: Dict): Dict {
     });
   }
   if (name === "worker.schema.json") {
-    addKeys(name, "/properties", schema.properties, { skills: { $ref: `${legacyWorker}#/properties/skills` } });
+    addKeys(name, "/properties", schema.properties, { skills: stageSkills });
   }
   return schema;
 }
@@ -79,8 +73,7 @@ function ofsValidator(coreDir: string): Ajv2020 {
   if (cached) return cached;
   const ajv = new Ajv2020({ allErrors: true, strict: false });
   addFormatsModule.default(ajv);
-  addLegacy(ajv, coreDir, "factory.schema.json", legacyFactory);
-  addLegacy(ajv, coreDir, "worker.schema.json", legacyWorker);
+  ajv.addSchema(JSON.parse(readFileSync(join(coreDir, "schemas", extensions), "utf8")), extensions);
   const dir = join(coreDir, "schemas", "open-factory-spec");
   for (const name of readdirSync(dir).filter((file) => file.endsWith(".schema.json"))) {
     const schema: Dict = JSON.parse(readFileSync(join(dir, name), "utf8"));

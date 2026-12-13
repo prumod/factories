@@ -110,10 +110,8 @@ function flatStage(root: string, id: string, raw: Dict, parent: string | null): 
     ...(path === undefined ? {} : { path }),
     stage: {
       id,
-      leafId: id,
       label: raw.displayName ?? id,
       parent,
-      kind: "work",
       worker: raw.worker,
       prompt: path === undefined ? raw.prompt : readFileSync(path, "utf8").trim(),
       description: raw.description ?? undefined,
@@ -333,23 +331,21 @@ function checkCodeForges(raw: Dict, path: string): void {
   }
 }
 
-/** A 0.1 definition has no approval requests: an unplanned approval is a Question with `approve` and `decline` choices. */
-function checkNoApprovals(parsed: unknown, path: string): void {
-  if (parsed === null || typeof parsed !== "object" || !("blueprint" in parsed)) return;
-  const { blueprint } = parsed;
-  if (blueprint !== null && typeof blueprint === "object" && Object.hasOwn(blueprint, "approvals")) {
-    throw new Error(
-      `${path}: blueprint.approvals: a 0.1 definition has no approvals map: ask a Question with the choices "approve" and "decline"`,
-    );
-  }
-}
-
 const coreTimeoutStates = new Set([...CORE_PHASES, ...FIXED_WAIT_STATES]);
 
 export function readOfsDefinition(root: string, coreDir: string, text: string): OfsDefinition {
   const path = join(root, "factory.yaml");
   const parsed = parseYaml(text, path);
-  checkNoApprovals(parsed, path);
+  if (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    "schemaVersion" in parsed &&
+    parsed.schemaVersion === "v1alpha2"
+  ) {
+    throw new Error(
+      `${path}: v1alpha2 was removed. Migrate to Open Factory Spec 0.1 using the migration guide in docs/running.md#migrate-a-definition-to-open-factory-spec-01`,
+    );
+  }
   const raw = checkOfsSchema(coreDir, "factory.schema.json", path, parsed);
   checkRepositoryForges(raw, path);
   if (!raw.blueprint) throw new Error(`${path}: definitions without a blueprint are not supported yet`);
@@ -388,13 +384,11 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     stages.set(stage.id, stage);
   }
   const blueprint: Blueprint = {
-    format: "0.1",
     worker: raw.blueprint.worker,
     entry: start[0]!.to,
     ...(Array.isArray(raw.blueprint.start.to) ? { startTransitions: start } : {}),
     stages,
     order: [...stages.keys()],
-    approvals: {},
   };
   checkBlueprint(root, blueprint, start, workers);
   for (const state of Object.keys(raw.timeouts_minutes ?? {})) {

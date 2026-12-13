@@ -1,14 +1,3 @@
-/**
- * The harness for the wait scenarios of spec #178 (features/waits/approval-requests.feature and questions.feature): a real Engine on
- * a real Postgres (usePostgres), a real run record and step, and a real Redactor. Outside the factory only the sandboxes are fake:
- * LocalSandboxes records each create, snapshot, restore and delete. A Worker's answer reaches the engine as its step's outcome.
- *
- * The blueprint is the engine test definition with the scenarios' Stages: `spec` (the planner's Stage, renamed from `plan`) and a
- * `rework_limit` of 1 on it, plus `approvals` (where an approved `content` request leads). Those keys are not in the schema yet:
- * they are the red tests' fixture, and the implementation must accept them.
- */
-import { renameSync } from "node:fs";
-import { join } from "node:path";
 import { expect } from "vitest";
 
 import { NullNotifier } from "../src/adapters/notify.js";
@@ -20,7 +9,7 @@ import { now } from "../src/db.js";
 import type { PgDb, Run } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import { routeRunActions } from "../src/engine-actions.js";
-import type { RunActionOutcome, RunActions } from "../src/engine-actions.js";
+import type { RunActions } from "../src/engine-actions.js";
 import { createPushBroker } from "../src/push-broker.js";
 import { Redactor } from "../src/redact.js";
 import { runPrompt } from "../src/run-views.js";
@@ -39,28 +28,23 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 let definitionDir: string | undefined;
 export function waitsDefinition(): string {
   if (definitionDir) return definitionDir;
-  definitionDir = variant((factory, dir) => {
+  definitionDir = variant((factory) => {
     const plan = stageOf(factory, "plan");
-    plan.id = "spec";
-    plan.rework_limit = 1;
-    plan.routes.push({ to: "spec", when: "the answer to a question changes the plan" });
-    stageOf(factory, "triage").routes[0].to = "spec";
-    stageOf(factory, "approve-plan").routes[1].to = "spec";
-    renameSync(join(dir, "stages/plan.md"), join(dir, "stages/spec.md"));
+    delete factory.blueprint.stages.plan;
+    factory.blueprint.stages.spec = {
+      ...plan,
+      rework_limit: 1,
+      to: [
+        { stage: "spec", when: "The plan needs rework" },
+        { stage: "implement", when: "The plan is ready" },
+      ],
+    };
+    stageOf(factory, "triage").to = "spec";
     factory.timeouts_minutes.spec = factory.timeouts_minutes.plan;
     delete factory.timeouts_minutes.plan;
-    factory.timeouts_minutes.AWAIT_APPROVAL = 10_080;
-    factory.timeouts_minutes.AWAIT_ANSWER = 10_080;
-    factory.blueprint.approvals = { content: { approve: "implement" } };
   });
   return definitionDir;
 }
-
-/** The engine's operator actions, with the two the scenarios add: a decline with a note, and an answer that names the state it answers. */
-export type WaitActions = Omit<RunActions, "answerRun"> & {
-  answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
-  declineRun(runId: string, stateSeq: number, note: string): Promise<RunActionOutcome>;
-};
 
 export function makeTicket(): Ticket {
   return {
@@ -89,7 +73,7 @@ export class Waits {
     readonly db: PgDb,
     readonly sb: LocalSandboxes,
     readonly engine: Engine,
-    readonly actions: WaitActions,
+    readonly actions: RunActions,
     readonly runId: string,
   ) {}
 
@@ -181,7 +165,7 @@ export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
  * The Given of a wait: the Worker's request enters `state`. Its failure names the precondition, so a missing wait reads as the
  * missing behavior it is.
  */
-export async function enterWait(w: Waits, state: "AWAIT_APPROVAL" | "AWAIT_ANSWER", outcome: Dict): Promise<void> {
+export async function enterWait(w: Waits, state: "AWAIT_GATE" | "AWAIT_ANSWER", outcome: Dict): Promise<void> {
   await w.startWorker();
   await w.submit(outcome);
   expect((await w.run()).state, `precondition: the Worker's request enters ${state}`).toBe(state);

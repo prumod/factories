@@ -131,6 +131,39 @@ test("a free-text answer is sent redacted, and the run returns to the asking Sta
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
+test("a double click on Send answer posts one answer and closes the Question", async ({ page }) => {
+  const id = await seed.add(questionRun(605, "Double submit"));
+  const threadId = await openThread(page, id);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let posts = 0;
+  await page.route(`**${actionUrl(threadId, id)}`, async (route) => {
+    posts++;
+    await held;
+    await route.continue();
+  });
+  const reply = answerBox(page);
+  await reply.getByRole("textbox", { name: "Reply" }).fill("Use v2");
+  const send = reply.getByRole("button", { name: "Send answer" });
+
+  try {
+    await send.evaluate((button) => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await expect(send).toBeDisabled();
+  } finally {
+    release();
+  }
+
+  const answers = milestones(page).filter({ hasText: /AWAIT_ANSWER → triage.*the operator answered: Use v2/ });
+  await expect(answers).toHaveCount(1, { timeout: 15_000 });
+  await expect(reply).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+
 test("an answer from a tab that saw an older stateSeq is refused and the run keeps waiting", async ({ page }) => {
   const id = await seed.add(questionRun(603, "Stale answer", ["v1", "v2"]));
   const threadId = await openThread(page, id);

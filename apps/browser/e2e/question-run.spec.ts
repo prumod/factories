@@ -48,24 +48,6 @@ test("a person asks a question from New run and reads the Foreman's answer", asy
   }
 });
 
-test("the dashboard API refuses questions for a v1alpha2 factory", async ({ page }) => {
-  const deployment = new Deployment();
-  try {
-    await deployment.start();
-    await page.goto(`${deployment.url}/runs`);
-    await signInOnGitHub(page, ALLOWED.login);
-
-    const response = await page.request.post(`${deployment.url}/api/dashboard/factories/${FACTORY_NAME}/runs`, {
-      data: { kind: "question", text: "Which runs escalated?" },
-    });
-
-    expect(response.status()).toBe(400);
-    expect(await response.json()).toEqual({ error: "New run requires an Open Factory Spec 0.1 factory." });
-  } finally {
-    await deployment.close();
-  }
-});
-
 test("the dashboard API refuses Restart and a follow-up before the Foreman answers", async ({ page }) => {
   const deployment = new Deployment();
   try {

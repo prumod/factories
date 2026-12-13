@@ -7,15 +7,6 @@
   "oneOf": [
     {
       "additionalProperties": false,
-      "required": ["kind", "default_action", "allow"],
-      "properties": {
-        "kind": {"const": "egress"},
-        "default_action": {"const": "deny"},
-        "allow": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+$"}}
-      }
-    },
-    {
-      "additionalProperties": false,
       "required": ["kind", "env_values", "patterns"],
       "properties": {
         "kind": {"const": "redaction"},

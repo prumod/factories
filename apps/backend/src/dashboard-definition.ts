@@ -89,8 +89,6 @@ export interface SettingsSources {
     | "limit"
     | "pollIntervalS"
     | "timeoutsMinutes"
-    | "gateTimeoutsMinutes"
-    | "planApprovalRisks"
     | "waitForChecks"
     | "protectedPaths"
     | "testCommand"
@@ -117,8 +115,6 @@ export function factorySettings(
     maxStepRetries: d.limit("max_step_retries"),
     pollIntervalSeconds: d.pollIntervalS,
     timeoutsMinutes: d.timeoutsMinutes,
-    gateTimeoutsMinutes: d.gateTimeoutsMinutes,
-    planApprovalRisks: d.planApprovalRisks.map(redact),
     waitForCiChecks: d.waitForChecks,
     protectedPaths: d.protectedPaths.map(redact),
     testCommand: d.testCommand === null ? null : redact(d.testCommand),

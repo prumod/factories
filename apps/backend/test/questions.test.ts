@@ -17,15 +17,6 @@ const TRIAGE_ACCEPT = {
   deliverable: "A subtract function",
   verification: "unit test",
 };
-const PLAN_BACK_TO_SPEC = {
-  skill: "plan",
-  summary: "Rework",
-  steps: ["write it"],
-  files: ["src/index.js"],
-  tests: ["test/index.test.js"],
-  risk: "low",
-  route: "spec",
-};
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
 
 describe("Questions (features/waits/questions.feature)", () => {
@@ -76,23 +67,6 @@ describe("Questions (features/waits/questions.feature)", () => {
 
     expect((await w.run()).state).toBe("spec");
     expect((await w.lastMove()).reason).toContain("Use v2, and keep the v1 route working");
-  });
-
-  dbTest("Question answer that sends work back counts toward the target Stage's Rework limit", async () => {
-    // state verification
-    const { db } = await freshDb();
-    const w = await startWaits(db, "spec");
-    await enterWait(w, "AWAIT_APPROVAL", { skill: "approval", kind: "stage move", text: "Move on to implement?" });
-    await atStateSeq(w, "AWAIT_APPROVAL", 4);
-    await w.actions.declineRun(w.runId, 4, "first note");
-    await enterWait(w, "AWAIT_ANSWER", QUESTION);
-    await atStateSeq(w, "AWAIT_ANSWER", 6);
-    await w.actions.answerRun(w.runId, "v1", 6);
-
-    await w.engine.tick();
-    await w.submit(PLAN_BACK_TO_SPEC);
-
-    expect((await w.run()).state).toBe("ESCALATED");
   });
 
   dbTest("Stale stateSeq on a Question answer is refused", async () => {

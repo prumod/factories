@@ -27,7 +27,7 @@ function implementingRun(number: number, title: string) {
     history: [
       { state: "triage", at: after(start, 1 * MIN), reason: "labelled issue" },
       { state: "plan", at: after(start, 3 * MIN), reason: "triage accepted" },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(start, 10 * MIN), reason: "high risk plan" },
+      { state: "AWAIT_GATE", at: after(start, 10 * MIN), reason: "high risk plan" },
       { state: "implement", at: after(start, 40 * MIN), reason: "plan approved", attempt: 1 },
     ],
   };
@@ -61,7 +61,7 @@ test("Rewind and Rerun appear only on reached step rows, not on the queue or the
   // The stay bars are buttons too, so the controls are matched by their names.
   const controls = /^(Rewind|Rerun)/;
   await expect(phaseRow(page, "Queued").getByRole("button", { name: controls })).toHaveCount(0);
-  await expect(phaseRow(page, "Plan approval").getByRole("button", { name: controls })).toHaveCount(0);
+  await expect(phaseRow(page, "Awaiting Gate reply").getByRole("button", { name: controls })).toHaveCount(0);
   // A step the run never reached has no row at all.
   await expect(phaseRow(page, "Verify")).toHaveCount(0);
 });

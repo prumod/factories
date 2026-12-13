@@ -14,11 +14,8 @@ export interface PhaseLook {
 
 const LOOKS: Record<string, { label: string; bar: string }> = {
   RECEIVED: { label: "Queued", bar: "bg-zinc-400/10 border-zinc-400/60 text-zinc-300" },
-  NEEDS_INFO: { label: "Needs info", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  AWAIT_PLAN_APPROVAL: { label: "Plan approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   AWAIT_GATE: { label: "Awaiting Gate reply", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   AWAIT_ANSWER: { label: "Awaiting answer", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
-  AWAIT_APPROVAL: { label: "Awaiting approval", bar: "bg-amber-400/15 border-amber-400/60 text-amber-200" },
   GRADE: { label: "Grade", bar: "bg-fuchsia-400/15 border-fuchsia-400/60 text-fuchsia-200" },
   OPEN_PR: { label: "Open PR", bar: "bg-emerald-400/15 border-emerald-400/60 text-emerald-200" },
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },
@@ -27,8 +24,9 @@ const LOOKS: Record<string, { label: string; bar: string }> = {
 /** A state the dashboard does not know yet: coloured by its kind, which the backend gives it. */
 const BY_KIND: Record<PhaseKind, string> = {
   queued: LOOKS.RECEIVED!.bar,
+  historical: LOOKS.RECEIVED!.bar,
   work: "bg-sky-400/15 border-sky-400/60 text-sky-200",
-  wait: LOOKS.NEEDS_INFO!.bar,
+  wait: LOOKS.AWAIT_GATE!.bar,
 };
 
 /** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
@@ -38,7 +36,7 @@ export function phaseLook({
   label,
   group,
 }: Pick<TimelinePhase, "state" | "kind" | "label" | "group">): PhaseLook {
-  const known = LOOKS[state];
+  const known = Object.hasOwn(LOOKS, state) ? LOOKS[state] : undefined;
   const title = known?.label ?? label ?? state;
   return { title, group, label: group ? `${group} / ${title}` : title, bar: known?.bar ?? BY_KIND[kind] };
 }

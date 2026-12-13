@@ -29,8 +29,11 @@ export class ForemanThread {
 
   private async run(runId: string): Promise<Run> {
     const run = await this.ctx.db.getRun(runId);
-    if (!run || run.factory !== this.ctx.cfg.name || this.ctx.cfg.blueprint?.format !== "0.1")
+    if (!run || run.factory !== this.ctx.cfg.name || !this.ctx.cfg.blueprint)
       throw new RunActionError("not_found", "this run has no Foreman conversation");
+    if (run.definition_format === null) {
+      throw new RunActionError("wrong_state", `run ${run.id} is read only`);
+    }
     return run;
   }
 

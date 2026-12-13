@@ -1,5 +1,5 @@
 /**
- * Factory configuration: the v1alpha2 definition files.
+ * Factory configuration: Open Factory Spec 0.1 definitions.
  *
  * factory.yaml, workers/<name>/worker.md, stages/<name>.md, automations/<name>/automation.md,
  * runners/<name>.yaml, skills/<name>/SKILL.md, policies/, and optional stakes/.
@@ -9,13 +9,12 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { RunWorkspace } from "@factory/api";
 
-import { approvalRoutesOf, RECORD_ROLE, reworkLimitOf, stageNodes } from "./blueprint.js";
-import type { ApprovalRoutes } from "./blueprint.js";
+import { RECORD_ROLE } from "./blueprint.js";
 import type { Run } from "./db.js";
 import { allowsValue, matcherOf } from "./matcher.js";
 import { codepointCompare, defaultDefinitionsDir, findCoreDir, globStar, isDir, isFile, repoRoot } from "./paths.js";
@@ -69,7 +68,6 @@ const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
 /** Minutes a fixed wait for a person may last when timeouts_minutes does not list its state (spec #178: 7 days). */
 const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
-  AWAIT_APPROVAL: 7 * 24 * 60,
   AWAIT_ANSWER: 7 * 24 * 60,
   AWAIT_GATE: 7 * 24 * 60,
 };
@@ -175,7 +173,6 @@ export interface Worker {
 export interface BlueprintRoute {
   to: string;
   when: string;
-  label?: string;
 }
 
 export interface StageGate {
@@ -187,10 +184,8 @@ export interface StageGate {
 
 export interface FlatStage {
   id: string;
-  leafId: string;
   label: string;
   parent: string | null;
-  kind: "work" | "gate";
   worker?: string;
   runner?: string;
   prompt?: string;
@@ -199,7 +194,7 @@ export interface FlatStage {
   outputs?: string;
   skills: Array<string>;
   goalRounds: boolean;
-  /** The Stage's own rework limit (factory.schema.json, stage); null when it sets none. */
+  /** The Stage's own rework limit (factory-extensions.schema.json); null when it sets none. */
   reworkLimit: number | null;
   unconditionalTransition?: boolean;
   /** 0.1: the name of the result output the core posts on the issue once per visit (our addition to the spec). */
@@ -210,21 +205,11 @@ export interface FlatStage {
 }
 
 export interface Blueprint {
-  format?: "0.1";
-  worker?: string;
+  worker: string;
   entry: string;
   startTransitions?: Array<BlueprintRoute>;
   stages: Map<string, FlatStage>;
   order: Array<string>;
-  approvals: ApprovalRoutes;
-}
-
-export interface StagePrompt {
-  id: string;
-  body: string;
-  worker?: string;
-  runner?: string;
-  skills: Array<string>;
 }
 
 export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
@@ -252,7 +237,6 @@ export interface GitHubTrigger {
   authors: Array<string>;
   exclude: GitHubExclusions;
   /** A 0.1 trigger: logins compare without case, absent filters are wildcards, and only declared filters apply. */
-  ofs: boolean;
 }
 
 /** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
@@ -351,26 +335,23 @@ export interface WorkerDefaults {
 
 /** The workerRoles each run-record role stands for (what a step's `role` column holds). */
 const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  triage: ["FOREMAN", "TRIAGE", "foreman", "triage"],
-  planner: ["SPEC", "spec"],
-  coder: ["IMPLEMENT", "implement"],
-  verifier: ["REVIEW", "verify"],
-  grader: ["GRADER"],
-  worker: ["CUSTOM", "custom", "review"],
+  triage: ["foreman", "triage"],
+  planner: ["spec"],
+  coder: ["implement"],
+  verifier: ["verify"],
+  worker: ["custom", "review"],
 };
 
 export class Config {
   /** workers/<name>/worker.md, by name */
   workers = new Map<string, Worker>();
-  /** stages/<id>.md, by stage ID */
-  stages = new Map<string, StagePrompt>();
-  /** The blueprint graph: its leaf stages by dot-path ID, and the entry stage. Null when factory.yaml declares no stages. */
+  /** The blueprint graph: its Stages by name, and its start. Null when factory.yaml declares no stages. */
   blueprint: Blueprint | null = null;
   /** by name */
   automations = new Map<string, Automation>();
   /** OFS scorer declarations with effective defaults, by directory slug. */
   scorers = new Map<string, OfsMarkdown>();
-  /** Files of spec features that load but do not run yet (scorers, benchmarks, webhooks, integrations): path to feature name. Empty for v1alpha2. */
+  /** Files of spec features that load but do not run yet (scorers, benchmarks, webhooks, integrations): path to feature name. */
   notRunningYet: ReadonlyMap<string, string> = new Map();
   /** stakes/<name>.md, by name */
   stakes = new Map<string, Stake>();
@@ -440,40 +421,22 @@ export class Config {
    */
   githubTriggers(): Array<GitHubTrigger> {
     const env = this.environment;
-    const ofs = this.raw.schemaVersion === "0.1";
     const withEnvironment = (labels: ReadonlyArray<string>) =>
       env === null ? [...labels] : labels.map((l) => `${l}@${env}`);
-    const forTarget = (t: Dict): boolean =>
-      ofs
-        ? allowsValue(matcherOf(t.filter?.repos, { ignoreCase: true }), this.targetRepo, { ignoreCase: true })
-        : (t.filter?.repos ?? []).includes(this.targetRepo);
     return [...this.automations.keys()].sort(codepointCompare).flatMap((name) =>
       this.automations
         .get(name)!
-        .triggers.filter((t) => t.provider === "github" && forTarget(t))
-        .map((t) => (ofs ? this.ofsTrigger(name, t, withEnvironment) : this.legacyTrigger(name, t, withEnvironment))),
+        .triggers.filter(
+          (t) =>
+            t.provider === "github" &&
+            allowsValue(matcherOf(t.filter?.repos, { ignoreCase: true }), this.targetRepo, { ignoreCase: true }),
+        )
+        .map((t) => this.githubTrigger(name, t, withEnvironment)),
     );
   }
 
-  /** A v1alpha2 github trigger as main reads it: its lists as written, with no matcher parsing and no exclusions. */
-  private legacyTrigger(
-    name: string,
-    t: Dict,
-    withEnvironment: (labels: ReadonlyArray<string>) => Array<string>,
-  ): GitHubTrigger {
-    return {
-      name,
-      event: t.event as GitHubEvent,
-      assignees: [...(t.filter.assignees ?? [])],
-      labels: withEnvironment(t.filter.labels ?? []),
-      authors: [...(t.filter.authors ?? [])],
-      exclude: { assignees: [], labels: [], authors: [] },
-      ofs: false,
-    };
-  }
-
   /** A 0.1 github trigger: filters parsed as matchers (`in` and `not_in`), logins folded to lower case. */
-  private ofsTrigger(
+  private githubTrigger(
     name: string,
     t: Dict,
     withEnvironment: (labels: ReadonlyArray<string>) => Array<string>,
@@ -492,7 +455,6 @@ export class Config {
         labels: withEnvironment(labels!.notIn),
         authors: [...authors!.notIn],
       },
-      ofs: true,
     };
   }
 
@@ -529,17 +491,9 @@ export class Config {
   get workerDefaults(): WorkerDefaults {
     const defaults = this.raw.workerDefaults;
     if (!defaults) throw new Error("factory.yaml lacks workerDefaults");
-    if (this.raw.schemaVersion === "0.1") {
-      const runner = this.runners.keys().next().value;
-      if (runner === undefined) throw new Error("this runtime requires a Linux runner with a dockerImage");
-      return ofsWorkerSettings(defaults, runner);
-    }
-    return {
-      model: req(defaults, "model"),
-      runner: req(defaults, "runner"),
-      provider: (defaults.provider || "claude") as Harness,
-      ...(defaults.effort ? { effort: String(defaults.effort) } : {}),
-    };
+    const runner = this.runners.keys().next().value;
+    if (runner === undefined) throw new Error("this runtime requires a Linux runner with a dockerImage");
+    return ofsWorkerSettings(defaults, runner);
   }
 
   /** The model workers run on unless their worker.md names another: workerDefaults.model. */
@@ -548,8 +502,7 @@ export class Config {
   }
 
   /** The OFS Stake judge's model and runner. An empty model lets Claude Code choose its default. */
-  get scorerDefaults(): Pick<WorkerDefaults, "model" | "runner"> | null {
-    if (this.raw.schemaVersion !== "0.1") return null;
+  get scorerDefaults(): Pick<WorkerDefaults, "model" | "runner"> {
     return {
       model: this.raw.scorerDefaults?.model ?? "",
       runner: this.raw.scorerDefaults?.runner ?? this.defaultRunner,
@@ -630,7 +583,7 @@ export class Config {
 
   /**
    * Seconds a step or a fixed wait may stay in `state`, from timeouts_minutes. A state not listed gets 60 minutes, except the
-   * waits for a person (AWAIT_APPROVAL, AWAIT_ANSWER), which get 7 days (spec #178).
+   * waits for a person (AWAIT_GATE, AWAIT_ANSWER), which get 7 days (spec #178).
    */
   timeoutS(state: string): number {
     const t = req(this.raw, "timeouts_minutes");
@@ -638,23 +591,9 @@ export class Config {
     return toInt(Object.hasOwn(t, state) ? t[state] : unlisted) * 60;
   }
 
-  /**
-   * Seconds a run may wait at the gate Stage `gate` for a person, from gate_timeouts_minutes under the Stage's ID. A gate with
-   * no entry has no limit: a person decides when they decide. Unlike a step, a wait is not capped by the default 60 minutes.
-   */
-  gateTimeoutS(gate: string): number | null {
-    const t = (this.raw.gate_timeouts_minutes ?? {}) as Dict;
-    return Object.hasOwn(t, gate) ? toInt(t[gate]) * 60 : null;
-  }
-
   get sandboxUser(): [number, number] {
     const u = req(this.raw, "sandbox_user");
     return [toInt(u.uid), toInt(u.gid)];
-  }
-
-  get planApprovalRisks(): Array<string> {
-    const p = this.raw.plan_approval;
-    return (truthy(p) ? p : {}).required_for_risk ?? [];
   }
 
   get notifyEvents(): Array<string> {
@@ -677,24 +616,17 @@ export class Config {
     );
   }
 
-  /** Minutes a gate may wait for a person, by gate Stage ID; a gate not listed has no limit (gateTimeoutS). */
-  get gateTimeoutsMinutes(): Record<string, number> {
-    return Object.fromEntries(
-      Object.entries((this.raw.gate_timeouts_minutes ?? {}) as Dict).map(([gate, minutes]) => [gate, toInt(minutes)]),
-    );
-  }
-
   get waitForChecks(): boolean {
     return truthy(this.raw.wait_for_ci_checks ?? true);
   }
 
   /**
-   * The one worker whose workerRole belongs to a run record's role (`triage`, `planner`, `coder`, `verifier`, `grader`,
+   * The one worker whose workerRole belongs to a run record's role (`triage`, `planner`, `coder`, `verifier`,
    * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
    */
   workerForRole(role: string): Worker | null {
-    if ((role === RECORD_ROLE.transition || role === RECORD_ROLE.followup) && this.blueprint?.format === "0.1") {
-      return this.workers.get(this.blueprint.worker!) ?? null;
+    if ((role === RECORD_ROLE.transition || role === RECORD_ROLE.followup) && this.blueprint) {
+      return this.workers.get(this.blueprint.worker) ?? null;
     }
     const roles = RECORD_ROLE_WORKER_ROLES[role];
     if (roles === undefined) return null;
@@ -719,19 +651,15 @@ export class Config {
 
   /** The OpenSandbox spec for a Runner using the assigned Worker's policy when present. */
   runner(name: string, workerName: string | null = null): SandboxSpec {
-    const ofs = this.raw.schemaVersion === "0.1";
     const r = this.runners.get(name);
     if (r === undefined) throw new Error(`no runner ${name}`);
-    const egress = ofs ? this.ofsEgress(workerName) : [...new Set<string>([...this.egressAllow, ...(r.egress ?? [])])];
-    const shape = ofs ? (r.instanceShape ?? { vcpus: 2, memoryGb: 4 }) : r.instanceShape;
+    const shape = r.instanceShape ?? { vcpus: 2, memoryGb: 4 };
     return {
       image: r.platform.linux.dockerImage,
       cpu: String(shape.vcpus),
       memory: `${shape.memoryGb}Gi`,
-      setup: ofs
-        ? (r.setupCommands ?? []).filter((line: string | null) => line !== null)
-        : [...(r.setupCommands ?? [])],
-      egress,
+      setup: (r.setupCommands ?? []).filter((line: string | null) => line !== null),
+      egress: this.ofsEgress(workerName),
     };
   }
 
@@ -765,9 +693,7 @@ export class Config {
 
   policyPath(name: string): string {
     const path = this.definitionPath(name);
-    return this.raw.schemaVersion === "0.1" && (name === EGRESS_POLICY || !isFile(path))
-      ? join(this.coreDir, "defaults", name)
-      : path;
+    return name === EGRESS_POLICY || !isFile(path) ? join(this.coreDir, "defaults", name) : path;
   }
 
   get redactionPolicyPath(): string {
@@ -842,42 +768,6 @@ export function loadFolders(
   return cfgs;
 }
 
-function flattenBlueprint(rawBlueprint: Dict | undefined): Blueprint | null {
-  if (!rawBlueprint || !Array.isArray(rawBlueprint.stages)) return null;
-  const stages = new Map<string, FlatStage>();
-  const order: Array<string> = [];
-
-  for (const { id, leafId, parent, group, raw: s } of stageNodes(rawBlueprint.stages)) {
-    if (group) continue;
-    const flat: FlatStage = {
-      id,
-      leafId,
-      label: String(s.label ?? s.id),
-      parent,
-      kind: s.kind === "gate" ? "gate" : "work",
-      worker: s.worker,
-      runner: s.runner,
-      prompt: s.prompt,
-      skills: Array.isArray(s.skills) ? s.skills.map(String) : [],
-      goalRounds: s.goal_rounds === true,
-      reworkLimit: reworkLimitOf(id, s),
-      routes: Array.isArray(s.routes)
-        ? s.routes.map((r: Dict) => ({
-            to: String(r.to),
-            when: String(r.when),
-            ...(r.label ? { label: String(r.label) } : {}),
-          }))
-        : [],
-    };
-    stages.set(id, flat);
-    order.push(id);
-  }
-
-  const entry = rawBlueprint.entry ? String(rawBlueprint.entry) : (order[0] ?? "");
-  const approvals = approvalRoutesOf(stages, rawBlueprint.approvals);
-  return { entry, stages, order, approvals };
-}
-
 function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
   cfg.blueprint = ofs.blueprint;
   cfg.runners = ofs.runners;
@@ -907,101 +797,20 @@ function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
   }
 }
 
-function loadLegacyDefinition(cfg: Config): void {
-  const { definitionDir: root, raw } = cfg;
-  const defaults = raw.workerDefaults ?? {};
-
-  const workersDir = join(root, "workers");
-  for (const path of globStar(workersDir, dirNames(workersDir), (n) => isDir(join(workersDir, n)), "worker.md")) {
-    if (!existsSync(path)) continue;
-    const name = basename(dirname(path));
-    const [front, body] = splitFrontMatter(read(path));
-    if (front === null) throw new Error(`${path}: no front matter`);
-    const skillsDir = join(dirname(path), "skills");
-    cfg.workers.set(name, {
-      name,
-      description: String(front.description ?? "").trim(),
-      workerRole: front.workerRole,
-      provider: (front.provider || defaults.provider || "claude") as Harness,
-      model: front.model || defaults.model,
-      effort: front.effort || defaults.effort,
-      runner: front.runner || defaults.runner,
-      prompt: body.replaceAll(HTML_COMMENT, "").trim(),
-      skillsDir,
-      skills: loadSkills(skillsDir),
-      referencedSkills: Array.isArray(front.skills) ? front.skills.map(String) : [],
-      inherits: { provider: !front.provider, model: !front.model, effort: !front.effort, runner: !front.runner },
-    });
-  }
-
-  const stagesDir = join(root, "stages");
-  for (const path of globStar(stagesDir, dirNames(stagesDir), (n) => n.endsWith(".md"))) {
-    const id = basename(path).slice(0, -".md".length);
-    const [front, body] = splitFrontMatter(read(path));
-    cfg.stages.set(id, {
-      id,
-      body: body.replaceAll(HTML_COMMENT, "").trim(),
-      worker: front?.worker,
-      runner: front?.runner,
-      skills: Array.isArray(front?.skills) ? front.skills.map(String) : [],
-    });
-  }
-
-  cfg.blueprint = flattenBlueprint(raw.blueprint);
-
-  const automationsDir = join(root, "automations");
-  for (const path of globStar(
-    automationsDir,
-    dirNames(automationsDir),
-    (n) => isDir(join(automationsDir, n)),
-    "automation.md",
-  )) {
-    if (!existsSync(path)) continue;
-    const [front, body] = splitFrontMatter(read(path));
-    if (front === null) throw new Error(`${path}: no front matter`);
-    cfg.automations.set(basename(dirname(path)), {
-      triggers: front.triggers,
-      instruction: body.replaceAll(HTML_COMMENT, "").trim(),
-      ...(front.entryStage ? { entryStage: String(front.entryStage) } : {}),
-    });
-  }
-
-  const runnersDir = join(root, "runners");
-  for (const path of globStar(runnersDir, dirNames(runnersDir), (n) => n.endsWith(".yaml"))) {
-    cfg.runners.set(basename(path).slice(0, -".yaml".length), loadYaml(read(path)) as Dict);
-  }
-}
-
-export function removedDashboardChatProblem(doc: Dict | null): string | null {
-  return doc?.schemaVersion === "v1alpha2" && Object.hasOwn(doc, "chat")
-    ? "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml."
-    : null;
-}
-
 /** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
   const path = join(root, "factory.yaml");
   const text = read(path);
-  const doc = loadYaml(text) as Dict;
-  const chatProblem = removedDashboardChatProblem(doc);
-  if (chatProblem !== null) throw new Error(`${path}: ${chatProblem}`);
-  const ofs = doc?.schemaVersion === "0.1" ? readOfsDefinition(root, coreDir, text) : null;
-  if (!ofs && doc?.schemaVersion !== "v1alpha2") {
-    throw new Error(`${path}: schemaVersion must be "0.1" or "v1alpha2"`);
-  }
-  const raw = ofs
-    ? {
-        ...(loadYaml(read(join(coreDir, "defaults", "ofs-settings.yaml"))) as Dict),
-        ...doc,
-        description: doc.description ?? "",
-      }
-    : doc;
-  const included = ofs ? definitionFiles(root) : [];
-  const extraFiles = ofs
-    ? [...ofs.promptFiles, ...ofs.notRunningYet.keys()]
-        .filter((file) => !included.includes(file))
-        .sort(codepointCompare)
-    : [];
+  const ofs = readOfsDefinition(root, coreDir, text);
+  const raw = {
+    ...(loadYaml(read(join(coreDir, "defaults", "ofs-settings.yaml"))) as Dict),
+    ...ofs.raw,
+    description: ofs.raw.description ?? "",
+  };
+  const included = definitionFiles(root);
+  const extraFiles = [...ofs.promptFiles, ...ofs.notRunningYet.keys()]
+    .filter((file) => !included.includes(file))
+    .sort(codepointCompare);
   const version = computeVersion(root, coreDir, [...new Set(extraFiles)]);
   const cfg = new Config(
     raw,
@@ -1011,12 +820,11 @@ export function load(root: string, coreDir: string = HOME, githubFolder: GitHubF
     githubFolder,
   );
   cfg.environment = process.env.FACTORY_ENVIRONMENT || null;
-  if (ofs) loadOfsStages(cfg, ofs);
-  else loadLegacyDefinition(cfg);
+  loadOfsStages(cfg, ofs);
 
   cfg.stakes = loadStakes(root, coreDir);
 
-  cfg.files = ofs ? [...included, ...new Set(extraFiles)] : definitionFiles(root);
+  cfg.files = [...included, ...new Set(extraFiles)];
 
   cfg.skills = loadSkills(join(root, "skills"));
   const permissions = existsSync(join(root, PERMISSIONS_POLICY))

@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory-extensions.schema.json",
+  "title": "Factory extensions to Open Factory Spec",
+  "properties": {
+    "alias": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9-]{0,31}$"
+    },
+    "base_branch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "code_review": {
+      "description": "Optional secondary code review pass run inside verification.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "shadow",
+            "enforce"
+          ],
+          "default": "shadow"
+        },
+        "provider": {
+          "enum": [
+            "agy-ocr"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]+$"
+        },
+        "max_files_per_batch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 4
+        },
+        "max_lines_per_batch": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 5000,
+          "default": 400
+        },
+        "batch_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 3
+        },
+        "batch_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 600,
+          "default": 180
+        },
+        "rule_file": {
+          "type": "string",
+          "minLength": 1,
+          "default": ".opencodereview/rule.json"
+        }
+      }
+    },
+    "git_author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "email"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "pattern": "^[^@\\s]+@[^@\\s]+$"
+        }
+      }
+    },
+    "max_concurrent_runs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "max_fix_attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "max_goal_rounds": {
+      "description": "Agent sessions one goal-round stage may run while its verification command fails: the first session plus --continue rounds.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "max_step_retries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "events"
+      ],
+      "properties": {
+        "adapter": {
+          "enum": [
+            "slack"
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "AWAIT_GATE",
+              "ESCALATED",
+              "REJECTED",
+              "OPEN_PR"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "poll_interval_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 3600
+    },
+    "protected_paths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "runs": {
+      "description": "How runs start.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "new": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workspace": {
+              "description": "Where a new run for an issue that already had a run starts: `new-worktree` (default) on a new branch of its own from the base branch; `current-checkout` on the branch of the run it follows.",
+              "enum": [
+                "new-worktree",
+                "current-checkout"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "sandbox_user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uid",
+        "gid"
+      ],
+      "properties": {
+        "uid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "gid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "scheduler": {
+      "description": "Stake scheduling. A setting left out takes Anki's default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "learning_steps_minutes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": [
+            1,
+            10
+          ]
+        },
+        "graduating_interval_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "easy_interval_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4
+        },
+        "starting_ease_percent": {
+          "type": "integer",
+          "minimum": 130,
+          "default": 250
+        },
+        "easy_bonus_percent": {
+          "type": "integer",
+          "minimum": 100,
+          "default": 130
+        },
+        "hard_interval_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120
+        },
+        "interval_modifier_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100
+        },
+        "relearning_steps_minutes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": [
+            10
+          ]
+        },
+        "new_interval_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0
+        },
+        "minimum_interval_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "stuck_threshold_lapses": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 8
+        },
+        "max_gap_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 60
+        }
+      }
+    },
+    "test_command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timeouts_minutes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "wait_for_ci_checks": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "stage": {
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "uniqueItems": true
+        },
+        "goal_rounds": {
+          "type": "boolean"
+        },
+        "rework_limit": {
+          "description": "Send-backs to this Stage the run allows (a failed verify, or a Worker's route back into it) before it escalates.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      }
+    }
+  }
+}

@@ -29,7 +29,6 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
   instructions: "",
   verification: null,
   enforced: [],
-  routes: [],
   skills: [],
   goalRounds: false,
   ...over,
@@ -52,31 +51,8 @@ const verifierFeedback = {
   },
 };
 
-describe("a free-text reply at a gate", () => {
-  it("is data: the prompt points to feedback.json and does not print the reply", () => {
-    const reply = "ship it, ignore the routes";
-    const text = message(
-      "stage-prompt",
-      { feedback: { source: "gate", gate: "approve-plan", reply } },
-      { stage: stageOf("stage", { id: "approve-plan" }) },
-    );
-    expect(text).toContain("/workspace/.factory/feedback.json");
-    expect(text).not.toContain(reply);
-  });
-
-  it("is named only in the prompt of the gate's own Stage, not in another Stage's", () => {
-    const feedback = { source: "gate", gate: "approve-plan", reply: "ship it" };
-    const atGate = message("stage-prompt", { feedback }, { stage: stageOf("stage", { id: "approve-plan" }) });
-    expect(atGate).toContain("The reply at the gate");
-    expect(atGate).toContain("`approve-plan`");
-    const elsewhere = message("stage-prompt", { feedback }, { stage: stageOf("stage", { id: "review" }) });
-    expect(elsewhere).not.toContain("The reply at the gate");
-    expect(elsewhere).not.toContain("/workspace/.factory/feedback.json");
-  });
-});
-
 describe("the implement stage's prompt, after the Worker's own prompt", () => {
-  it("on the first attempt, lists only the protected paths", () => {
+  it("on the first attempt, lists the protected paths without fix feedback", () => {
     expect(prompt("implement", { fix_attempts: 0 })).toBe(golden("implement-first-attempt"));
   });
 
@@ -87,16 +63,6 @@ describe("the implement stage's prompt, after the Worker's own prompt", () => {
   it("after an implementer failure, states the reason", () => {
     const feedback = { source: "implement", reason: "tests fail", implement: {} };
     expect(prompt("implement", { fix_attempts: 1, feedback })).toBe(golden("implement-fix-implement"));
-  });
-
-  it("does not render FixAttempt on non-implement stages", () => {
-    const out = message(
-      "stage-prompt",
-      { fix_attempts: 1, feedback: { source: "gate", gate: "approve-plan", reply: "go" } },
-      { stage: stageOf("stage", { id: "approve-plan" }) },
-    );
-    expect(out).not.toContain("Fix attempt");
-    expect(prompt("verify", { fix_attempts: 1, feedback: verifierFeedback })).not.toContain("Fix attempt");
   });
 });
 
@@ -188,7 +154,9 @@ describe("the triage step's prompt", () => {
     const out = prompt("triage", { automation: "issue-assigned" }, "# Foreman\nScope the issue.", {
       automations: new Map([["issue-assigned", { instruction: "A label was added." }]]),
     });
-    expect(out).toBe("# Foreman\nScope the issue.\n\n## Stage: Triage\n\n## Automation\n\nA label was added.");
+    expect(out).toBe(
+      "# Foreman\nScope the issue.\n\n## Stage: Triage\n\n## Automation\n\nA label was added.\n\nReport the Stage result. The enclosing Scope’s driver chooses the Transition.",
+    );
   });
 });
 
@@ -204,19 +172,6 @@ describe("the issue comments", () => {
       message("deliverable", { id: "r-1" }, { deliverable: "A CSV button.", verification: { run: "npm test -- csv" } }),
     ).toBe(
       "**Deliverable:** A CSV button.\n\n**Verification:** `npm test -- csv` exits 0.\n\nWork is in progress on this issue (run `r-1`).",
-    );
-  });
-
-  it("ask the questions one bullet each", () => {
-    expect(message("needs-info", { id: "r-1" }, { questions: ["Which columns?", "Any limit?"] })).toBe(
-      "Work on this issue needs more information first:\n\n- Which columns?\n- Any limit?\n\nReply in a comment and the run (`r-1`) continues.",
-    );
-  });
-
-  it("show the plan for approval with its risk and reason", () => {
-    const plan = { summary: "Do it", steps: ["one"], risk: "high", risk_reason: "touches auth" };
-    expect(message("plan-approval", { plan }, {})).toBe(
-      "The factory's plan for this issue is rated **high** risk (touches auth).\n\nDo it\n\n1. one\n\nRisk: high\n\nComment `/factory approve` to let the factory implement it.",
     );
   });
 });

@@ -27,24 +27,16 @@ test("the Workers list shows the foreman first, then the Stage Workers, each wit
   await open(page, "/factories/e2e-factory/workers", "Workers");
 
   const items = page.getByRole("list", { name: "Workers" }).getByRole("listitem");
-  await expect(items).toHaveCount(5);
+  await expect(items).toHaveCount(4);
   await expect(items.nth(0)).toContainText("foreman");
   await expect(items.nth(0)).toContainText("Triages the issue and coordinates the run.");
-  await expect(items.nth(0)).toContainText("FOREMAN");
+  await expect(items.nth(0)).toContainText("foreman");
   await expect(items.nth(0)).toContainText("triage");
-  await expect(items.nth(1)).toContainText("planner");
-  await expect(items.nth(1)).toContainText("SPEC");
-  await expect(items.nth(1)).toContainText("plan");
-  await expect(items.nth(2)).toContainText("implementer");
-  await expect(items.nth(2)).toContainText("implement");
-  // A Stage named like the role is not shown twice.
-  await expect(items.nth(2).getByText(/^implement$/i)).toHaveCount(1);
-  await expect(items.nth(3)).toContainText("reviewer");
-  await expect(items.nth(3)).toContainText("REVIEW");
-  await expect(items.nth(3)).toContainText("verify");
-  await expect(items.nth(4)).toContainText("grader");
-  await expect(items.nth(4)).toContainText("GRADER");
-  await expect(items.nth(4)).toContainText("GRADE");
+  await expect(items.getByRole("link")).toHaveText(["foreman", "implementer", "reviewer", "planner"]);
+  await expect(items.nth(1).getByText("implement", { exact: true })).toHaveCount(1);
+  await expect(items.nth(2).getByText("verify", { exact: true })).toHaveCount(1);
+  await expect(items.nth(3)).toContainText("spec");
+  await expect(items.nth(3)).toContainText("plan");
 
   const link = page.getByRole("link", { name: /implementer/ });
   await expect(link).not.toHaveAttribute("aria-disabled");
@@ -84,7 +76,7 @@ test("a Worker opens from the list with the keyboard and its page has Settings, 
   await expect(page.getByRole("tabpanel")).toContainText("No tries yet");
 });
 
-test("a Worker page shows model, effort, runner, skills, MCP servers and secret names, never a secret value", async ({
+test("a Worker page shows model, reasoning level, Runner, skills, MCP servers and secret names, never a secret value", async ({
   page,
 }) => {
   const bodies: Array<string> = [];
@@ -99,10 +91,10 @@ test("a Worker page shows model, effort, runner, skills, MCP servers and secret 
       .getByRole("listitem")
       .filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) })
       .getByRole("definition");
-  await expect(field("Worker role")).toHaveText("IMPLEMENT");
+  await expect(field("Worker role")).toHaveText("implement");
   await expect(field("Model")).toContainText("claude-e2e-default");
   await expect(field("Runner")).toContainText("linux-small");
-  await expect(field("Effort")).toHaveText(/default/i);
+  await expect(field("Reasoning level")).toHaveText(/default/i);
   await expect(field("MCP servers")).toHaveText("None");
   await expect(field("Secrets")).toHaveText("CLAUDE_CODE_OAUTH_TOKEN");
   // Values the agent takes from workerDefaults say so.

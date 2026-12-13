@@ -227,13 +227,12 @@ describe("AgentSandbox", () => {
     const wVerify = await world("implement", { plan: PLAN_OK });
     await doImplement(wVerify.ctx, wVerify.run, stepFor(wVerify));
     const verifyRun = moveRun(wVerify, "verify", { head_sha: wVerify.mem.runs.get("run-1")!.head_sha });
-    wVerify.results.verify = () => ({ skill: "approval", kind: "tool use", text: "Run destructive check?" });
+    wVerify.results.verify = () => ({ skill: "question", prompt: "Run the extra check?" });
     const verifyStep = stepFor(wVerify);
     const verifyOut = await doVerify(wVerify.ctx, verifyRun, verifyStep);
     expect(verifyOut).toEqual({
-      skill: "approval",
-      kind: "tool use",
-      text: "Run destructive check?",
+      skill: "question",
+      prompt: "Run the extra check?",
       snapshot_id: "snap-sb-2-1",
     });
     expect(wVerify.mem.steps.get(verifyStep.id)!.evidence).toEqual([]);
