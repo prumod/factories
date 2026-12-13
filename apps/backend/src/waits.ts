@@ -18,7 +18,7 @@ type Dict = Record<string, any>;
 
 /**
  * The wait snapshot a move spends, or null when it spends none. A move spends the run's snapshot when it ends the run, or when it
- * clears `wait_snapshot_id`: nothing resumes from the snapshot any more. Stop and Continue on an unanswered wait keep it.
+ * clears `wait_snapshot_id`: nothing resumes from the snapshot any more. Stop and Continue keep it, answered wait or not.
  * The caller deletes the snapshot the returned id names after the move commits.
  */
 export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string, fields: RunFields): string | null {

@@ -640,9 +640,9 @@ export class AgentSandbox {
     fn: (sb: AgentSandbox) => Promise<T>,
   ): Promise<T> {
     const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
-    await ctx.sandboxes.deleteSnapshot(snapshotId);
     if (!(await ctx.db.clearWait(run.id, run.state_seq, snapshotId)))
       throw new Error(`run ${run.id} moved on while its step resumed from snapshot ${snapshotId}`);
+    await ctx.sandboxes.deleteSnapshot(snapshotId);
     return out;
   }
 

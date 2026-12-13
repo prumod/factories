@@ -1196,11 +1196,13 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. Once the run has a change, a route into an implement Stage, at any depth, or back to a Scope start Stage already entered
-   * in the current visit of its parent Scope, costs one fix attempt and carries route feedback. The one exception: the first
-   * implement Stage entered in a Scope visit that a fix attempt already opened (the loop was counted when it entered the Scope).
-   * That entry costs nothing, and it still carries the route feedback. A root Transition to `end` goes through delivery.
-   * A Transition back to a Stage in the current Scope visit counts against that Stage's rework limit.
+   * the run. A root Transition to `end` goes through delivery. A Transition back to a Stage in the current Scope visit counts
+   * against that Stage's rework limit.
+   *
+   * The fix-attempt rule, the same at every depth: once the run has a change, a route into an implement Stage, or back to a
+   * Scope start Stage already entered in the current visit of its parent Scope, costs one fix attempt and carries route
+   * feedback. The one exception is the fix credit (see `holdsFixCredit`): the first implement entry after a fix attempt
+   * re-entered a Scope was paid when it re-entered that Scope. That entry costs nothing and still carries the route feedback.
    */
   private async go(
     run: Run,
@@ -1223,8 +1225,8 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const { sendBack, previouslyEntered, openedByFix } = await this.routeHistory(run, stage.id, target);
-    const countedAtEntry = kind === "implement" && openedByFix && !previouslyEntered;
+    const { sendBack, previouslyEntered, fixCredit } = await this.routeHistory(run, stage.id, target);
+    const countedAtEntry = kind === "implement" && fixCredit;
     const fixesChange = !countedAtEntry && (kind === "implement" || (previouslyEntered && target.scopeStart));
     const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
     if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
@@ -1255,10 +1257,7 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /**
-   * A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. `openedByFix` says that
-   * entry was a fix attempt: only fixOrEscalate records an attempt above 1 (a plain move into an implement Stage records 1).
-   */
+  /** A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. */
   private async routeHistory(run: Run, from: string, target: FlatStage) {
     const states = await this.db.states(run.id);
     const scopeAt = target.parent === null ? -1 : states.findLastIndex(({ state }) => state === target.parent);
@@ -1267,8 +1266,37 @@ export class Engine<C extends Ctx = Ctx> {
     return {
       sendBack: from === target.id || (previouslyEntered && lastEntry >= (run.rework_start_seq ?? 1)),
       previouslyEntered,
-      openedByFix: scopeAt >= 0 && (states[scopeAt]!.attempt ?? 0) > 1,
+      fixCredit: this.holdsFixCredit(run, states, target),
     };
+  }
+
+  /**
+   * Whether a fix attempt that re-entered a Scope the target sits in is still unspent. Only fixOrEscalate records an attempt
+   * above 1, and it records the run's new fix_attempts + 1, so a row of an ancestor Scope with that attempt is the credit.
+   * The credit is spent by any implement Stage entered since; it is lost when the run leaves the outermost ancestor's subtree,
+   * and when a Rerun or Rewind resets fix_attempts. Other rows leave it alone: a nested Scope's entry, a Scope's own
+   * handoff, and a Stop, Escalate or Continue (a Continue records no attempt, so the row it writes is no evidence either way).
+   */
+  private holdsFixCredit(
+    run: Run,
+    states: ReadonlyArray<{ state: string; attempt: number | null }>,
+    target: FlatStage,
+  ) {
+    const ancestors = this.lineage(target).slice(1);
+    const outermost = ancestors.at(-1);
+    if (outermost === undefined) return false;
+    const credit = states.findLast(({ state, attempt }) => {
+      const stage = this.blueprint.stages.get(state);
+      if (stage === undefined) return false;
+      const held = ancestors.includes(state) && attempt === run.fix_attempts + 1;
+      return held || !this.lineage(stage).includes(outermost) || assignStage(this.ctx.cfg, stage).kind === "implement";
+    });
+    return credit !== undefined && ancestors.includes(credit.state) && credit.attempt === run.fix_attempts + 1;
+  }
+
+  /** The Stage and its parents, innermost first. */
+  private lineage(stage: FlatStage): Array<string> {
+    return stage.parent === null ? [stage.id] : [stage.id, ...this.lineage(this.stage(stage.parent))];
   }
 
   /**
