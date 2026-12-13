@@ -297,7 +297,7 @@
           "type": "boolean"
         },
         "rework_limit": {
-          "description": "Send-backs to this Stage the run allows (a failed verify, or a Worker's route back into it) before it escalates. A gate's operator choice does not count.",
+          "description": "Send-backs to this Stage the run allows (a failed verify, or a Worker's route back into it) before it escalates.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10

@@ -13,4 +13,4 @@ Two divergences are deliberate.
 
 The cutover retires the earlier definition format after the registered factories move to 0.1. Historical run records retain the state names they recorded.
 
-[OFS adoption decisions](https://github.com/prumod/factories/issues/326#issue-6933975990) · [Stage comments](https://github.com/prumod/factories/pull/390)
+[OFS adoption decisions](https://github.com/prumod/factories/issues/326#issue-6933975990) · [Stage comments (#308)](https://github.com/prumod/factories/issues/308)

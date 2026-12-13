@@ -106,8 +106,8 @@ export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
 // ---- handlers: each returns the step outcome (an object) ----
 
 /**
- * What a stage's prompt is built from: its Worker's prompt, its instructions (the blueprint entry's inline `prompt`, else
- * stages/<id>.md), its outgoing routes and Skills, and the run's context.
+ * What a Stage's prompt is built from: its Worker's prompt, the Blueprint's Stage instructions, outgoing
+ * Transitions, Skills and the run's context.
  */
 export function stageContext(
   ctx: StepCtx,

@@ -1160,7 +1160,7 @@ export class AgentSandbox {
    * Run the step's agent (Claude Code or `agy`); store the redacted transcript; return a typed StepAgentOutcome.
    * `prompt` is the step's rendered stage prompt; the core adds the step protocol.
    * Continuing a session (`--continue`) is enabled automatically when restored from a snapshot or on `round > 1`.
-   * If the Worker submits an Approval request or Question, the sandbox is snapshotted and released here before returning `wait`.
+   * If the Worker submits a Gate or Question, the sandbox is snapshotted and released here before returning `wait`.
    */
   async claude(prompt: string, opts: AgentTurnOptions = {}): Promise<StepAgentOutcome> {
     const { kind, provider } = this.assignment;

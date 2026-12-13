@@ -47,7 +47,7 @@ export interface Lapse {
 
 /** What a stage's prompt is built from. */
 export interface StageContext {
-  /** The stage's dot-path ID. */
+  /** The Stage's ID. */
   id: string;
   /** The kind of result the stage writes, which its Worker's role decides (blueprint.ts ResultKind). */
   kind: ResultKind;
@@ -56,7 +56,7 @@ export interface StageContext {
   label: string;
   /** The stage's Worker prompt (the worker.md body); empty for a stage with no Worker. */
   workerPrompt: string;
-  /** The stage's instructions: stages/<id>.md, or the blueprint entry's inline `prompt`. */
+  /** The Stage instructions declared in the Blueprint. */
   instructions: string;
   inputs?: string | undefined;
   nested?: boolean;
