@@ -7,7 +7,7 @@
  * moment. Every event needs exactly one handler. A definition holds no templates.
  */
 import type { ResultKind } from "./blueprint.js";
-import type { Config, StageGate, Worker } from "./config.js";
+import type { Config, StageGate } from "./config.js";
 import type { Run } from "./db.js";
 
 /** What every event carries: the run and the whole loaded definition (one factory folder). */
@@ -65,8 +65,6 @@ export interface StageContext {
   verification: Verification | null;
   /** The rules of the run's enforced attachments. */
   enforced: Array<EnforcedRule>;
-  /** The stage's outgoing routes: where each leads and when a Worker chooses it. */
-  routes: Array<{ to: string; when: string; label?: string }>;
   /** The Skills the stage and its Worker name. */
   skills: Array<string>;
   /** Whether the stage runs the verification command as a goal loop. */
@@ -85,18 +83,10 @@ export interface EventData {
   deliverable: { deliverable: string; verification: Verification };
   /** Issue comment: a 0.1 Stage's `comment` output, which the Stage's result holds as `text`. */
   "output-comment": { stage: string; output: string; text: string };
-  /** Issue comment: TRIAGE needs answers before it can start. */
-  "needs-info": { questions: Array<string> };
   /** Issue comment: a 0.1 Gate waits for a reply in the Run Thread. */
   "gate-wait": { name: string; prompt: string; reason: string | undefined; threadUrl: string | null };
-  /** Issue comment: the run waits at a blueprint gate for a person: what the gate asks, and the routes it offers (`routes[].label`, when set, names its button). */
-  gate: { label: string; text: string; routes: Array<{ to: string; when: string; label?: string }> };
-  /** Issue comment: the plan (`run.plan`) waits for `/factory approve`. */
-  "plan-approval": None;
   /** Issue comment: the pull request (`run.pr`) is open. */
   "pr-opened": None;
-  /** Issue comment: the operator answered the run's questions through the dashboard; the run resumes. */
-  "operator-answer": { answer: string };
   /** Issue comment: the operator retries the run through the dashboard, with a note for the Workers. */
   "operator-retry": { note: string };
   /** Issue comment: the run stops and needs a person. */
@@ -132,8 +122,8 @@ export interface EventData {
    */
   "restart-prompt": { stage: StageContext };
   "session-recovery-prompt": { transcript: string };
-  /** The Grading phase prompt. The v1alpha2 GRADER Worker supplies its own prompt. */
-  "grading-prompt": { worker: Worker | undefined };
+  /** The core Grading phase prompt. */
+  "grading-prompt": None;
 }
 
 export type EventName = keyof EventData;
@@ -147,12 +137,8 @@ export type On = <N extends EventName>(event: N, handler: Handler<N>) => void;
 export const EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "output-comment",
-  "needs-info",
   "gate-wait",
-  "gate",
-  "operator-answer",
   "operator-retry",
-  "plan-approval",
   "pr-opened",
   "escalated",
   "rejected",

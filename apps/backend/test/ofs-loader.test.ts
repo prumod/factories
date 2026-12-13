@@ -7,7 +7,7 @@ import { assignmentFor } from "../src/blueprint.js";
 import { load } from "../src/config.js";
 import type { Dict } from "../src/config.js";
 import { Redactor } from "../src/redact.js";
-import { ROOT, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
+import { ROOT, read, tmpPath, validate, write } from "./helpers.js";
 import { flatOfs, nestedOfs, writeOfsFile } from "./ofs-definition.js";
 
 test("loads a flat OFS definition and validates it through the CLI entry point", () => {
@@ -157,13 +157,6 @@ test.each<[string, (factory: Dict) => void, RegExp]>([
     /coment.*additional propert/,
   ],
   [
-    "plan_approval, which Gates replace",
-    (definition) => {
-      definition.plan_approval = { required_for_risk: ["high"] };
-    },
-    /plan_approval.*additional propert/,
-  ],
-  [
     "Gate without outputs",
     (definition) => {
       definition.blueprint.stages.implement.gates = { approval: { prompt: "Approve?" } };
@@ -225,15 +218,6 @@ test("loads code_review as a stoppable Stage", () => {
   expect(factory.timeoutS("code_review")).toBe(180);
   expect(factory.timeoutS("OPEN_PR")).toBe(1200);
   expect(factory.timeoutS("AWAIT_ANSWER")).toBe(1800);
-});
-
-test("v1alpha2 validation still rejects underscores in Stage IDs", () => {
-  const root = copyDefinition();
-  const file = join(root, "factory.yaml");
-  write(file, read(file).replace("id: implement", "id: code_review"));
-  const checked = validate(root);
-  expect(checked.returncode).toBe(1);
-  expect(checked.stderr).toMatch(/code_review|must match pattern/);
 });
 
 test("M2: rejects duplicate YAML Stage names", () => {

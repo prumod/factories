@@ -8,5 +8,5 @@ import { repoRoot } from "../src/paths.js";
 
 const TEST_DIR = join(repoRoot(), "apps", "backend", "test");
 
-/** The v1alpha2 test definition (a minimal valid one): the one tests validate, copy and break. */
+/** The Open Factory Spec test definition (a minimal valid one): the one tests validate, copy and break. */
 export const DEF = join(TEST_DIR, "definition");

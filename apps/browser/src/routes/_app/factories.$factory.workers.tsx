@@ -23,7 +23,7 @@ function WorkerCard({ factory, worker, foreman }: { factory: string; worker: Wor
         <p className="mt-2 flex flex-wrap gap-2 text-xs">
           <span className="rounded bg-muted px-1.5 py-0.5 font-mono">{worker.workerRole}</span>
           {worker.steps
-            .filter((step) => step.toUpperCase() !== worker.workerRole)
+            .filter((step) => step !== worker.workerRole)
             .map((step) => (
               <span key={step} className="rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground">
                 {step}
@@ -47,7 +47,7 @@ function Workers() {
       <PageHeader factory={factory} title="Workers" />
       <ul aria-label="Workers" className="space-y-3 px-6 py-6">
         {data?.workers.map((worker) => (
-          <WorkerCard key={worker.name} factory={factory} worker={worker} foreman={worker.workerRole === "FOREMAN"} />
+          <WorkerCard key={worker.name} factory={factory} worker={worker} foreman={worker.workerRole === "foreman"} />
         ))}
       </ul>
     </>

@@ -22,8 +22,6 @@ const SEEDING = [
   "contrast.spec.ts",
   "run-threads.spec.ts",
   "run-threads-attention.spec.ts",
-  "run-thread-gates.spec.ts",
-  "blueprint-gates.spec.ts",
 ];
 
 /** Parallel workers, each with its own server for the seeded specs (world.ts). E2E_WORKERS overrides it. */

@@ -29,8 +29,8 @@ vi.setConfig({ testTimeout: 30_000 });
 const { dbTest, freshDb } = usePostgres("run-controls.test.ts");
 
 const FACTORY = "factory-test";
-const IMPLEMENT = "work.implement";
-const VERIFY = "work.verify";
+const IMPLEMENT = "implement";
+const VERIFY = "verify";
 
 let issueNo = 0;
 function makeTicket(): Ticket {
@@ -128,14 +128,14 @@ interface Seeded {
   seed: string;
   base: string;
   branch: string;
-  /** The change pushed during the first work.implement. */
+  /** The change pushed during the first implement. */
   commit1: string;
-  /** The change pushed during the second work.implement: the head the run was verified at. */
+  /** The change pushed during the second implement: the head the run was verified at. */
   commit2: string;
 }
 
 /**
- * A run that went triage -> plan -> work.implement (pushed commit1) -> work.verify -> work.implement (pushed commit2) -> work.verify
+ * A run that went triage -> plan -> implement (pushed commit1) -> verify -> implement (pushed commit2) -> verify
  * (a passing verdict for commit2) -> `final`. `bad` makes the first change touch a protected path.
  */
 async function seedRun(
@@ -186,7 +186,7 @@ describe("Rewind and Rerun reach nested leaf Stages", () => {
       const eng = engineFor(db, w, s);
       expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
 
-      // The latest work.implement entry began from commit1: that is its baseline.
+      // The latest implement entry began from commit1: that is its baseline.
       const { run: atImplement } = await eng[action](s.run.id, IMPLEMENT, s.run.state_seq, true);
       expect(atImplement.state).toBe(action === "rewindRun" ? "STOPPED" : IMPLEMENT);
       expect(atImplement.resume_state).toBe(action === "rewindRun" ? IMPLEMENT : null);
@@ -231,7 +231,7 @@ describe("Rewind and Rerun reach nested leaf Stages", () => {
       const run = (await db.getRun(created.id))!;
       const eng = engineFor(db, w, { remote });
 
-      for (const step of [VERIFY, "work.nope", "nope", "work", "implement", "RECEIVED"]) {
+      for (const step of [VERIFY, "work.nope", "nope", "work", "RECEIVED"]) {
         await expect(eng[action](run.id, step, run.state_seq, true)).rejects.toMatchObject({
           name: "RunActionError",
           kind: "invalid",
@@ -253,7 +253,7 @@ describe("Revert respects the protected-path check", () => {
     async (action) => {
       const { db } = await freshDb();
       const w = new World();
-      // The first change touched .github/workflows/ci.yml, so the work.implement entry that began from commit1 has a protected baseline.
+      // The first change touched .github/workflows/ci.yml, so the implement entry that began from commit1 has a protected baseline.
       const s = await seedRun(db, `run-${action}-protected`, { bad: true, final: "OPEN_PR", open: true });
       expect(w.cfg.protectedPaths.some((p) => fnmatch(".github/workflows/ci.yml", p))).toBe(true);
       const eng = engineFor(db, w, s);
@@ -661,22 +661,27 @@ describe("Revert is a lease on the run's head", () => {
 });
 
 describe("Revert keeps the PR head binding", () => {
-  /** What a `work.implement` Worker leaves when it changes nothing and routes to done: the head stays what the run has. */
-  async function implementSaysDone(db: PgDb, eng: Engine, w: World, id: string) {
+  async function completeScope(db: PgDb, eng: Engine, id: string) {
     const run = (await db.getRun(id))!;
-    // work.implement declares one route (to work.verify); this Worker's result names done, which the stage does not declare.
     await eng.onSuccess(run, {
       id: "s",
-      outcome: { ok: true, head_sha: run.head_sha, implement: { route: "done" } },
+      outcome: { ok: true, head_sha: run.head_sha },
     } as never);
+    const handoff = (await db.getRun(id))!;
+    await eng.advance(handoff);
     return (await db.getRun(id))!;
+  }
+
+  function endAfterImplement(world: World) {
+    const stage = world.cfg.blueprint!.stages.get(IMPLEMENT)!;
+    stage.routes = [{ to: "end", when: "The Scope has finished its work" }];
+    stage.unconditionalTransition = true;
   }
 
   dbTest("after a Revert the passing verdict of the later commit is no evidence for the reverted head", async () => {
     const { db } = await freshDb();
     const w = new World();
-    // Let work.implement route to done, so a stale verdict is all that stands between the run and delivery.
-    w.cfg.blueprint!.stages.get(IMPLEMENT)!.routes.push({ to: "done", when: "nothing to change" });
+    endAfterImplement(w);
     const s = await seedRun(db, "run-binding-revert", { final: "OPEN_PR", open: true });
     const eng = engineFor(db, w, s);
 
@@ -684,7 +689,7 @@ describe("Revert keeps the PR head binding", () => {
     expect(reverted.head_sha).toBe(s.commit1);
     expect(reverted.verdict).toMatchObject({ verdict: "pass", commit_sha: s.commit2 });
 
-    const after = await implementSaysDone(db, eng, w, reverted.id);
+    const after = await completeScope(db, eng, reverted.id);
 
     expect(after.state).toBe("ESCALATED");
     const reason = (await db.states(after.id)).at(-1)!.reason!;
@@ -695,14 +700,14 @@ describe("Revert keeps the PR head binding", () => {
   dbTest("without a Revert the same verdict still binds the head, and the run is delivered", async () => {
     const { db } = await freshDb();
     const w = new World();
-    w.cfg.blueprint!.stages.get(IMPLEMENT)!.routes.push({ to: "done", when: "nothing to change" });
+    endAfterImplement(w);
     const s = await seedRun(db, "run-binding-control", { final: "OPEN_PR", open: true });
     const eng = engineFor(db, w, s);
 
     const { run: rerun } = await eng.rerunRun(s.run.id, IMPLEMENT, s.run.state_seq, false);
     expect(rerun.head_sha).toBe(s.commit2);
 
-    const after = await implementSaysDone(db, eng, w, rerun.id);
+    const after = await completeScope(db, eng, rerun.id);
 
     expect(after.state).toBe("OPEN_PR");
   });
@@ -730,15 +735,14 @@ describe("Stop, Continue, Cancel and Restart on a nested blueprint", () => {
     w.tickets.set(s.run.issue_ref, makeTicketFor(s.run));
     if (state === VERIFY || state === IMPLEMENT) {
       if (state === IMPLEMENT) await db.move(id, IMPLEMENT, "fix attempt 2", 3);
-    } else if (state === "NEEDS_INFO") await db.move(id, state, "asked", null, { waiting_since: new Date() });
-    else if (state === "AWAIT_PLAN_APPROVAL")
-      await db.move(id, state, "high risk", null, { waiting_since: new Date() });
+    } else if (state === "AWAIT_ANSWER") await db.move(id, state, "asked", null, { waiting_since: new Date() });
+    else if (state === "AWAIT_GATE") await db.move(id, state, "high risk", null, { waiting_since: new Date() });
     else if (state === "ESCALATED") await db.move(id, state, "stuck", null, { resume_state: VERIFY });
     return { ...s, run: (await db.getRun(id))! };
   }
   const makeTicketFor = (run: Run): Ticket => run.ticket as Ticket;
 
-  const STATES = [IMPLEMENT, VERIFY, "NEEDS_INFO", "AWAIT_PLAN_APPROVAL"] as const;
+  const STATES = [IMPLEMENT, VERIFY, "AWAIT_ANSWER", "AWAIT_GATE"] as const;
 
   dbTest.each(STATES)(
     "Stop then Continue from %s returns to the same Stage and mutates no Code host",

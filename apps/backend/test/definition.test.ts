@@ -1,5 +1,5 @@
 /** The core loads any organization's definition from its directory, and only from it. */
-import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -37,36 +37,26 @@ function otherOrg(tmp: string): string {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("definition", () => {
-  test("refuses to load a v1alpha2 definition with the removed chat key", () => {
-    const dir = copyDefinition(tmpPath());
-    const path = join(dir, "factory.yaml");
-    write(path, `${read(path)}\nchat: true\n`);
-
-    expect(() => config.load(dir)).toThrow(
-      "'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
-    );
-  });
-
   test("test_states_map_to_workers_by_worker_role", () => {
     const cfg = config.load(ENGINE_DEF);
     const byState: Record<string, string> = {};
     for (const s of [...cfg.blueprint!.order.filter((id) => id !== "approve-plan"), "GRADE"])
       byState[s] = workerRole(cfg, s);
     expect(byState).toEqual({
-      triage: "FOREMAN",
-      plan: "SPEC",
-      implement: "IMPLEMENT",
-      verify: "REVIEW",
-      GRADE: "GRADER",
+      triage: "foreman",
+      plan: "spec",
+      implement: "implement",
+      verify: "verify",
+      GRADE: "custom",
     });
     expect(assignmentFor(cfg, "verify").model).not.toBe(assignmentFor(cfg, "implement").model);
-    expect(cfg.workerForRole("coder")!.workerRole).toBe("IMPLEMENT");
-    expect(cfg.workerForRole("verifier")!.workerRole).toBe("REVIEW");
+    expect(cfg.workerForRole("coder")!.workerRole).toBe("implement");
+    expect(cfg.workerForRole("verifier")!.workerRole).toBe("verify");
   });
 
   test("test_plan_uses_a_spec_worker_when_the_definition_has_one", () => {
     const cfg = config.load(ENGINE_DEF);
-    expect(assignmentFor(cfg, "plan").workerRole).toBe("SPEC");
+    expect(assignmentFor(cfg, "plan").workerRole).toBe("spec");
     expect(cfg.workerForRole("planner")!.name).toBe("planner");
   });
 
@@ -85,12 +75,12 @@ describe("definition", () => {
     expect(spec.memory.endsWith("Gi")).toBe(true);
   });
 
-  test("test_sandbox_egress_is_core_hosts_plus_runner_hosts", () => {
+  test("sandbox egress adds the factory network policy to the core allowlist", () => {
     const cfg = config.load(DEF);
     const egress = cfg.runner(cfg.defaultRunner).egress;
     expect(egress.slice(0, cfg.egressAllow.length)).toEqual(cfg.egressAllow);
     const extra = new Set(egress.filter((h) => !cfg.egressAllow.includes(h)));
-    expect(extra).toEqual(new Set(cfg.runners.get(cfg.defaultRunner)!.egress));
+    expect(extra).toEqual(new Set(cfg.raw.networkPolicy.allowedHosts));
     expect(egress.length).toBe(new Set(egress).size);
   });
 
@@ -166,18 +156,6 @@ describe("definition", () => {
     expect(text).toContain("timed out");
   });
 
-  test("the validator rejects a stage file that does not parse and a stage without a prompt", () => {
-    const d = copyDefinition();
-    write(join(d, "stages", "triage.md"), "---\nworker: [unclosed\n---\n# Triage\n");
-    rmSync(join(d, "stages", "verify.md"));
-    const r = validate(d);
-    expect(r.returncode).toBe(1);
-    expect(r.stderr).toMatch(/INVALID stages\/triage\.md: front matter is not valid YAML/);
-    expect(r.stderr).toContain(
-      "INVALID factory.yaml: blueprint stage 'verify' has no inline prompt and no stages/verify.md",
-    );
-  });
-
   test("an event with no handler cannot be emitted", () => {
     const cfg = config.load(copyEngineDefinition());
     cfg.handlers.delete("pr-opened");
@@ -239,23 +217,14 @@ describe("definition: gaps the Python tests do not cover", () => {
       "GIT_COMMITTER_NAME",
     ]);
     expect(Array.isArray(cfg.notifyEvents)).toBe(true);
-    expect(Array.isArray(cfg.planApprovalRisks)).toBe(true);
     expect(typeof cfg.waitForChecks).toBe("boolean");
-  });
-
-  test("a gate's timeout reads only gate_timeouts_minutes, and a step's timeout reads only timeouts_minutes", () => {
-    const cfg = config.load(copyDefinition());
-    cfg.raw.timeouts_minutes = { triage: 15 };
-    cfg.raw.gate_timeouts_minutes = { "approve-plan": 30 };
-    expect(cfg.gateTimeoutS("approve-plan")).toBe(30 * 60);
-    expect(cfg.gateTimeoutS("triage")).toBeNull();
-    expect(cfg.timeoutS("triage")).toBe(15 * 60);
-    expect(cfg.timeoutS("approve-plan")).toBe(3600);
   });
 
   test("path helpers join the core and definition directories", () => {
     const cfg = config.load(DEF);
-    expect(cfg.schemaPath("factory.schema.json")).toBe(join(cfg.coreDir, "schemas", "factory.schema.json"));
+    expect(cfg.schemaPath("factory-extensions.schema.json")).toBe(
+      join(cfg.coreDir, "schemas", "factory-extensions.schema.json"),
+    );
     expect(cfg.definitionPath("factory.yaml")).toBe(join(DEF, "factory.yaml"));
   });
 
@@ -264,7 +233,7 @@ describe("definition: gaps the Python tests do not cover", () => {
     const src = join(d, "workers/foreman");
     const dst = join(d, "workers/foreman-two");
     mkdirSync(dst);
-    write(join(dst, "worker.md"), read(join(src, "worker.md")));
+    write(join(dst, "worker.md"), read(join(src, "worker.md")).replace("workerRole: foreman", "workerRole: triage"));
     const cfg = config.load(d);
     expect(cfg.workerForRole("triage")).toBeNull();
     expect(assignmentFor(cfg, "triage").worker).toBe("foreman");
@@ -273,11 +242,8 @@ describe("definition: gaps the Python tests do not cover", () => {
   test("a missing worker makes the stage assignment fail; an unknown role has no worker", () => {
     const d = copyEngineDefinition();
     rmSync(join(d, "workers/reviewer"), { recursive: true });
-    const cfg = config.load(d);
-    expect(() => assignmentFor(cfg, "verify")).toThrow(
-      /stage verify names worker reviewer, which the definition does not have/,
-    );
-    expect(cfg.workerForRole("nobody")).toBeNull();
+    expect(() => config.load(d)).toThrow(/unknown worker 'reviewer'/);
+    expect(config.load(DEF).workerForRole("nobody")).toBeNull();
   });
 
   test("a definition without an issue_assigned automation has no triggers", () => {
@@ -326,17 +292,9 @@ describe("definition: gaps the Python tests do not cover", () => {
     const d = copyEngineDefinition();
     write(join(d, "workers", "README.md"), "not a worker\n");
     mkdirSync(join(d, "workers", ".hidden"));
-    write(join(d, "workers", ".hidden", "worker.md"), "---\nworkerRole: SPEC\n---\nx\n");
+    write(join(d, "workers", ".hidden", "worker.md"), "---\nworkerRole: spec\n---\nx\n");
     const cfg = config.load(d);
     expect([...cfg.workers.keys()].sort()).toEqual(readdirSync(join(ENGINE_DEF, "workers")).sort());
-  });
-
-  test("renaming the runner file removes the runner from the loaded definition", () => {
-    const d = copyDefinition();
-    renameSync(join(d, "runners/linux-small.yaml"), join(d, "runners/other.yaml"));
-    const cfg = config.load(d);
-    expect([...cfg.runners.keys()]).toEqual(["other"]);
-    expect(() => cfg.runner("linux-small")).toThrow();
   });
 });
 
@@ -350,13 +308,9 @@ describe("templates", () => {
       [
         "deliverable",
         "escalated",
-        "gate",
         "gate-wait",
-        "needs-info",
-        "operator-answer",
         "operator-retry",
         "output-comment",
-        "plan-approval",
         "pr-body",
         "pr-opened",
         "rejected",

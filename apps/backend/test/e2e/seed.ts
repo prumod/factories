@@ -1,3 +1,4 @@
+import type { Ticket } from "../../src/adapters/intake.js";
 /**
  * Runs for the Playwright suite (apps/browser/e2e): written into the suite's Postgres through the
  * backend's own PgDb, the way the engine writes them, with the timestamps the screen should show.
@@ -21,8 +22,11 @@ import { pullRequestOpenedEvent, pushedEvent } from "../../src/push-broker.js";
  * from that step (engine.ts waitingStep), so a run seeded straight into the wait gets it too.
  */
 const WAIT_CAUSE: Record<string, { stage: string; outcome: Record<string, unknown> }> = {
-  AWAIT_PLAN_APPROVAL: { stage: "plan", outcome: { route: "implement" } },
-  NEEDS_INFO: { stage: "triage", outcome: {} },
+  AWAIT_GATE: {
+    stage: "implement",
+    outcome: { skill: "gate", gate: "Review", prompt: "Is the change ready?", outputs: "Review feedback" },
+  },
+  AWAIT_ANSWER: { stage: "triage", outcome: { skill: "question", prompt: "Which endpoint should it use?" } },
 };
 
 /** The role the engine records for a step of each stage of the engine definition, and for Grading. */
@@ -81,14 +85,13 @@ export interface SeedTry {
 function withWaitCauses(history: Array<SeedMove>): Array<SeedMove> {
   const out: Array<SeedMove> = [];
   for (const move of history) {
-    const cause = WAIT_CAUSE[move.state];
+    const cause = Object.hasOwn(WAIT_CAUSE, move.state) ? WAIT_CAUSE[move.state] : undefined;
     if (cause) {
       const before = new Date(move.at.getTime() - 1000);
       const done: SeedTry = { status: "succeeded", startedAt: before, finishedAt: before, outcome: cause.outcome };
       const prev = out.at(-1);
       // A question comes from the Stage the run was in (a lowercase Stage ID), else from triage.
-      const stage =
-        move.state === "NEEDS_INFO" && prev && prev.state === prev.state.toLowerCase() ? prev.state : cause.stage;
+      const stage = prev && /^[a-z][a-z0-9_-]*$/.test(prev.state) ? prev.state : cause.stage;
       if (prev?.state === stage) {
         if (!(prev.tries ?? []).some((t) => t.status === "succeeded"))
           out[out.length - 1] = { ...prev, tries: [...(prev.tries ?? []), done] };
@@ -109,6 +112,7 @@ export interface SeedRun {
   /** The automation that started the run (runs.automation); "e2e" when unset. */
   automation?: string;
   title: string;
+  comments?: Ticket["comments"];
   /** A state of the machine (engine.ts), entered at `enteredAt`. Give it or `history`. */
   state?: string;
   /** When it reached `state`; defaults to now. */
@@ -224,7 +228,7 @@ export class Seed {
       author: "alice",
       labels: [],
       created_at: run.startedAt.toISOString(),
-      comments: [],
+      comments: run.comments ?? [],
     };
     await this.db.createRun(id, run.factory ?? this.factory, ticket, "e2e", run.automation ?? "e2e");
     await this.stampLatestState(id, run.startedAt);

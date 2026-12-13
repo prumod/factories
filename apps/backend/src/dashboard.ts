@@ -15,26 +15,22 @@ import type {
   WorkerRecentTry,
   WorkerSummary,
   AnswerRunRequest,
-  ApproveRunRequest,
   AutomationList,
   AutomationSummary,
   CancelRunRequest,
   ConnectStarted,
   ContinueRunRequest,
   CurrentUser,
-  DeclineRunRequest,
   DeletedStakeHistory,
   FactoryList,
   NewRunRequest,
   RegisterRepositoryRequest,
   RepositoryList,
   ReplyRunRequest,
-  RequestChangesRunRequest,
   RerunRunRequest,
   RestartRunRequest,
   RetryRunRequest,
   RewindRunRequest,
-  RouteRunRequest,
   RunActionResult,
   RunDetail,
   RunList,
@@ -61,7 +57,7 @@ import { z } from "zod";
 
 import { listen } from "./api.js";
 import type { RunAction } from "@factory/api/run-states";
-import { assignmentFor, GRADE_STATE, RECORD_ROLE } from "./blueprint.js";
+import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { Config, Worker } from "./config.js";
 import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
@@ -108,7 +104,6 @@ export interface DashboardFactory {
     Config,
     | "workers"
     | "blueprint"
-    | "stages"
     | "workerDefaults"
     | "scorerDefaults"
     | "workerForRole"
@@ -350,18 +345,11 @@ export type DashboardDb = Pick<
   | "followUps"
 >;
 
-/** What approving or requesting changes names: the gate (`stateSeq` of the run) whose plan the operator saw. */
+/** The run's state sequence when the operator saw the wait. */
 const gateSchema = z.number().int().min(0);
-const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the plan';
+const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the Gate';
 
-const approveBodySchema = z.object({ stateSeq: gateSchema }) satisfies z.ZodType<ApproveRunRequest>;
-const declineBodySchema = z.object({ stateSeq: gateSchema, note: z.string() }) satisfies z.ZodType<DeclineRunRequest>;
 const answerBodySchema = z.object({ answer: z.string(), stateSeq: gateSchema }) satisfies z.ZodType<AnswerRunRequest>;
-const requestChangesBodySchema = z.object({
-  stateSeq: gateSchema,
-  feedback: z.string(),
-}) satisfies z.ZodType<RequestChangesRunRequest>;
-const routeBodySchema = z.object({ stateSeq: gateSchema, route: z.string() }) satisfies z.ZodType<RouteRunRequest>;
 const replyBodySchema = z.object({ stateSeq: gateSchema, reply: z.string() }) satisfies z.ZodType<ReplyRunRequest>;
 const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
 const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<
@@ -412,17 +400,10 @@ export interface DashboardServices {
   connector?: Connector;
 }
 
-/** The states whose step a Worker runs: the blueprint's stages in order, and Grading for the GRADER Worker. */
+/** The Blueprint Stages assigned to this Worker, in declaration order. */
 function workerSteps(definition: DashboardFactory["definition"], worker: Worker): Array<string> {
-  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
-  return states.filter((state) => {
-    try {
-      return assignmentFor(definition, state).worker === worker.name;
-    } catch {
-      // A gate, or a stage that fails closed: no Worker runs it.
-      return false;
-    }
-  });
+  const stages = definition.blueprint?.stages.values() ?? [];
+  return Array.from(stages).flatMap((stage) => (stage.worker === worker.name && !stage.scopeStart ? [stage.id] : []));
 }
 
 /** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
@@ -430,7 +411,7 @@ function workerSummaries(
   definition: DashboardFactory["definition"],
   redact: (text: string) => string,
 ): Array<{ worker: Worker; summary: WorkerSummary }> {
-  const states = [...(definition.blueprint?.order ?? []), GRADE_STATE];
+  const states = definition.blueprint?.order ?? [];
   const order = (steps: Array<string>) => (steps.length === 0 ? Infinity : states.indexOf(steps[0]!));
   return [...definition.workers.values()]
     .map((worker) => ({
@@ -444,7 +425,7 @@ function workerSummaries(
     }))
     .sort(
       (a, b) =>
-        Number(b.worker.workerRole === "FOREMAN") - Number(a.worker.workerRole === "FOREMAN") ||
+        Number(b.worker.workerRole === "foreman") - Number(a.worker.workerRole === "foreman") ||
         order(a.summary.steps) - order(b.summary.steps) ||
         a.worker.name.localeCompare(b.worker.name),
     );
@@ -754,7 +735,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({
       factories: settings.factories.map((f) => ({
         name: f.name,
-        ...(f.definition.blueprint?.format === "0.1" ? { blueprintFormat: "0.1" as const } : {}),
       })),
       registrations: (await registry?.registered()) ?? [],
     } satisfies FactoryList);
@@ -915,18 +895,7 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
   });
 
-  // Gate actions (route, reply) target a blueprint gate's wait by its Stage ID.
-  const runActions: Record<RunAction | "route" | "reply", (c: Context, id: string) => Promise<Response>> = {
-    approve: async (c, id) => {
-      const parsed = approveBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, GATE_BODY);
-      return act(c, () => actions.approveRun(id, parsed.data.stateSeq));
-    },
-    decline: async (c, id) => {
-      const parsed = declineBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "note": string}: ${GATE_BODY}`);
-      return act(c, () => actions.declineRun(id, parsed.data.stateSeq, parsed.data.note));
-    },
+  const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
     answer: async (c, id) => {
       const parsed = answerBodySchema.safeParse(await jsonBody(c));
       if (!parsed.success)
@@ -935,17 +904,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
           `the body must be {"answer": string, "stateSeq": number}: it must carry "stateSeq", the run's stateSeq when the operator saw its questions`,
         );
       return act(c, () => actions.answerRun(id, parsed.data.answer, parsed.data.stateSeq));
-    },
-    "request-changes": async (c, id) => {
-      const parsed = requestChangesBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success)
-        return badRequest(c, `the body must be {"stateSeq": number, "feedback": string}: ${GATE_BODY}`);
-      return act(c, () => actions.requestChangesRun(id, parsed.data.stateSeq, parsed.data.feedback));
-    },
-    route: async (c, id) => {
-      const parsed = routeBodySchema.safeParse(await jsonBody(c));
-      if (!parsed.success) return badRequest(c, `the body must be {"stateSeq": number, "route": string}: ${GATE_BODY}`);
-      return act(c, () => actions.routeRun(id, parsed.data.stateSeq, parsed.data.route));
     },
     reply: async (c, id) => {
       const parsed = replyBodySchema.safeParse(await jsonBody(c));
@@ -1098,8 +1056,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       ...base,
       model: worker.model,
       modelIsDefault: worker.inherits.model,
-      effort: worker.effort ?? null,
-      effortIsDefault: worker.inherits.effort,
+      reasoningLevel: worker.effort ?? null,
+      reasoningLevelIsDefault: worker.inherits.effort,
       runner: worker.runner,
       runnerIsDefault: worker.inherits.runner,
       // A Worker's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).

@@ -26,14 +26,9 @@ export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string,
   return isTerminalState(state) || fields.wait_snapshot_id === null ? run.wait_snapshot_id : null;
 }
 
-/** Why a 0.1 definition refuses an approval request: its Worker asks a Question instead. */
-export const NO_APPROVAL_REQUESTS =
-  'a 0.1 definition has no approval requests: ask a Question with the choices "approve" and "decline"';
-
 /** The wait state each kind of Worker request puts a run in, by the request's `skill`. */
 export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
   question: "AWAIT_ANSWER",
-  approval: "AWAIT_APPROVAL",
   gate: "AWAIT_GATE",
 };
 
@@ -59,20 +54,8 @@ export function questionOf(outcome: Dict | null | undefined): { prompt: string; 
   return { prompt: typeof outcome?.prompt === "string" ? outcome.prompt : "", choices: strings(outcome?.choices) };
 }
 
-/** A Worker's Approval request, as its step's outcome holds it. */
-export function approvalOf(outcome: Dict | null | undefined): { kind: string; text: string } {
-  return {
-    kind: typeof outcome?.kind === "string" ? outcome.kind : "",
-    text: typeof outcome?.text === "string" ? outcome.text : "",
-  };
-}
-
 /** What the Worker asked for, in words: the text the resumed Worker is reminded of with the reply. */
 export function requestText(outcome: Dict | null | undefined): string {
-  if (outcome?.skill === "approval") {
-    const { kind, text } = approvalOf(outcome);
-    return kind ? `[${kind}] ${text}` : text;
-  }
   if (outcome?.skill === "gate") return `${outcome.prompt}\n\nExpected reply: ${outcome.outputs}`;
   const { prompt, choices } = questionOf(outcome);
   return choices.length > 0 ? `${prompt}\n\nChoices: ${choices.join("; ")}` : prompt;

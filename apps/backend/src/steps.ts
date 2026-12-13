@@ -117,7 +117,6 @@ export function stageContext(
   const blueprint = ctx.cfg.blueprint!;
   const stage = stageOf(blueprint, a.stage);
   const outputs = stageOutputInstructions(blueprint, stage);
-  const file = ctx.cfg.stages.get(stage.id) ?? ctx.cfg.stages.get(stage.leafId);
   const worker = a.worker === null ? undefined : ctx.cfg.workers.get(a.worker);
   return {
     id: stage.id,
@@ -125,13 +124,12 @@ export function stageContext(
     workerRole: a.workerRole,
     label: stage.label,
     workerPrompt: worker?.prompt ?? "",
-    instructions: stage.prompt ?? file?.body ?? "",
+    instructions: stage.prompt ?? "",
     ...(stage.inputs === undefined ? {} : { inputs: stage.inputs }),
-    ...(blueprint.format === "0.1" && stage.parent !== null ? { nested: true } : {}),
+    ...(stage.parent !== null ? { nested: true } : {}),
     ...(outputs === undefined ? {} : { outputs }),
     verification: over.verification ?? null,
     enforced: over.enforced ?? [],
-    routes: stage.routes,
     skills: a.referencedSkills,
     goalRounds: stage.goalRounds,
   };
@@ -317,7 +315,9 @@ printf '%s' "$discarded"`);
 async function doFollowUp(ctx: StepCtx, run: Run, step: Step, entry: SandboxEntryOptions): Promise<Dict> {
   const followUp = await ctx.db.getFollowUp(step.follow_up_id!);
   if (!followUp || followUp.run_id !== run.id) throw new StepFailure("the follow-up is missing");
-  const foreman = ctx.cfg.workers.get(ctx.cfg.blueprint!.worker!)!;
+  const blueprint = ctx.cfg.blueprint;
+  if (!blueprint) throw new StepFailure("the factory has no Blueprint");
+  const foreman = ctx.cfg.workers.get(blueprint.worker)!;
   const question = run.ticket.source === "question";
   const prompt = ctx.cfg.emit("foreman-reply-prompt", run, { workerPrompt: foreman.prompt, question });
   return AgentSandbox.use(
@@ -954,7 +954,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
       "change.diff": diff,
       "implement-transcript.jsonl": transcript,
     });
-    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, { worker: sb.worker }));
+    const turn = await sb.claude(ctx.cfg.emit("grading-prompt", run, {}));
     if (turn.kind === "wait") throw new StepFailure("grade: wait requests are not allowed in GRADE");
     return turn.result;
   });

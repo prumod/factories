@@ -63,7 +63,7 @@ test("each automation shows its trigger, its filters and the instruction the for
   expect(await page.content()).not.toContain(SECRET_VALUE);
 });
 
-// The fixture definition is v1alpha2, which has no not_in; a 0.1 filter's exclusions come from the endpoint.
+// Filter exclusions come from the endpoint.
 test("an automation's excluded values show apart from the values it matches", async ({ page }) => {
   await page.route("**/api/dashboard/factories/e2e-factory/automations", async (route) => {
     const response = await route.fetch();
@@ -113,7 +113,7 @@ test("each automation lists the runs it started, as recorded on the run", async 
   await seed.add({
     number: 73,
     title: "A bug",
-    state: "NEEDS_INFO",
+    state: "AWAIT_ANSWER",
     startedAt: ago(1 * HOUR),
     automation: "label-bug",
   });

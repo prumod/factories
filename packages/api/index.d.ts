@@ -36,7 +36,6 @@ export interface AccessRequestList {
 
 /** GET /api/dashboard/factory: the loaded factory definition's identity. */
 export interface FactorySummary {
-  blueprintFormat?: "0.1";
   /** `name` in factory.yaml: the factory's key in URLs and on its runs. */
   name: string;
 }
@@ -109,8 +108,7 @@ export interface RunSummary {
   /** The run's state: a blueprint Stage's ID (e.g. `implement`) or a core state (e.g. `OPEN_PR`). */
   state: string;
   /**
-   * How many moves the run has made: a gate (a plan waiting for approval) is named by it. Approve and
-   * request-changes carry the `stateSeq` the operator saw, so a decision never lands on a newer plan.
+   * How many Moves the run has made. A reply carries the sequence the operator saw.
    */
   stateSeq: number;
   stateClass: RunStateClass;
@@ -134,7 +132,7 @@ export interface RunList {
 }
 
 /**
- * POST /api/dashboard/runs/:id/{answer,approve,retry}: an operator action, run through the engine.
+ * POST /api/dashboard/runs/:id/{answer,reply,retry}: an operator action, run through the engine.
  * `run` is the run as it is after the action: the resumed run, or the new run a retry started.
  * Refused with ApiError: 404 no such run, 409 the run is not in a state the action applies to,
  * 400 a request body the action cannot take.
@@ -144,13 +142,14 @@ export interface RunActionResult {
   /**
    * Answer, and retry with a note: whether the operator's words were also posted on the issue, the
    * record GitHub keeps. false: the action took effect but the post failed, so the issue lacks it.
-   * Absent for approve and for a retry without a note: nothing to record.
+   * Absent for a Gate reply or a retry without a note: nothing to record.
    */
   recorded?: boolean;
 }
 
 /** GET /api/dashboard/runs/:id: one run, for its page. 404 when there is no such run. */
 export interface RunDetail extends RunSummary {
+  readOnly?: true;
   /** The repository the run works on, `owner/repo`. */
   repo: string;
   /** The run's branch on GitHub, once it has one. */
@@ -209,10 +208,9 @@ export type RunMilestone =
 
 /**
  * What a run needs from a person right now, derived from its records whenever its thread is read:
- * the questions the triage Stage asked, the plan waiting for approval, a Worker's Question, or why the run escalated. All text is redacted.
+ * a Gate prompt, a Worker's Question or the reason the run escalated. All text is redacted.
  */
 export type RunThreadPrompt =
-  | { kind: "needs_info"; questions: Array<string> }
   | {
       /** A Worker's Question (AWAIT_ANSWER): `stage` asked it; the answer is one of `choices` (none: free text only) or free text. */
       kind: "question";
@@ -221,30 +219,11 @@ export type RunThreadPrompt =
       choices: Array<string>;
     }
   | {
-      /** A Worker's Approval request (AWAIT_APPROVAL): `stage` asked for approval of `approvalKind` with `text`. */
-      kind: "approval_request";
-      stage: string;
-      approvalKind: string;
-      text: string;
-    }
-  | {
-      kind: "plan_approval";
-      plan: {
-        summary: string;
-        steps: Array<string>;
-        files: Array<string>;
-        tests: Array<string>;
-        risk: string;
-        riskReason: string | null;
-      };
-    }
-  | {
-      /** A blueprint gate: `text` is what the gate asks (its instructions, or the reason the run entered it), `routes` are its buttons. */
+      /** A Gate inside a Stage waits for a free-text reply. */
       kind: "gate";
       stage: string;
       label: string;
       text: string;
-      routes: Array<{ to: string; when: string; label: string | null }>;
     }
   | { kind: "escalation"; reason: string };
 
@@ -283,9 +262,11 @@ export interface ForemanMessage {
 
 /** GET /api/dashboard/factories/:factory/threads/:threadId: a thread with its run's milestones. 404 when the factory has no such thread. */
 export interface RunThreadDetail extends RunThreadSummary {
+  readOnly?: true;
   milestones: Array<RunMilestone>;
+  comments: Array<{ id: string; author: string; text: string; at: string }>;
   conversation?: { messages: Array<ForemanMessage>; followUps: Array<ForemanFollowUp> };
-  /** The gate the run waits at (NEEDS_INFO, AWAIT_PLAN_APPROVAL, AWAIT_ANSWER, AWAIT_APPROVAL, or a blueprint gate) or its escalation; null in any other state. */
+  /** The current Gate, Question or escalation prompt. */
   prompt: RunThreadPrompt | null;
 }
 
@@ -400,22 +381,20 @@ export type WorkspaceEvent =
 
 /** A phase of the run's timeline: a state the run entered, and each time it stayed there. */
 export interface TimelinePhase {
-  /** The state of the machine: a blueprint leaf Stage's ID (its dot path when nested, e.g. `work.implement`), a core phase or a wait (OPEN_PR, NEEDS_INFO). */
+  /** The state of the machine: a Stage name, a core phase or a wait. */
   state: string;
   /** The Stage's label in the blueprint (its own ID when it declares none); null when the state is no Stage. */
   label: string | null;
-  /** The immediate Scope's display name or name in 0.1, the parent Stage's ID in v1alpha2, or null outside a nested Stage. */
+  /** The immediate Scope's display name or name, or null at the root. */
   group: string | null;
   /** True for a step state (a leaf Stage, GRADE, OPEN_PR): Rewind and Rerun can target it once the run reached it. */
   step: boolean;
-  /** Who the run waits for there: the queue (RECEIVED), a Worker (work) or a human (NEEDS_INFO, AWAIT_PLAN_APPROVAL). */
+  /** Who the run waits for there: the queue (RECEIVED), a Worker (work) or a human (AWAIT_GATE, AWAIT_ANSWER). */
   kind: PhaseKind;
   /** Oldest first. */
   stays: Array<PhaseStay>;
   /** One sub-lane per Worker (and model) that worked in the phase, by its first try. */
   workers: Array<WorkerLane>;
-  /** True on a gate Stage's rows: its wait for a person, and its routing Worker's row after a reply. Absent on every other row. */
-  gate?: true;
 }
 
 /** A Worker's sub-lane under a phase: every try of its steps there, from the steps table. */
@@ -600,12 +579,6 @@ export interface PhaseStay {
   attempt: number | null;
 }
 
-/** The body of POST /api/dashboard/runs/:id/route: the route button of the gate the run waits at, by its target Stage. */
-export interface RouteRunRequest {
-  stateSeq: number;
-  route: string;
-}
-
 /** The body of POST /api/dashboard/runs/:id/reply: a free-text reply at the gate the run waits at. */
 export interface ReplyRunRequest {
   stateSeq: number;
@@ -613,39 +586,13 @@ export interface ReplyRunRequest {
 }
 
 /**
- * The body of POST /api/dashboard/runs/:id/answer: the answer to the run's NEEDS_INFO questions or to its Worker's
+ * The body of POST /api/dashboard/runs/:id/answer: the answer to the Worker's
  * Question (AWAIT_ANSWER: one of its choices, or free text), and the run's `stateSeq` when the operator saw them; a run
  * that has moved since refuses with 409.
  */
 export interface AnswerRunRequest {
   answer: string;
   stateSeq: number;
-}
-
-/**
- * The body of POST /api/dashboard/runs/:id/approve: the gate whose plan or approval request the operator saw. `stateSeq` is
- * the run's `stateSeq` as the page showed it; a run that has moved since refuses with 409, and nothing changes.
- */
-export interface ApproveRunRequest {
-  stateSeq: number;
-}
-
-/**
- * The body of POST /api/dashboard/runs/:id/decline: the note explaining why an AWAIT_APPROVAL request was declined,
- * and the run's `stateSeq` when the operator saw it; a run that has moved since refuses with 409.
- */
-export interface DeclineRunRequest {
-  stateSeq: number;
-  note: string;
-}
-
-/**
- * The body of POST /api/dashboard/runs/:id/request-changes: what the operator wants changed in the plan
- * of an AWAIT_PLAN_APPROVAL run, and the gate (`stateSeq`, as for approve) of the plan it is about.
- */
-export interface RequestChangesRunRequest {
-  stateSeq: number;
-  feedback: string;
 }
 
 /** The body of POST /api/dashboard/runs/:id/retry: an optional note for the Workers of the new run. */
@@ -746,9 +693,9 @@ export interface WorkerDetail extends WorkerSummary {
   model: string;
   /** The Worker does not set its model: it comes from workerDefaults in factory.yaml. */
   modelIsDefault: boolean;
-  /** Claude Code's --effort; null: Claude Code's default. */
-  effort: string | null;
-  effortIsDefault: boolean;
+  /** The reasoning level sent to the Harness. Null uses its default. */
+  reasoningLevel: string | null;
+  reasoningLevelIsDefault: boolean;
   runner: string;
   runnerIsDefault: boolean;
   skills: Array<WorkerSkill>;
@@ -845,10 +792,6 @@ export interface FactorySettings {
   pollIntervalSeconds: number;
   /** Minutes a step may stay in a state, by state. */
   timeoutsMinutes: Record<string, number>;
-  /** Minutes a gate may wait for a person, by gate Stage ID (the run's state is `gate:<ID>`). A gate not listed has no limit. */
-  gateTimeoutsMinutes: Record<string, number>;
-  /** Plan risks that wait for a human's approval; empty: plans never wait. */
-  planApprovalRisks: Array<string>;
   waitForCiChecks: boolean;
   protectedPaths: Array<string>;
   /** null when the definition sets none. */

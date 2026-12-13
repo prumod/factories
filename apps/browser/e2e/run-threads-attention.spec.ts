@@ -20,20 +20,10 @@ const after = (ms: number) => new Date(START.getTime() + ms);
 
 /** The questions TRIAGE asked, as its step's result is stored. */
 const asked = {
-  decision: "needs_info",
-  summary: "unclear",
-  questions: ["Which endpoint should it use?", `Is ${LEAKED_TOKEN} the key?`],
+  skill: "question",
+  prompt: "Which endpoint should it use?",
+  choices: ["Existing endpoint", `Is ${LEAKED_TOKEN} the key?`],
 };
-const plan = {
-  skill: "plan",
-  summary: `Add the route with key ${LEAKED_TOKEN}`,
-  steps: ["write the handler", "cover it with a test"],
-  files: ["src/route.ts"],
-  tests: ["test/route.test.ts"],
-  risk: "high",
-  risk_reason: "touches auth",
-};
-
 /** A run waiting for answers, as the engine leaves it when TRIAGE asks. */
 const needsInfoRun = (number: number, title: string) => ({
   number,
@@ -46,7 +36,7 @@ const needsInfoRun = (number: number, title: string) => ({
       reason: "picked from the queue",
       tries: [{ status: "succeeded", startedAt: after(1 * MIN), finishedAt: after(2 * MIN), outcome: asked }],
     },
-    { state: "NEEDS_INFO", at: after(3 * MIN), reason: "unclear" },
+    { state: "AWAIT_ANSWER", at: after(3 * MIN), reason: "unclear" },
   ],
 });
 
@@ -94,36 +84,9 @@ test("a run that asks for information gets a thread with its milestones and ques
   await page.getByRole("link", { name: /Which endpoint\?/ }).click();
 
   await expect(page).toHaveURL(`/factories/${FACTORY_NAME}/threads/${threadId}`);
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → NEEDS_INFO.*unclear/]);
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → AWAIT_ANSWER.*unclear/]);
   await expect(prompt(page)).toContainText("Which endpoint should it use?");
   await expect(prompt(page)).toContainText("[REDACTED]");
-  await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
-});
-
-test("a run that waits for plan approval gets a thread with its plan", async ({ page }) => {
-  const id = await seed.add({
-    number: 302,
-    title: "Add the route",
-    startedAt: START,
-    plan,
-    history: [
-      { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "high risk plan" },
-    ],
-  });
-  await signIn(page, "/runs");
-  const threadId = await threadOf(page, id);
-
-  await page.goto(`/factories/${FACTORY_NAME}/threads/${threadId}`);
-  await expect(milestones(page)).toHaveText([
-    /^RECEIVED/,
-    /^RECEIVED → plan/,
-    /^plan → AWAIT_PLAN_APPROVAL.*high risk plan/,
-  ]);
-  await expect(prompt(page)).toContainText("Add the route with key [REDACTED]");
-  await expect(prompt(page)).toContainText("write the handler");
-  await expect(prompt(page)).toContainText("src/route.ts");
-  await expect(prompt(page)).toContainText("touches auth");
   await expect(page.locator("body")).not.toContainText(LEAKED_TOKEN);
 });
 
@@ -190,9 +153,9 @@ test("a run that already has a thread shows its next gate in that thread, withou
   await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/]);
   await expect(prompt(page)).toHaveCount(0);
 
-  await seed.move(id, "NEEDS_INFO", "unclear");
+  await seed.move(id, "AWAIT_ANSWER", "unclear");
 
-  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → NEEDS_INFO.*unclear/], {
+  await expect(milestones(page)).toHaveText([/^RECEIVED/, /^RECEIVED → triage/, /^triage → AWAIT_ANSWER.*unclear/], {
     timeout: 30_000,
   });
   await expect(prompt(page)).toContainText("Which endpoint should it use?");

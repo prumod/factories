@@ -200,9 +200,9 @@ test("milestones keep a repeated plan gate and a fix attempt with its reason", a
     startedAt: START,
     history: [
       { state: "plan", at: after(1 * MIN), reason: "triage accepted" },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(2 * MIN), reason: "plan needs approval" },
+      { state: "AWAIT_GATE", at: after(2 * MIN), reason: "plan needs approval" },
       { state: "plan", at: after(3 * MIN), reason: "changes requested" },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(4 * MIN), reason: "revised plan needs approval" },
+      { state: "AWAIT_GATE", at: after(4 * MIN), reason: "revised plan needs approval" },
       { state: "implement", at: after(5 * MIN), reason: "approved", attempt: 1 },
       { state: "implement", at: after(6 * MIN), reason: "fix attempt 1: tests failed", attempt: 2 },
     ],
@@ -213,10 +213,10 @@ test("milestones keep a repeated plan gate and a fix attempt with its reason", a
   await expect(milestones(page)).toHaveText([
     /^RECEIVED/,
     /^RECEIVED → plan/,
-    /^plan → AWAIT_PLAN_APPROVAL/,
-    /^AWAIT_PLAN_APPROVAL → plan/,
-    /^plan → AWAIT_PLAN_APPROVAL/,
-    /^AWAIT_PLAN_APPROVAL → implement/,
+    /^plan → AWAIT_GATE/,
+    /^AWAIT_GATE → plan/,
+    /^plan → AWAIT_GATE/,
+    /^AWAIT_GATE → implement/,
     /^implement → implement.*fix attempt 1: tests failed/,
   ]);
 });
@@ -351,4 +351,57 @@ test("a thread's action route acts only on the thread's own run", async ({ page 
       .get("/api/dashboard/runs")
       .then(async (response) => ((await response.json()) as { runs: Array<unknown> }).runs.length),
   ).toBe(before);
+});
+
+test("a finished run displays recorded states, steps and comments from an earlier definition", async ({ page }) => {
+  const unknownStage = "work.review";
+  const retiredWait = "gate:release";
+  const storedComment = "The operator approved the original release.";
+  const id = await seed.add({
+    number: 312,
+    title: "Historical release",
+    startedAt: START,
+    comments: [
+      {
+        id: 1,
+        author: "operator",
+        body: storedComment,
+        created_at: after(4 * MIN).toISOString(),
+        from_factory: false,
+      },
+    ],
+    history: [
+      {
+        state: unknownStage,
+        at: after(MIN),
+        tries: [
+          {
+            role: "verifier",
+            model: "original-review-model",
+            status: "succeeded",
+            startedAt: after(MIN),
+            finishedAt: after(2 * MIN),
+          },
+        ],
+      },
+      { state: retiredWait, at: after(3 * MIN), reason: "Release decision recorded" },
+      { state: "AWAIT_PLAN_APPROVAL", at: after(5 * MIN), reason: "Waiting for plan review" },
+      { state: "DONE", at: after(6 * MIN), reason: "Released" },
+    ],
+  });
+
+  await openRun(page, id);
+  const phases = page.getByRole("list", { name: "Phases" });
+  await expect(phases.getByText(unknownStage, { exact: true }).first()).toBeVisible();
+  await expect(phases.getByText(retiredWait, { exact: true }).first()).toBeVisible();
+  await phases.getByRole("button", { name: `${unknownStage} workers` }).click();
+  await expect(phases.getByText("original-review-model", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Create Thread" }).click();
+  const conversation = page.getByRole("list", { name: "Run milestones and conversation" });
+  await expect(conversation).toContainText(`${unknownStage} → ${retiredWait}`);
+  await expect(conversation).toContainText("AWAIT_PLAN_APPROVAL");
+  await expect(conversation).toContainText(storedComment);
+  await expect(page.getByRole("region", { name: "Prompt" })).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
 });

@@ -67,8 +67,8 @@ test("runs appear newest first with issue, state, start time and duration", asyn
 test("each state class is visually distinct and labelled", async ({ page }) => {
   const expectations = [
     { title: "A running run", state: "implement", label: "Running" },
-    { title: "A run awaiting an answer", state: "NEEDS_INFO", label: "Waiting on a human" },
-    { title: "A run awaiting approval", state: "AWAIT_PLAN_APPROVAL", label: "Waiting on a human" },
+    { title: "A run awaiting an answer", state: "AWAIT_ANSWER", label: "Waiting on a human" },
+    { title: "A run awaiting approval", state: "AWAIT_GATE", label: "Waiting on a human" },
     { title: "A succeeded run", state: "OPEN_PR", label: "Succeeded", done: true },
     { title: "A rejected run", state: "REJECTED", label: "Rejected" },
     { title: "An escalated run", state: "ESCALATED", label: "Escalated" },
@@ -109,8 +109,8 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
 test("filtering by each state class shows only matching runs, and the filter is in the URL", async ({ page }) => {
   const runs = [
     { title: "Busy run", state: "verify", filter: "running", label: "Running" },
-    { title: "Asking run", state: "NEEDS_INFO", filter: "waiting", label: "Waiting on a human" },
-    { title: "Approval run", state: "AWAIT_PLAN_APPROVAL", filter: "waiting", label: "Waiting on a human" },
+    { title: "Asking run", state: "AWAIT_ANSWER", filter: "waiting", label: "Waiting on a human" },
+    { title: "Approval run", state: "AWAIT_GATE", filter: "waiting", label: "Waiting on a human" },
     { title: "Finished run", state: "OPEN_PR", done: true, filter: "succeeded", label: "Succeeded" },
     { title: "Turned-down run", state: "REJECTED", filter: "rejected", label: "Rejected" },
     { title: "Failed run", state: "ESCALATED", filter: "escalated", label: "Escalated" },
@@ -189,7 +189,7 @@ test("issue and PR links point at GitHub", async ({ page }) => {
 });
 
 test("a run that changes state in the database updates on screen without a reload", async ({ page }) => {
-  const id = await seed.add({ number: 71, title: "Moving run", state: "NEEDS_INFO", startedAt: ago(1 * HOUR) });
+  const id = await seed.add({ number: 71, title: "Moving run", state: "AWAIT_ANSWER", startedAt: ago(1 * HOUR) });
   await openRuns(page);
   await expect(row(page, "Moving run")).toContainText("Waiting on a human");
   // Anything set on the page is gone after a reload.

@@ -2,13 +2,13 @@ import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
-import { assignedWithLabel, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
+import { lastAssignment, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
 import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
 import { NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
 test("marker round trip", () => {
-  const body = `Question for you\n\n${marker("needs-info:run-1")}`;
+  const body = `Question for you\n\n${marker("gate-notice:run-1")}`;
   expect(markerKey(body)).toBe("needs-info:run-1");
   expect(markerKey("no marker")).toBeNull();
 });
@@ -53,6 +53,21 @@ test("slack payload names the run", async () => {
 
 const LABELS = new Set(["factory:Acme"]);
 const ASSIGNEES = new Set(["acme-bot"]);
+
+function assignedWithLabel(
+  events: Parameters<typeof lastAssignment>[0],
+  assignees: Set<string>,
+  labels: Set<string>,
+): boolean {
+  return (
+    lastAssignment(events, {
+      assignees,
+      labels,
+      authors: new Set(),
+      exclude: { assignees: new Set(), labels: new Set(), authors: new Set() },
+    }) !== null
+  );
+}
 
 function ev(
   kind: string,
@@ -152,7 +167,7 @@ class FakeGitHub implements GitHubApi {
     this.calls.push([path, params]);
     if (path.endsWith("/events")) return this.events[Number(path.split("/").at(-2))]!;
     if (path.endsWith("/comments")) return this.comments[Number(path.split("/").at(-2))] ?? [];
-    return this.issues.filter((i) => params && i.assignees.includes(params.assignee as string));
+    return this.issues.filter((i) => params && i.assignees.some(({ login }) => login === params.assignee));
   }
 
   async text(path: string): Promise<string> {
@@ -175,7 +190,7 @@ function issue(n: number, labels: Array<string>, assignees: Array<string>) {
     created_at: "2026-01-01T00:00:00Z",
     user: { login: "author" },
     labels: labels.map((name) => ({ name })),
-    assignees,
+    assignees: assignees.map((login) => ({ login })),
   };
 }
 
@@ -191,7 +206,9 @@ test("intake polls only the configured repo and qualifying issues", async () => 
       3: [ev("assigned", { assignee: "acme-bot" }), ev("labeled", { label: "factory:Acme" })],
     },
   );
-  const tickets = await new GitHubIntake(gh, "acme/api", [["route", ["acme-bot"], ["factory:Acme"]]]).poll();
+  const tickets = await new GitHubIntake(gh, "acme/api", [
+    { name: "route", event: "issue_assigned", assignees: ["acme-bot"], labels: ["factory:Acme"], authors: [] },
+  ]).poll();
   expect(tickets.map(([a, t]) => [a, t.ref])).toEqual([
     ["route", "acme/api#1"],
     ["route", "acme/api#3"],
@@ -213,8 +230,8 @@ test("each issue goes to the first trigger whose label it carries", async () => 
     },
   );
   const intake = new GitHubIntake(gh, "acme/api", [
-    ["bug", ["acme-bot"], ["bug"]],
-    ["feature", ["acme-bot"], ["feature"]],
+    { name: "bug", event: "issue_assigned", assignees: ["acme-bot"], labels: ["bug"], authors: [] },
+    { name: "feature", event: "issue_assigned", assignees: ["acme-bot"], labels: ["feature"], authors: [] },
   ]);
   expect((await intake.poll()).map(([a, t]) => [a, t.number])).toEqual([
     ["bug", 1],
@@ -229,7 +246,11 @@ describe("gaps: intake", () => {
   test("a pull request is skipped even when it qualifies", async () => {
     const pr = { ...issue(1, ["bug"], ["acme-bot"]), pull_request: {} };
     const gh = new FakeGitHub([pr], { 1: bot });
-    expect(await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll()).toEqual([]);
+    expect(
+      await new GitHubIntake(gh, "acme/api", [
+        { name: "bug", event: "issue_assigned", assignees: ["acme-bot"], labels: ["bug"], authors: [] },
+      ]).poll(),
+    ).toEqual([]);
   });
 
   test("a ticket carries the time of the latest qualifying assignment, so a reassignment shows on the next poll", async () => {
@@ -238,7 +259,9 @@ describe("gaps: intake", () => {
       ev("assigned", { assignee: "acme-bot", at: "2026-01-02T00:00:00Z" }),
     ];
     const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: events });
-    const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
+    const intake = new GitHubIntake(gh, "acme/api", [
+      { name: "bug", event: "issue_assigned", assignees: ["acme-bot"], labels: ["bug"], authors: [] },
+    ]);
     expect((await intake.poll())[0]![1].assigned_at).toBe("2026-01-02T00:00:00Z");
     events.push(
       ev("unassigned", { assignee: "acme-bot" }),
@@ -249,7 +272,9 @@ describe("gaps: intake", () => {
 
   test("an issue that did not qualify is checked again on the next poll", async () => {
     const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: [ev("assigned", { assignee: "acme-bot" })] });
-    const intake = new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]);
+    const intake = new GitHubIntake(gh, "acme/api", [
+      { name: "bug", event: "issue_assigned", assignees: ["acme-bot"], labels: ["bug"], authors: [] },
+    ]);
     await intake.poll();
     await intake.poll();
     expect(gh.calls.filter(([p]) => p.endsWith("/events"))).toHaveLength(2);
@@ -259,7 +284,9 @@ describe("gaps: intake", () => {
     const gh = new FakeGitHub([issue(1, ["bug"], ["a-bot", "b-bot"])], {
       1: [ev("labeled", { label: "bug" }), ev("assigned", { assignee: "b-bot" })],
     });
-    const out = await new GitHubIntake(gh, "acme/api", [["bug", ["b-bot", "a-bot"], ["bug"]]]).poll();
+    const out = await new GitHubIntake(gh, "acme/api", [
+      { name: "bug", event: "issue_assigned", assignees: ["b-bot", "a-bot"], labels: ["bug"], authors: [] },
+    ]).poll();
     expect(out.map(([a, t]) => [a, t.number])).toEqual([["bug", 1]]);
     expect(gh.calls.filter(([p]) => !p.endsWith("/events")).map(([, params]) => params?.assignee)).toEqual([
       "a-bot",
@@ -269,9 +296,9 @@ describe("gaps: intake", () => {
 
   test("poll lists open issues by login, oldest first, and returns tickets without comments", async () => {
     const gh = new FakeGitHub([issue(1, ["bug"], ["acme-bot"])], { 1: bot });
-    const [[, ticket]] = (await new GitHubIntake(gh, "acme/api", [["bug", ["acme-bot"], ["bug"]]]).poll()) as [
-      [string, any],
-    ];
+    const [[, ticket]] = (await new GitHubIntake(gh, "acme/api", [
+      { name: "bug", event: "issue_assigned", assignees: ["acme-bot"], labels: ["bug"], authors: [] },
+    ]).poll()) as [[string, any]];
     expect(gh.calls[0]).toEqual([
       "/repos/acme/api/issues",
       { state: "open", assignee: "acme-bot", sort: "created", direction: "asc" },
@@ -664,7 +691,7 @@ describe("gaps: marker and ref helpers", () => {
   });
 
   test("marker format is fixed", () => {
-    expect(marker("needs-info:run-1")).toBe("<!-- factory:needs-info:run-1 -->");
+    expect(marker("gate-notice:run-1")).toBe("<!-- factory:gate-notice:run-1 -->");
   });
 
   test("split ref uses the last #", () => {
@@ -832,11 +859,11 @@ describe("gaps: notifier", () => {
   test("the payload has text, one mrkdwn block and metadata", async () => {
     const w = await webhook(200);
     try {
-      await new SlackNotifier(w.url).notify("NEEDS_INFO", "run-1", "o/r#1", "https://x/1", "msg");
+      await new SlackNotifier(w.url).notify("AWAIT_GATE", "run-1", "o/r#1", "https://x/1", "msg");
     } finally {
       w.close();
     }
-    const text = "*NEEDS_INFO* factory run `run-1` for <https://x/1|o/r#1>: msg";
+    const text = "*AWAIT_GATE* factory run `run-1` for <https://x/1|o/r#1>: msg";
     expect(w.received).toEqual([
       {
         method: "POST",
@@ -844,7 +871,7 @@ describe("gaps: notifier", () => {
         body: {
           text,
           blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
-          metadata: { event_type: "factory_needs_info", event_payload: { run_id: "run-1", ref: "o/r#1" } },
+          metadata: { event_type: "factory_await_gate", event_payload: { run_id: "run-1", ref: "o/r#1" } },
         },
       },
     ]);

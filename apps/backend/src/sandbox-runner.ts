@@ -53,7 +53,7 @@ import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
 import { finalResult, readTranscript } from "./transcript.js";
-import { askingStep, gateReason, gateVerdicts, NO_APPROVAL_REQUESTS, waitReplyOf } from "./waits.js";
+import { askingStep, gateReason, gateVerdicts, waitReplyOf } from "./waits.js";
 import type { GateWaitRequest } from "./waits.js";
 import {
   inputsForStage,
@@ -199,17 +199,6 @@ function errorPath(e: ErrorObject): string {
     .join("/");
 }
 
-export const APPROVAL_KINDS = ["content", "tool use", "stage move"] as const;
-export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
-
-const ApprovalWaitSchema = z
-  .object({
-    skill: z.literal("approval"),
-    kind: z.enum(APPROVAL_KINDS),
-    text: z.string().min(1),
-  })
-  .strict();
-
 const QuestionWaitSchema = z
   .object({
     skill: z.literal("question"),
@@ -218,7 +207,6 @@ const QuestionWaitSchema = z
   })
   .strict();
 
-export type ApprovalWaitRequest = z.infer<typeof ApprovalWaitSchema>;
 export type QuestionWaitRequest = z.infer<typeof QuestionWaitSchema>;
 const GateSelectionSchema = z
   .object({
@@ -229,7 +217,7 @@ const GateSelectionSchema = z
   })
   .strict();
 
-export type WaitRequest = ApprovalWaitRequest | QuestionWaitRequest | GateWaitRequest;
+export type WaitRequest = QuestionWaitRequest | GateWaitRequest;
 
 /** What one agent turn in an AgentSandbox produced: a validated stage result, or a wait request whose sandbox was snapshotted and released. */
 export type StepAgentOutcome =
@@ -346,23 +334,23 @@ export interface AgentTurnOptions {
   restartPrompt?: string;
 }
 
-function waitSkillOf(value: unknown, ofs: boolean): "approval" | "question" | "gate" | null {
+function waitSkillOf(value: unknown): "question" | "gate" | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const skill = (value as Record<string, unknown>).skill;
-  return skill === "approval" || skill === "question" || (ofs && skill === "gate") ? skill : null;
+  return skill === "question" || skill === "gate" ? skill : null;
 }
 
-function parseWaitRequest(stageKind: string, skill: "approval" | "question", raw: unknown): WaitRequest {
+function parseQuestion(stageKind: string, raw: unknown): WaitRequest {
   if (stageKind === "grade") {
     throw new StepFailure("grade: wait requests are not allowed in GRADE");
   }
-  const parsed = skill === "approval" ? ApprovalWaitSchema.safeParse(raw) : QuestionWaitSchema.safeParse(raw);
+  const parsed = QuestionWaitSchema.safeParse(raw);
   if (!parsed.success) {
     const detail = parsed.error.issues
       .slice(0, 5)
       .map((issue) => `${issue.path.join("/") || "(root)"}: ${issue.message}`)
       .join("; ");
-    throw new StepFailure(`${stageKind}: invalid ${skill} wait request: ${detail}`);
+    throw new StepFailure(`${stageKind}: invalid question wait request: ${detail}`);
   }
   return parsed.data;
 }
@@ -760,7 +748,7 @@ export class AgentSandbox {
 
   private async withFactoryMcp<T>(turn: (config?: string) => Promise<T>): Promise<T> {
     const blueprint = this.ctx.cfg.blueprint;
-    if (!this.step.follow_up_id || blueprint?.format !== "0.1" || this.assignment.worker !== blueprint.worker) {
+    if (!this.step.follow_up_id || !blueprint || this.assignment.worker !== blueprint.worker) {
       return turn();
     }
     let config: string | undefined;
@@ -1231,23 +1219,17 @@ export class AgentSandbox {
     } catch (error) {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
-    const waitSkill = waitSkillOf(result, this.ctx.cfg.blueprint?.format === "0.1");
+    const waitSkill = waitSkillOf(result);
     if (waitSkill === "gate") return this.selectGate(result);
-    if (waitSkill === "approval" && this.ctx.cfg.blueprint?.format === "0.1") {
-      throw new StepFailure(`${kind}: ${NO_APPROVAL_REQUESTS}`);
-    }
     if (waitSkill !== null) {
       if (kind === "followup") throw new StepFailure("a Foreman follow-up must return a reply");
       if (kind === "transition") {
-        if (waitSkill === "approval") {
-          throw new ForemanChoiceFailure(`The ${this.choiceDriver()} requested approval during a Transition choice`);
-        }
         const reason = `The ${this.choiceDriver()} asked a Question during a Transition choice`;
         const question = QuestionWaitSchema.safeParse(result);
         const prompt = question.success ? this.ctx.redactor.text(question.data.prompt).trim().slice(0, 500) : "";
         throw new ForemanChoiceFailure(prompt ? `${reason}. ${prompt}` : reason);
       }
-      const wait = parseWaitRequest(kind, waitSkill, result);
+      const wait = parseQuestion(kind, result);
       const snapshotId = await this.snapshotAndRelease();
       return { kind: "wait", wait, snapshotId };
     }

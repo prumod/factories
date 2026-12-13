@@ -151,10 +151,6 @@ beforeEach(async () => {
         sendFollowUp: refuse,
         decideFollowUp: refuse,
         answerRun: refuse,
-        approveRun: async () => ({ run: stored.run! }),
-        declineRun: refuse,
-        requestChangesRun: refuse,
-        routeRun: refuse,
         replyRun: refuse,
         retryRun: refuse,
         stopRun: refuse,
@@ -729,22 +725,6 @@ describe("the run detail", () => {
     expect(await toolCallsOf(jsonl(CLAUDE), "claude")).toEqual(CLAUDE_TICKS);
   });
 
-  test("the timeline marks only the step states as ones Rewind and Rerun can target", async () => {
-    const session = await seedTry("");
-    stored.states = [
-      { state: "triage", at: at(0), reason: "triage accepted", attempt: 1 },
-      { state: "AWAIT_PLAN_APPROVAL", at: at(1), reason: "plan ready", attempt: 1 },
-      { state: "implement", at: at(2), reason: "plan approved", attempt: 1 },
-    ] as typeof stored.states;
-    const detail = await (await get("/api/dashboard/runs/run-1", session)).json();
-    // result verification: the run detail's phases carry the step flag for each state.
-    expect(detail.phases.map((p: any) => [p.state, p.step])).toEqual([
-      ["triage", true],
-      ["AWAIT_PLAN_APPROVAL", false],
-      ["implement", true],
-    ]);
-  });
-
   test("a step with no stored provider reads as Claude", async () => {
     expect(await toolCallsOf(jsonl(CLAUDE))).toEqual(CLAUDE_TICKS);
   });
@@ -1240,58 +1220,6 @@ describe("stakes and run attachments", () => {
     expect(body.stakes).toEqual([
       expect.objectContaining({ name: "legacy-stuck", state: "stuck", lapses: 8, dueAt: null }),
     ]);
-  });
-
-  test("a secret in a run's issue title or PR link never leaves through the runs list, the run page or an action's response", async () => {
-    const at = new Date("2026-04-01T10:00:00Z");
-    stored.run = {
-      id: "run-leak",
-      factory: "f",
-      issue_ref: "example-org/example-repo#56",
-      ticket: {
-        repo: "example-org/example-repo",
-        number: 56,
-        title: `Fix ${SECRET} leak`,
-        url: `https://github.com/example-org/example-repo/issues/56?t=${SECRET}`,
-      },
-      state: "AWAIT_PLAN_APPROVAL",
-      state_seq: 2,
-      state_entered_at: at,
-      arrival_at: at,
-      factory_version: "v1",
-      fix_attempts: 0,
-      plan: null,
-      verdict: null,
-      verdict_history: [],
-      feedback: null,
-      branch: null,
-      head_sha: null,
-      pr: { url: `https://github.com/example-org/example-repo/pull/99?token=${SECRET}`, number: 99, done: false },
-      automation: "issue-assigned",
-      waiting_since: null,
-      resume_state: null,
-      created_at: at,
-      updated_at: at,
-    };
-    const session = await sessionCookie();
-    const list = await (await get("/api/dashboard/runs", session)).text();
-    const detail = await (await get("/api/dashboard/runs/run-leak", session)).text();
-    const action = await fetch(`${base}/api/dashboard/runs/run-leak/approve`, {
-      method: "POST",
-      headers: { Cookie: session, "Content-Type": "application/json" },
-      body: JSON.stringify({ stateSeq: 1 }),
-    });
-    expect(action.status).toBe(200);
-    const acted = await action.text();
-    for (const [name, raw] of [
-      ["runs list", list],
-      ["run page", detail],
-      ["action response", acted],
-    ])
-      expect(raw, name).not.toContain(SECRET);
-    expect(JSON.parse(list).runs[0].issue.title).toBe("Fix [REDACTED] leak");
-    expect(JSON.parse(detail).issue.title).toBe("Fix [REDACTED] leak");
-    expect(JSON.parse(acted).run.issue.title).toBe("Fix [REDACTED] leak");
   });
 
   test("GET /api/dashboard/runs/:id returns redacted attachments and their grades", async () => {

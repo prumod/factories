@@ -3,54 +3,14 @@
  * Worker, Runner, Skills and settings of a stage. Every lookup fails closed: a stage, Worker, Runner or Skill the definition does
  * not declare throws, and a value that matches no declared route chooses nothing.
  */
-import { GATE_WAIT_PREFIX } from "@factory/api/run-states";
+import type { Blueprint, BlueprintRoute, Config, Dict, FlatStage, Harness, Worker } from "./config.js";
 
-import type { Blueprint, BlueprintRoute, Config, FlatStage, Harness, StagePrompt, Worker } from "./config.js";
-
-/** The outcomes a route may end a run with, besides a stage (validated on load: validate.ts). */
-export const TERMINAL_OUTCOMES: ReadonlyArray<string> = ["done", "escalated", "rejected"];
-
-export function isTerminalOutcome(id: string): boolean {
-  return TERMINAL_OUTCOMES.includes(id);
-}
-
-/** A stage as the definition declares it, before it is flattened. */
-export type RawStage = Record<string, any>;
-
-/**
- * One stage of a blueprint: a group (it holds child stages) or a leaf (a stage a run can be in). A leaf's `id` is its dot path,
- * so it is the one the routes name.
- */
-export interface StageNode {
-  id: string;
-  /** The stage's own ID, as the definition writes it. */
-  leafId: string;
-  /** The parent group's ID; null at the top level. */
-  parent: string | null;
-  group: boolean;
-  /** The declaration this node came from, unchanged. */
-  raw: RawStage;
-}
-
-/**
- * Every stage of a blueprint in declaration order, each group before its children (depth first). A repeated ID is listed each
- * time it is declared, so the validator can report it.
- */
-export function stageNodes(rawStages: ReadonlyArray<RawStage>, parent: string | null = null): Array<StageNode> {
-  return rawStages.flatMap((raw) => {
-    const id = parent === null ? String(raw.id) : `${parent}.${raw.id}`;
-    const group = Array.isArray(raw.stages) && raw.stages.length > 0;
-    const node: StageNode = { id, leafId: String(raw.id), parent, group, raw };
-    return group ? [node, ...stageNodes(raw.stages, id)] : [node];
-  });
-}
-
-/** The bounds of a Stage's `rework_limit`; factory.schema.json (stage) holds the same values. */
+/** The bounds of a Stage's `rework_limit`; factory-extensions.schema.json holds the same values. */
 const REWORK_LIMIT_MIN = 1;
 const REWORK_LIMIT_MAX = 10;
 
 /** The error for a Stage whose `rework_limit` is not a whole number in its bounds; null when it sets none or a valid one. */
-export function reworkLimitProblem(id: string, raw: RawStage): string | null {
+export function reworkLimitProblem(id: string, raw: Dict): string | null {
   const value = raw.rework_limit;
   if (value === undefined || (Number.isInteger(value) && value >= REWORK_LIMIT_MIN && value <= REWORK_LIMIT_MAX))
     return null;
@@ -58,137 +18,16 @@ export function reworkLimitProblem(id: string, raw: RawStage): string | null {
 }
 
 /** The Stage's rework limit, or null when it sets none. A value the schema refuses throws, so a bad limit never loads as none. */
-export function reworkLimitOf(id: string, raw: RawStage): number | null {
+export function reworkLimitOf(id: string, raw: Dict): number | null {
   const problem = reworkLimitProblem(id, raw);
   if (problem !== null) throw new Error(problem);
   return raw.rework_limit ?? null;
 }
 
-/** The approval request kinds a stage may make (GLOSSARY.md, Approval request). */
-export const APPROVAL_KINDS: ReadonlyArray<string> = ["content", "tool use", "stage move"];
-
-/** Where an approved or declined request of each kind leads: the blueprint's `approvals` map. */
-export type ApprovalRoutes = Partial<Record<string, { approve?: string; decline?: string }>>;
-
-const APPROVAL_OUTCOMES = ["approve", "decline"] as const;
-
-/** Validation problems on `blueprint.approvals`, checked against the blueprint's declared leaf stages and terminal outcomes. */
-export function approvalRouteProblems(leafIds: ReadonlySet<string>, raw: unknown): Array<string> {
-  if (raw === undefined) return [];
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return ["blueprint.approvals must be an object keyed by approval kind"];
-  }
-  const problems: Array<string> = [];
-  for (const [kind, entry] of Object.entries(raw as Record<string, unknown>)) {
-    if (!APPROVAL_KINDS.includes(kind)) {
-      problems.push(
-        `blueprint.approvals: unknown approval kind '${kind}' (expected one of: ${APPROVAL_KINDS.join(", ")})`,
-      );
-      continue;
-    }
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      problems.push(`blueprint.approvals['${kind}'] must be an object with approve/decline targets`);
-      continue;
-    }
-    for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
-      if (!APPROVAL_OUTCOMES.includes(key as (typeof APPROVAL_OUTCOMES)[number])) {
-        problems.push(`blueprint.approvals['${kind}']: unknown key '${key}' (expected approve or decline)`);
-        continue;
-      }
-      if (typeof value !== "string" || (!leafIds.has(value) && !isTerminalOutcome(value))) {
-        problems.push(
-          `blueprint.approvals['${kind}'].${key} target '${String(value)}' does not match any declared stage or terminal outcome`,
-        );
-      }
-    }
-  }
-  return problems;
-}
-
-/** Parse and validate `blueprint.approvals` on definition load; throws on unknown kinds or undeclared targets. */
-export function approvalRoutesOf(stages: ReadonlyMap<string, FlatStage>, raw: unknown): ApprovalRoutes {
-  const leafIds = new Set(stages.keys());
-  const problems = approvalRouteProblems(leafIds, raw);
-  if (problems.length > 0) throw new Error(problems[0]);
-  if (raw === undefined) return {};
-  const out: ApprovalRoutes = {};
-  for (const [kind, entry] of Object.entries(raw as Record<string, Record<string, string>>)) {
-    out[kind] = {
-      ...(entry.approve !== undefined ? { approve: entry.approve } : {}),
-      ...(entry.decline !== undefined ? { decline: entry.decline } : {}),
-    };
-  }
-  return out;
-}
-
-/**
- * Where an approved request of `kind` leads, or null when the map names no route for that kind. A kind the blueprint does not
- * know, or a target that is no declared stage or terminal outcome, throws.
- */
-export function approvedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
-  if (!APPROVAL_KINDS.includes(kind))
-    throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
-  const target = approvals[kind]?.approve;
-  if (target === undefined) return null;
-  return nextOf(bp, { to: target, when: `an approved ${kind} request` });
-}
-
-/**
- * Where a declined request of `kind` leads, or null when the map names no route for that kind (default: the asking Stage).
- * A kind the blueprint does not know, or a target that is no declared stage or terminal outcome, throws.
- */
-export function declinedRoute(bp: Blueprint, approvals: ApprovalRoutes, kind: string): Next | null {
-  if (!APPROVAL_KINDS.includes(kind))
-    throw new Error(`approval kind ${kind} is not one of ${APPROVAL_KINDS.join(", ")}`);
-  const target = approvals[kind]?.decline;
-  if (target === undefined) return null;
-  return nextOf(bp, { to: target, when: `a declined ${kind} request` });
-}
-
-/** The wait a run is in while it waits at the gate Stage `id` for a person's route choice or reply. */
-export function gateWaitOf(id: string): string {
-  return `${GATE_WAIT_PREFIX}${id}`;
-}
-
-/** The gate Stage a wait state belongs to; null for any state that is no gate's wait. */
-export function gateOfWait(state: string): string | null {
-  return state.startsWith(GATE_WAIT_PREFIX) ? state.slice(GATE_WAIT_PREFIX.length) : null;
-}
-
-/** The state a route into a Stage enters: the gate's wait for a gate, the Stage's own ID otherwise. */
-export function stateOfTarget(bp: Blueprint, id: string): string {
-  return bp.stages.get(id)?.kind === "gate" ? gateWaitOf(id) : id;
-}
-
-/** The wait states of the blueprint's gates, one per gate Stage. */
-export function gateWaitStates(bp: Blueprint | null): Array<string> {
-  return [...(bp?.stages.values() ?? [])].flatMap((s) => (s.kind === "gate" ? [gateWaitOf(s.id)] : []));
-}
-
-/**
- * What a Run Thread and the dashboard show of a gate: its label, the instructions its stages/<id>.md (or inline prompt)
- * give (empty when it gives none), and its routes. Null for a Stage that is no gate.
- */
-export interface GateView {
-  label: string;
-  instructions: string;
-  routes: Array<BlueprintRoute>;
-}
-
-export function gateView(
-  cfg: { blueprint?: Blueprint | null; stages?: ReadonlyMap<string, StagePrompt> },
-  id: string,
-): GateView | null {
-  const stage = cfg.blueprint?.stages.get(id);
-  if (!stage || stage.kind !== "gate") return null;
-  const file: StagePrompt | undefined = cfg.stages?.get(id);
-  return { label: stage.label, instructions: file?.body ?? stage.prompt ?? "", routes: stage.routes };
-}
-
-/** Where a route leads: a leaf stage (by dot-path ID) or a terminal outcome. */
+/** Where a route leads: a Stage or a terminal outcome. */
 export type Next = { kind: "stage"; id: string } | { kind: "terminal"; outcome: string };
 
-/** The leaf stage with this dot-path ID. A parent group is not a stage a run can be in. */
+/** The Stage with this name. */
 export function stageOf(bp: Blueprint, id: string): FlatStage {
   const stage = bp.stages.get(id);
   if (stage === undefined) throw new Error(`blueprint has no leaf stage ${id}`);
@@ -223,13 +62,8 @@ export function selectRoute(stage: Pick<FlatStage, "id" | "routes">, chosen: unk
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute, parent: string | null = null): Next {
-  if (bp.format === "0.1") {
-    const next = ofsTarget(bp.stages, route.to, parent);
-    if (next) return next;
-  } else {
-    if (isTerminalOutcome(route.to)) return { kind: "terminal", outcome: route.to };
-    if (bp.stages.has(route.to)) return { kind: "stage", id: route.to };
-  }
+  const next = ofsTarget(bp.stages, route.to, parent);
+  if (next) return next;
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
 }
 
@@ -242,7 +76,7 @@ export function ofsTarget(stages: ReadonlyMap<string, FlatStage>, target: string
 }
 
 /** What `assignStage` reads of a definition. */
-export type Assignable = Pick<Config, "workers" | "stages" | "skills" | "workerDefaults">;
+export type Assignable = Pick<Config, "workers" | "skills" | "workerDefaults">;
 
 /**
  * The kind of result a stage writes, which is the kind of work its Worker's role stands for: a `triage` result decides
@@ -257,13 +91,6 @@ const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   spec: "plan",
   implement: "implement",
   verify: "verify",
-  FOREMAN: "triage",
-  TRIAGE: "triage",
-  SPEC: "plan",
-  IMPLEMENT: "implement",
-  REVIEW: "verify",
-  GRADER: "grade",
-  CUSTOM: "stage",
 };
 
 export const SCOPE_START_ROLE = "scope-start";
@@ -288,17 +115,17 @@ export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
   plan: "planner",
   implement: "coder",
   verify: "verifier",
-  grade: "grader",
+  grade: "grade",
   stage: "worker",
   transition: "foreman",
   followup: "foreman-follow-up",
 };
 
-/** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for a stage with no Worker (a gate, or one with neither). */
+/** The Worker, Runner, Skills and settings a stage runs with. `worker` is null for core Grading. */
 export interface StageAssignment {
   stage: string;
   worker: string | null;
-  /** The Worker's `workerRole`; CUSTOM when the stage has no Worker. */
+  /** The Worker's `workerRole`; custom when the stage has no Worker. */
   workerRole: string;
   kind: ResultKind;
   runner: string;
@@ -311,29 +138,16 @@ export interface StageAssignment {
   referencedSkills: Array<string>;
 }
 
-/**
- * The stage's assignment. Its settings follow one precedence: the blueprint entry, then the stage's stages/<id>.md front
- * matter, then the Worker, then `workerDefaults`. The entry and the front matter can name the Worker and the Runner; the
- * Worker and `workerDefaults` hold the model, the Harness and the effort. A stage with no Worker runs on
- * `workerDefaults` and writes a plain `stage` result. Its Skills are the repo-wide skills, then the Worker's own, then
- * every skill the stage and its Worker reference, without duplicates.
- */
 export function assignStage(cfg: Assignable, stage: FlatStage): StageAssignment {
-  const file = cfg.stages.get(stage.id) ?? cfg.stages.get(stage.leafId);
-  const workerName = stage.worker ?? file?.worker ?? null;
+  const workerName = stage.worker ?? null;
   const worker = workerName === null ? undefined : cfg.workers.get(workerName);
   if (workerName !== null && worker === undefined)
     throw new Error(`stage ${stage.id} names worker ${workerName}, which the definition does not have`);
-  if (worker?.workerRole === "GRADER")
-    throw new Error(
-      `stage ${stage.id} names worker ${workerName}, a GRADER: Grading is a core phase after verification, not a stage`,
-    );
   const a = assignment(cfg, stage.id, worker, {
-    runner: stage.runner ?? file?.runner,
-    referenced: [...stage.skills, ...(file?.skills ?? [])],
+    runner: stage.runner,
+    referenced: stage.skills,
   });
-  // A gate's result only picks a route from the gate's own routes, whatever role its Worker has: never a triage or a verdict.
-  return stage.kind === "gate" || stage.scopeStart ? { ...a, kind: "stage" } : a;
+  return stage.scopeStart ? { ...a, kind: "stage" } : a;
 }
 
 /** The grading phase's state: a core phase between verification and the PR, never a stage of the blueprint. */
@@ -347,7 +161,7 @@ export function assignmentFor(
 ): StageAssignment {
   if (isTransitionRole(role) || role === RECORD_ROLE.followup) {
     const bp = cfg.blueprint;
-    const name = bp?.format === "0.1" ? scopeWorker(bp, scopeForStep(bp, state, role)) : undefined;
+    const name = bp ? scopeWorker(bp, scopeForStep(bp, state, role)) : undefined;
     const driver = name === undefined ? undefined : cfg.workers.get(name);
     if (!driver) throw new Error("the Scope has no Worker to pick the Transition");
     return { ...assignment(cfg, state, driver, {}), kind: role === RECORD_ROLE.followup ? "followup" : "transition" };
@@ -357,25 +171,18 @@ export function assignmentFor(
   return assignStage(cfg, stageOf(cfg.blueprint, state));
 }
 
-/** Grading uses scorerDefaults in OFS 0.1 and the definition's GRADER Worker in v1alpha2. */
-export function assignGrader(cfg: Assignable & Pick<Config, "scorerDefaults">): StageAssignment {
-  const scorer = cfg.scorerDefaults;
-  if (scorer !== null) {
-    return {
-      stage: GRADE_STATE,
-      worker: null,
-      workerRole: "CUSTOM",
-      kind: "grade",
-      provider: "claude",
-      ...scorer,
-      skills: [],
-      referencedSkills: [],
-    };
-  }
-  const graders = [...cfg.workers.values()].filter((w) => w.workerRole === "GRADER");
-  if (graders.length !== 1)
-    throw new Error(`Grading needs exactly one GRADER Worker; the definition has ${graders.length}`);
-  return assignment(cfg, GRADE_STATE, graders[0], {});
+/** Grading uses the core prompt and the factory's scorer defaults. */
+export function assignGrader(cfg: Pick<Config, "scorerDefaults">): StageAssignment {
+  return {
+    stage: GRADE_STATE,
+    worker: null,
+    workerRole: "custom",
+    kind: "grade",
+    provider: "claude",
+    ...cfg.scorerDefaults,
+    skills: [],
+    referencedSkills: [],
+  };
 }
 
 function assignment(
@@ -393,7 +200,7 @@ function assignment(
     if (!known.has(name))
       throw new Error(`stage ${stage} references skill ${name}, which no skills/ or worker folder holds`);
   }
-  const workerRole = worker?.workerRole ?? "CUSTOM";
+  const workerRole = worker?.workerRole ?? "custom";
   const effort = worker?.inherits.effort === false ? worker.effort : (worker?.effort ?? defaults.effort);
   return {
     stage,

@@ -291,7 +291,6 @@ describe("a listing or a timeline that reaches its cap is reported, not dropped 
     assignees: [],
     labels: [],
     authors: [],
-    ofs: true,
     ...over,
   });
 
@@ -555,7 +554,7 @@ function rejects(root: string, reason: RegExp): void {
 describe("unknown events, keys and operators are rejected at load", () => {
   test.each<[string, string, RegExp]>([
     [
-      "the v1alpha2 comment event name",
+      "a misspelled comment event name",
       github("issue_comment", "{repos: [example/api]}"),
       /auto\/automation.md.*trigger 'github\/issue_comment' is not supported yet/,
     ],

@@ -111,7 +111,7 @@ function Duration({ run }: { run: RunSummary }) {
 function Runs() {
   const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter, factory } = Route.useSearch();
-  const { factories, ofsFactories } = useFactoryList();
+  const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
   // useReactTable needs `data` to keep its identity between renders.
   const runs = useMemo(
@@ -124,7 +124,7 @@ function Runs() {
     <>
       <PageHeader
         title="Runs"
-        action={ofsFactories.length > 0 && <NewRunDialog factories={ofsFactories} selectedFactory={factory} />}
+        action={factories.length > 0 && <NewRunDialog factories={factories} selectedFactory={factory} />}
       />
       <div className="px-6 py-4">
         <select

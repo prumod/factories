@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import type { ForemanAction } from "@factory/api";
-import { isWaitState } from "@factory/api/run-states";
+import { isTerminalState, isWaitState } from "@factory/api/run-states";
 
 import { RECORD_ROLE, assignmentFor } from "./blueprint.js";
 import type { Ctx } from "./ctx.js";
 import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { FollowUpTurn, Run, Step } from "./db.js";
+import { hasHistoricalStates, isStepState } from "./engine.js";
 import { RunActionError } from "./engine-actions.js";
 import type { OperatorRunActions, RunActionOutcome } from "./engine-actions.js";
 import { waitReplyOf, waitStateOf } from "./waits.js";
@@ -29,8 +30,14 @@ export class ForemanThread {
 
   private async run(runId: string): Promise<Run> {
     const run = await this.ctx.db.getRun(runId);
-    if (!run || run.factory !== this.ctx.cfg.name || this.ctx.cfg.blueprint?.format !== "0.1")
+    if (!run || run.factory !== this.ctx.cfg.name || !this.ctx.cfg.blueprint)
       throw new RunActionError("not_found", "this run has no Foreman conversation");
+    if (
+      isTerminalState(run.state) &&
+      hasHistoricalStates(await this.ctx.db.states(run.id), (state) => isStepState(this.ctx.cfg, state))
+    ) {
+      throw new RunActionError("wrong_state", `run ${run.id} is read only`);
+    }
     return run;
   }
 

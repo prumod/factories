@@ -78,9 +78,9 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
     done: true,
     history: [
       { state: "triage", at: after(1 * MIN), reason: "labelled issue" },
-      { state: "NEEDS_INFO", at: after(2 * MIN), reason: "asked for the file size limit" },
+      { state: "AWAIT_ANSWER", at: after(2 * MIN), reason: "asked for the file size limit" },
       { state: "plan", at: after(5 * MIN), reason: "answered" },
-      { state: "AWAIT_PLAN_APPROVAL", at: after(7 * MIN), reason: "risky plan" },
+      { state: "AWAIT_GATE", at: after(7 * MIN), reason: "risky plan" },
       {
         state: "implement",
         at: after(10 * MIN),
@@ -215,7 +215,7 @@ export async function seedFixture(seed: Seed): Promise<Fixture> {
     startedAt: after(4 * MIN),
     history: [
       { state: "triage", at: after(5 * MIN) },
-      { state: "NEEDS_INFO", at: after(6 * MIN), reason: "asked a question" },
+      { state: "AWAIT_ANSWER", at: after(6 * MIN), reason: "asked a question" },
     ],
   });
   return { runId };

@@ -228,48 +228,18 @@ export interface EventMatch {
   labels: ReadonlySet<string>;
   authors: ReadonlySet<string>;
   exclude: { assignees: ReadonlySet<string>; labels: ReadonlySet<string>; authors: ReadonlySet<string> };
-  /** A 0.1 trigger: logins compare without case (the sets hold them in lower case) and absent filters are wildcards. */
-  ofs: boolean;
 }
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The match of a v1alpha2 trigger: its logins and labels compare exactly, and an assignment needs a label. */
-function legacyMatch(
-  assignees: ReadonlySet<string>,
-  labels: ReadonlySet<string>,
-  authors: ReadonlySet<string> = NONE,
-): EventMatch {
-  return { assignees, labels, authors, exclude: { assignees: NONE, labels: NONE, authors: NONE }, ofs: false };
-}
-
-/** A GitHub login as the match holds it: lower case in a 0.1 trigger, as written in a v1alpha2 one. */
-const loginOf = (match: EventMatch, login: string | null | undefined): string =>
-  match.ofs ? (login ?? "").toLowerCase() : (login ?? "");
-
-/**
- * The issue_assigned trigger: was the issue assigned to a login in `assignees` (by a person, not a bot) and does it
- * carry a label in `labels`? The order of the assignment and the label does not matter.
- *
- * events: the issue's timeline from GET /repos/{repo}/issues/{n}/events, oldest first.
- */
-export function assignedWithLabel(
-  events: ReadonlyArray<TimelineEvent>,
-  assignees: ReadonlySet<string>,
-  labels: ReadonlySet<string>,
-): boolean {
-  return lastAssignment(events, legacyMatch(assignees, labels)) !== null;
-}
+const loginOf = (login: string | null | undefined): string => (login ?? "").toLowerCase();
 
 /**
  * When the latest assignment that meets the issue_assigned trigger happened (its event's created_at), or null. `authors`
  * (when not empty) are the logins that may have made the assignment. The issue must carry a label in `labels` at the end
- * of the timeline, whichever came first: the assignment or the label. A v1alpha2 trigger needs a label and an assignee in
- * its lists; a 0.1 trigger without a list for either accepts any.
+ * of the timeline, whichever came first. An absent inclusion list is a wildcard.
  */
 export function lastAssignment(events: ReadonlyArray<TimelineEvent>, match: EventMatch): string | null {
-  let last: string | null = null;
-  // A 0.1 trigger keeps the assignments still standing: an `unassigned` event undoes its assignee's. v1alpha2 ignores it.
   const standing = new Map<string, string>();
   const present = new Set<string>();
   for (const ev of events) {
@@ -280,30 +250,29 @@ export function lastAssignment(events: ReadonlyArray<TimelineEvent>, match: Even
     } else if (kind === "unlabeled" && name) {
       present.delete(name);
     } else if (kind === "unassigned") {
-      standing.delete(loginOf(match, ev.assignee?.login));
+      standing.delete(loginOf(ev.assignee?.login));
     } else if (kind === "assigned") {
       // An assignment triggers a run only when the assignee is targeted and a human in `authors` performed it.
       const assignee = ev.assignee?.login;
       if (assignee !== null && assignee !== undefined && assigneeAllowed(match, assignee) && byPerson(ev, match)) {
-        last = ev.created_at ?? "";
-        standing.set(loginOf(match, assignee), last);
+        standing.set(loginOf(assignee), ev.created_at ?? "");
       }
     }
   }
   const labeled = [...present].some((label) => match.labels.has(label));
-  if (!((match.ofs && match.labels.size === 0) || labeled)) return null;
-  return match.ofs ? ([...standing.values()].sort().at(-1) ?? null) : last;
+  if (match.labels.size > 0 && !labeled) return null;
+  return [...standing.values()].sort().at(-1) ?? null;
 }
 
 function assigneeAllowed(match: EventMatch, assignee: string): boolean {
-  const login = loginOf(match, assignee);
-  const listed = match.assignees.has(login) || (match.ofs && match.assignees.size === 0);
+  const login = loginOf(assignee);
+  const listed = match.assignees.has(login) || match.assignees.size === 0;
   return listed && !match.exclude.assignees.has(login);
 }
 
 /** The event was made by a person (not a bot), by one of `authors` when that is not empty, and by none of the excluded. */
 function byPerson(ev: TimelineEvent, match: EventMatch): boolean {
-  const login = loginOf(match, ev.actor?.login);
+  const login = loginOf(ev.actor?.login);
   return (
     ev.actor?.type !== "Bot" &&
     (match.authors.size === 0 || match.authors.has(login)) &&
@@ -321,7 +290,7 @@ export function lastLabeling(events: ReadonlyArray<TimelineEvent>, match: EventM
   for (const ev of events) {
     const name = ev.label?.name;
     if (!name) continue;
-    const wanted = match.ofs && match.labels.size === 0 ? !match.exclude.labels.has(name) : match.labels.has(name);
+    const wanted = match.labels.size === 0 ? !match.exclude.labels.has(name) : match.labels.has(name);
     if (!wanted) continue;
     if (ev.event === "labeled" && byPerson(ev, match)) at.set(name, ev.created_at ?? "");
     else if (ev.event === "unlabeled") at.delete(name);
@@ -330,29 +299,13 @@ export function lastLabeling(events: ReadonlyArray<TimelineEvent>, match: EventM
 }
 
 /** An issue_assigned trigger: automation name, assignees, labels and (optionally) the people who may assign. */
-export type Trigger = readonly [
-  name: string,
-  assignees: ReadonlyArray<string>,
-  labels: ReadonlyArray<string>,
-  authors?: ReadonlyArray<string>,
-];
-
-/** The logins and labels a trigger's `not_in` filters exclude. */
 export interface TriggerExclusions {
   assignees: ReadonlyArray<string>;
   labels: ReadonlyArray<string>;
   authors: ReadonlyArray<string>;
 }
 
-/**
- * An automation's github trigger. Empty labels/assignees restrict nothing; empty authors on comment triggers defaults to
- * OWNER or MEMBER. `exclude` (none when absent) names the assignees, labels and authors that stop a match.
- *
- * `ofs` marks a trigger of a 0.1 definition, which follows Warp's rules: GitHub logins compare without case, an absent
- * filter is a wildcard (an assignment needs no label, a comment needs no OWNER or MEMBER author), and only the declared
- * filters apply. A v1alpha2 trigger keeps its own: exact logins, an assignment needs a label, and a comment without
- * `authors` needs an OWNER or MEMBER.
- */
+/** A GitHub trigger with case-insensitive logins and optional inclusion and exclusion filters. */
 export interface EventTrigger {
   name: string;
   event: "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
@@ -360,7 +313,6 @@ export interface EventTrigger {
   labels: ReadonlyArray<string>;
   authors: ReadonlyArray<string>;
   exclude?: TriggerExclusions;
-  ofs?: boolean;
 }
 
 export interface GitHubIntakeOptions {
@@ -384,15 +336,9 @@ interface Filters extends EventMatch {
   event: "issue_assigned" | EventTrigger["event"];
 }
 
-function isEventTrigger(t: Trigger | EventTrigger): t is EventTrigger {
-  return !Array.isArray(t);
-}
-
 /** The filters of a trigger: in a 0.1 trigger every login is held in lower case. */
 function filtersOf(t: EventTrigger): Filters {
-  const ofs = t.ofs === true;
-  const logins = (values: ReadonlyArray<string> = []): Set<string> =>
-    new Set(ofs ? values.map((value) => value.toLowerCase()) : values);
+  const logins = (values: ReadonlyArray<string> = []): Set<string> => new Set(values.map(loginOf));
   return {
     name: t.name,
     event: t.event,
@@ -404,7 +350,6 @@ function filtersOf(t: EventTrigger): Filters {
       labels: new Set(t.exclude?.labels),
       authors: logins(t.exclude?.authors),
     },
-    ofs,
   };
 }
 
@@ -416,7 +361,7 @@ function holds(values: ReadonlyArray<string>, included: ReadonlySet<string>, exc
 /** The issue has no assignee filter or is assigned to one of `assignees`, and is assigned to none of the excluded. */
 function assignedTo(issue: any, t: Filters): boolean {
   return holds(
-    (issue.assignees ?? []).map((a: any) => loginOf(t, a.login)),
+    (issue.assignees ?? []).map((a: any) => loginOf(a.login)),
     t.assignees,
     t.exclude.assignees,
   );
@@ -445,7 +390,7 @@ function carries(issue: any, t: Filters): boolean {
  * - issue_labeled: an open issue that carries a label in `labels`, which a person (one of `authors` when given) added;
  *   it is assigned to one of `assignees` when given.
  * - issue_comment / pr_comment: an open issue / pull request with a comment of the last day from a person other than the
- *   factory (one of `authors` when given, otherwise an OWNER or MEMBER); it carries a label in `labels` and is assigned to one of `assignees`, when given.
+ *   factory (one of `authors` when given); it carries a label in `labels` and is assigned to one of `assignees`, when given.
  *
  * An issue is handled by the first trigger, in the order given, that it matches. The ticket carries the time of the
  * event that matched (`assigned_at`), so a later event after a finished run starts a new one.
@@ -462,16 +407,10 @@ export class GitHubIntake implements IntakeAdapter {
     readonly gh: GitHubApi,
     /** The repository's name: the one in the definition until `repository()` reads the one GitHub gives it now. */
     public repo: string,
-    triggers: ReadonlyArray<Trigger | EventTrigger>,
+    triggers: ReadonlyArray<EventTrigger>,
     options: GitHubIntakeOptions = {},
   ) {
-    this.triggers = triggers.map((t) =>
-      filtersOf(
-        isEventTrigger(t)
-          ? t
-          : { name: t[0], event: "issue_assigned", assignees: t[1], labels: t[2], authors: t[3] ?? [] },
-      ),
-    );
+    this.triggers = triggers.map(filtersOf);
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? getLogger("github-intake");
   }
@@ -569,12 +508,11 @@ export class GitHubIntake implements IntakeAdapter {
   /**
    * The searches that find a trigger's candidate issues: one per value of the list the trigger names (`first`, else
    * `second`), which GitHub filters for us. A 0.1 trigger that names neither (a wildcard, or only exclusions) lists every
-   * open issue and checks each one's timeline. A v1alpha2 trigger needs `first`, so it never lists them all.
+   * open issue and checks each one's timeline.
    */
-  private searchesOf(t: Filters, first: Array<Params>, second: Array<Params>): Array<Params> {
+  private searchesOf(first: Array<Params>, second: Array<Params>): Array<Params> {
     if (first.length > 0) return first;
-    if (second.length > 0 && t.ofs) return second;
-    return t.ofs ? [{}] : [];
+    return second.length > 0 ? second : [{}];
   }
 
   /** The issue's timeline, oldest first, up to POLL_ROW_CAP events: a longer one is logged and read as far as it goes. */
@@ -590,14 +528,13 @@ export class GitHubIntake implements IntakeAdapter {
 
   private async assigned(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const searches = this.searchesOf(
-      t,
       [...t.assignees].sort().map((assignee) => ({ assignee })),
       [...t.labels].sort().map((label) => ({ labels: label })),
     );
     const found = await this.searched(
       t,
       searches,
-      (issue) => carries(issue, t) && assignedTo(issue, { ...t, assignees: NONE }) && (!t.ofs || assignedNow(issue, t)),
+      (issue) => carries(issue, t) && assignedTo(issue, { ...t, assignees: NONE }) && assignedNow(issue, t),
     );
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
@@ -611,7 +548,6 @@ export class GitHubIntake implements IntakeAdapter {
 
   private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const searches = this.searchesOf(
-      t,
       [...t.labels].sort().map((label) => ({ labels: label })),
       [...t.assignees].sort().map((assignee) => ({ assignee })),
     );
@@ -630,12 +566,11 @@ export class GitHubIntake implements IntakeAdapter {
     }
   }
 
-  /** The comment's author may start a run: one of `authors` when given, none of the excluded, and (v1alpha2 only, without `authors`) an OWNER or MEMBER. */
+  /** The comment's author matches when included and not excluded. */
   private commentAllowed(t: Filters, comment: any): boolean {
-    const login = loginOf(t, comment.user?.login);
+    const login = loginOf(comment.user?.login);
     if (t.exclude.authors.has(login)) return false;
-    if (t.authors.size > 0) return t.authors.has(login);
-    return t.ofs || comment.author_association === "OWNER" || comment.author_association === "MEMBER";
+    return t.authors.size === 0 || t.authors.has(login);
   }
 
   private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {

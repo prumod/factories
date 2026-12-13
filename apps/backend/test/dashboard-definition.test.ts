@@ -74,7 +74,7 @@ describe("the definition's files for features that do not run yet", () => {
     ]);
   });
 
-  test("a v1alpha2 definition flags nothing", () => {
+  test("a definition with runnable features only flags nothing", () => {
     const [cfg] = loadFolders([{ dir: ENGINE_DEF, githubFolder: null }]);
     expect(definitionList(cfg!, WEB).files.filter((file) => "notRunningYet" in file)).toEqual([]);
   });

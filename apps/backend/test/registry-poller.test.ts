@@ -163,7 +163,7 @@ describe("a newly valid factory", () => {
 
     expect(poller.states.get(ACME_API)).toEqual({
       status: "invalid_configuration",
-      reason: "factory.yaml: 'chat' was removed with the dashboard chat (#339). Delete it from factory.yaml.",
+      reason: ".prumod-factory/factory.yaml: /: 'chat' must NOT have additional properties [OFS factory.schema.json]",
     });
     expect(starts).toEqual([]);
   });

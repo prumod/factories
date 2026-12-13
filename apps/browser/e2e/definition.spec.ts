@@ -29,7 +29,6 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   await expect(files("Factory")).toHaveText(["factory.yaml"]);
   await expect(files("Workers")).toHaveText([
     "foreman/worker.md",
-    "grader/worker.md",
     "implementer/skills/local-check/SKILL.md",
     "implementer/skills/plan/SKILL.md",
     "implementer/worker.md",
@@ -48,7 +47,6 @@ test("the Definition screen lists every file of the definition, grouped by kind"
   ]);
   await expect(files("Policies")).toHaveText([
     "agent-permissions.yaml",
-    "egress.yaml",
     "large-notes.txt",
     "redaction.yaml",
     "stray-link.yaml",

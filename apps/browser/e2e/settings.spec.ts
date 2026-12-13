@@ -30,12 +30,9 @@ test("Settings shows the factory's own settings from the definition", async ({ p
   await expect(field(page, "Runs", "Wait for CI checks")).toHaveText("Yes");
 
   const timeouts = page.getByRole("region", { name: "Timeouts" }).getByRole("listitem");
-  await expect(timeouts).toHaveCount(10);
+  await expect(timeouts).toHaveCount(6);
   await expect(field(page, "Timeouts", "triage")).toHaveText("15 min");
   await expect(field(page, "Timeouts", "implement")).toHaveText("40 min");
-  await expect(field(page, "Timeouts", "NEEDS_INFO")).toHaveText("7 d");
-
-  await expect(field(page, "Plan approval", "Plan risks that wait for approval")).toHaveText("None");
 
   await expect(field(page, "Repository", "Protected paths")).toContainText(".github/workflows/**");
   await expect(field(page, "Repository", "Protected paths")).toContainText(".github/CODEOWNERS");
@@ -47,7 +44,7 @@ test("Settings shows the factory's own settings from the definition", async ({ p
   await expect(field(page, "Git author", "Email")).toHaveText("e2e-author@example.com");
 
   await expect(field(page, "Notifications", "Adapter")).toHaveText("slack");
-  await expect(field(page, "Notifications", "Events")).toHaveText("ESCALATED, NEEDS_INFO");
+  await expect(field(page, "Notifications", "Events")).toHaveText("ESCALATED, AWAIT_GATE");
 });
 
 test("Settings shows the GitHub App's id and the allowed login", async ({ page }) => {

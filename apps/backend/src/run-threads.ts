@@ -7,7 +7,10 @@ import { readFile } from "node:fs/promises";
 
 import type { ForemanFollowUp, ForemanMessage, RunThreadDetail, RunThreadLookup, RunThreadSummary } from "@factory/api";
 
-import { gateView, isTransitionRole, scopeForStep } from "./blueprint.js";
+import { isTransitionRole, scopeForStep } from "./blueprint.js";
+import { isTerminalState } from "@factory/api/run-states";
+import { hasHistoricalStates } from "./engine.js";
+import type { TicketComment } from "./adapters/intake.js";
 import { MAX_FOLLOW_UP_ATTEMPTS } from "./db.js";
 import type { Db, FollowUpTurn, RunThread, Step } from "./db.js";
 import { disclosureOf, recordedFiles, runMilestones, runPrompt, summary, TRANSCRIPT_LIMIT_BYTES } from "./run-views.js";
@@ -113,24 +116,30 @@ export function runThreads(
         db.stepsForRun(thread.run.id),
         db.eventsForRun(thread.run.id),
       ]);
-      const { redact } = disclosure(factory);
+      const { redact, isStep } = disclosure(factory);
+      const readOnly = isTerminalState(thread.run.state) && hasHistoricalStates(states, isStep);
       const definition = settings.factories.find((f) => f.name === factory)?.definition;
-      const gateOf = (stage: string) => (definition ? gateView(definition, stage) : null);
       const blueprint = definition?.blueprint;
-      const conversation =
-        blueprint?.format === "0.1"
-          ? await Promise.all([foremanMessages(settings, blueprint, steps, redact), db.followUps(thread.run.id)]).then(
-              ([messages, followUps]) => ({
-                messages,
-                followUps: followUps.map((turn) => followUpView(turn, thread.run.state_seq, redact)),
-              }),
-            )
-          : undefined;
+      const conversation = blueprint
+        ? await Promise.all([foremanMessages(settings, blueprint, steps, redact), db.followUps(thread.run.id)]).then(
+            ([messages, followUps]) => ({
+              messages,
+              followUps: followUps.map((turn) => followUpView(turn, thread.run.state_seq, redact)),
+            }),
+          )
+        : undefined;
       return {
         ...view(thread),
+        ...(readOnly ? { readOnly } : {}),
         ...(conversation ? { conversation } : {}),
+        comments: (thread.run.ticket.comments ?? []).map((comment: TicketComment) => ({
+          id: String(comment.id),
+          author: redact(comment.author),
+          text: redact(comment.body),
+          at: comment.created_at,
+        })),
         milestones: runMilestones(thread.run, states, events, redact, steps),
-        prompt: runPrompt(thread.run, states, steps, redact, gateOf),
+        prompt: readOnly ? null : runPrompt(thread.run, states, steps, redact),
       };
     },
     async ofRun(factory, runId) {

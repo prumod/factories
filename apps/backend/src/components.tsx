@@ -171,29 +171,6 @@ export function StepProtocol({ kind, stageOutputs = false }: { kind: string; sta
   );
 }
 
-/** The stage's outgoing routes: where each leads and when to take it. The Worker writes the stage it takes as `route`. */
-export function Routes(props: { routes: Array<{ to: string; when: string; label?: string }> }) {
-  const { routes } = props;
-  if (routes.length === 0) return "";
-  return (
-    <>
-      <h2>Next stage</h2>
-      <p>
-        {routes.length === 1
-          ? "When you finish, the run goes to the stage below. Write it as `route` in the result file, or leave `route` out."
-          : "When you finish, choose where the run goes next and write that stage as `route` in the result file. The routes are:"}
-      </p>
-      <ul>
-        {routes.map((r) => (
-          <li>
-            <code>{r.to}</code>: {r.when}
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 /** The Skills the stage and its Worker name, which the Worker uses for this stage. */
 export function StageSkills(props: { skills: Array<string> }) {
   if (props.skills.length === 0) return "";
@@ -208,17 +185,6 @@ export function StageSkills(props: { skills: Array<string> }) {
         ))}
       </ul>
     </>
-  );
-}
-
-/** The questions the factory asks the issue author, one bullet each. */
-export function Questions(props: { items: Array<string> }) {
-  return (
-    <ul>
-      {props.items.map((q) => (
-        <li>{q}</li>
-      ))}
-    </ul>
   );
 }
 

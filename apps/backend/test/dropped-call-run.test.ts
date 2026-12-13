@@ -62,7 +62,15 @@ function drivenEngine(
   const ctx: EngineCtx<StepCtx> = {
     ["cfg"]: config, // the context's field is `cfg`; the lint rule bans the identifier
     db,
-    intake: new GitHubIntake(gh, config.targetRepo, [[trig.name, trig.filter.assignees, trig.filter.labels]]),
+    intake: new GitHubIntake(gh, config.targetRepo, [
+      {
+        name: trig.name,
+        event: "issue_assigned",
+        assignees: trig.filter.assignees,
+        labels: trig.filter.labels,
+        authors: [],
+      },
+    ]),
     notifier: new NullNotifier(),
     redactor: new Redactor(REDACTION),
     sandboxes: sb,

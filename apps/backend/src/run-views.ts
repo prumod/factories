@@ -25,15 +25,14 @@ import type {
 } from "@factory/api";
 import { isTerminalState } from "@factory/api/run-states";
 
-import { gateOfWait, isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
-import type { GateView } from "./blueprint.js";
+import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
+import { hasHistoricalStates, isStepState, looksLikeStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
-import { approvalOf, askingStep, gateVerdicts, questionOf, requestText } from "./waits.js";
+import { askingStep, gateVerdicts, questionOf, requestText } from "./waits.js";
 import { redactStakeCheck } from "./stakes.js";
 import { readTranscript, toolCalls as transcriptToolCalls } from "./transcript.js";
 import type { EventRow } from "./events.js";
@@ -97,8 +96,8 @@ interface Disclosure {
   workerName: (role: string, state: string) => string;
   /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
   isStep: (state: string) => boolean;
-  /** The blueprint Stage that runs in the state: its label, its parent Stage's ID and whether it is a gate. Null for any other state (a wait, a core phase, a factory this process does not load). */
-  stage: (state: string) => { label: string; group: string | null; gate: boolean } | null;
+  /** The blueprint Stage that runs in the state: its label and its parent Scope. Null for any other state (a wait, a core phase, a factory this process does not load). */
+  stage: (state: string) => { label: string; group: string | null; scope: boolean } | null;
   /** The tool calls of a step's stored transcript (null: none, or too large to read). */
   toolCalls: (stepId: string) => TryToolCalls | null;
 }
@@ -186,11 +185,10 @@ function timelinePhases(
       state: move.state,
       label: stage && redact(stage.label),
       group: stage?.group ?? null,
-      step: disclosure.isStep(move.state),
+      step: disclosure.isStep(move.state) && !stage?.scope,
       kind: PHASE_KIND[phase],
       stays: [],
       workers: workers.get(move.state) ?? [],
-      ...(stage?.gate ? { gate: true as const } : {}),
     };
     entry.stays.push(stay);
     phases.set(move.state, entry);
@@ -340,81 +338,24 @@ function gatePrompt(asked: Step | undefined, redact: (text: string) => string): 
     stage: asked?.state ?? "",
     label: redact(outcome?.gate ?? "Gate"),
     text: parts.join("\n\n"),
-    routes: [],
   };
 }
 
-const strings = (value: unknown): Array<string> =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
-
-/**
- * What the run needs from a person in its current state, from what the engine stored when it entered
- * it: TRIAGE's questions (the latest TRIAGE step's result, else the NEEDS_INFO move's reason), the plan, a Worker's Question (its step's result), or the escalation's reason (the
- * ESCALATED move's). Null in any other state. Not stored with the thread: read again each time.
- */
+/** Render the current Gate, Question or escalation from the recorded run. */
 export function runPrompt(
   run: Run,
   states: Array<RunState>,
   steps: Array<Step>,
   redact: (text: string) => string,
-  gateOf: (stage: string) => GateView | null = () => null,
 ): RunThreadPrompt | null {
-  const gate = gateOfWait(run.state);
-  if (gate !== null) {
-    // The gate's instructions say what the person decides; with none, the reason the run entered the gate says it.
-    const view = gateOf(gate);
-    const entered = states.findLast((s) => s.state === run.state)?.reason ?? "";
-    const text = view?.instructions.trim() ? view.instructions : entered;
-    return {
-      kind: "gate",
-      stage: gate,
-      label: view?.label ?? gate,
-      text: redact(text),
-      routes: (view?.routes ?? []).map((r) => ({
-        to: r.to,
-        when: redact(r.when),
-        label: r.label ? redact(r.label) : null,
-      })),
-    };
-  }
   switch (run.state) {
     case "AWAIT_GATE":
       return gatePrompt(askingStep(steps, run.state), redact);
-    case "NEEDS_INFO": {
-      const asked = steps
-        .filter((s) => s.role === "triage" && s.status === "succeeded" && s.outcome?.decision === "needs_info")
-        .sort((a, b) => b.state_seq - a.state_seq)[0];
-      const questions = strings(asked?.outcome?.questions).map(redact);
-      if (questions.length > 0) return { kind: "needs_info", questions };
-      // No recorded question: the reason the run entered NEEDS_INFO still says what it waits for.
-      const reason = states.findLast((s) => s.state === "NEEDS_INFO")?.reason;
-      return { kind: "needs_info", questions: [reason ? redact(reason) : "The run is waiting for more information."] };
-    }
     case "AWAIT_ANSWER": {
       // The Worker's Question is its step's result: what it asks, and the options it offers.
       const asked = askingStep(steps, run.state);
       const { prompt, choices } = questionOf(asked?.outcome);
       return { kind: "question", stage: asked?.state ?? "", prompt: redact(prompt), choices: choices.map(redact) };
-    }
-    case "AWAIT_APPROVAL": {
-      // The Worker's Approval request is its step's result: its kind and the text to review.
-      const asked = askingStep(steps, run.state);
-      const { kind, text } = approvalOf(asked?.outcome);
-      return { kind: "approval_request", stage: asked?.state ?? "", approvalKind: kind, text: redact(text) };
-    }
-    case "AWAIT_PLAN_APPROVAL": {
-      const plan = (run.plan ?? {}) as Record<string, unknown>;
-      return {
-        kind: "plan_approval",
-        plan: {
-          summary: redact(typeof plan.summary === "string" ? plan.summary : ""),
-          steps: strings(plan.steps).map(redact),
-          files: strings(plan.files).map(redact),
-          tests: strings(plan.tests).map(redact),
-          risk: typeof plan.risk === "string" ? plan.risk : "",
-          riskReason: typeof plan.risk_reason === "string" ? redact(plan.risk_reason) : null,
-        },
-      };
     }
     case "ESCALATED": {
       const reason = states.findLast((s) => s.state === "ESCALATED")?.reason;
@@ -514,8 +455,10 @@ function detail(
   const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
   const last = states.at(-1);
   const base = summary(run, redact);
+  const readOnly = base.endedAt !== null && hasHistoricalStates(states, disclosure.isStep);
   return {
     ...base,
+    ...(readOnly ? { readOnly } : {}),
     repo: ticket.repo,
     branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
     end:
@@ -527,7 +470,7 @@ function detail(
       run.state === "STOPPED" && last?.state === "STOPPED"
         ? { at: last.at.toISOString(), reason: last.reason && redact(last.reason) }
         : null,
-    phases: timelinePhases(states, steps, base.endedAt, disclosure),
+    phases: timelinePhases(states, steps, base.endedAt, readOnly ? { ...disclosure, isStep: () => false } : disclosure),
     workspace: workspaceEvents(events, states, repoUrl, base.pr, redact),
     attachments: attachments.map((a) => runAttachment(a, redact)),
   };
@@ -550,7 +493,7 @@ export interface RunViewFactory {
   /** The definition's redaction policy: its runs' recorded text passes through it before it leaves the factory. */
   redactor: { text(text: string): string };
   /** A Worker sub-lane is named after the Worker that has the step's role. */
-  definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint" | "stages">>;
+  definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint">>;
 }
 
 /** What the views need of the dashboard's settings. */
@@ -566,14 +509,6 @@ export interface RunViewSettings {
 /** Text that belongs to no one factory (or to one this process no longer loads): every loaded policy redacts it. */
 export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: string) => string {
   return (text) => settings.factories.reduce((t, f) => f.redactor.text(t), text);
-}
-
-/**
- * The Stage a timeline state belongs to: a gate's wait (`gate:<id>`) is its gate Stage, so the gate's row carries the Stage's
- * label and group and the controls that act on the Stage. Any other state is its own Stage ID.
- */
-function stageIdOf(state: string): string {
-  return gateOfWait(state) ?? state;
 }
 
 /**
@@ -598,21 +533,21 @@ export function disclosureOf(
       redact: (text) => factory.redactor.text(text),
       isStep: (state) =>
         factory.definition.blueprint
-          ? isStepState({ blueprint: factory.definition.blueprint }, stageIdOf(state))
+          ? isStepState({ blueprint: factory.definition.blueprint }, state)
           : looksLikeStepState(state),
       stage: (state) => {
         const blueprint = factory.definition.blueprint;
-        const stage = blueprint?.stages.get(stageIdOf(state));
+        const stage = blueprint?.stages.get(state);
         if (!stage) return null;
         const group =
-          blueprint?.format === "0.1" && stage.parent !== null
+          blueprint && stage.parent !== null
             ? (blueprint.stages.get(stage.parent)?.label ?? stage.parent)
             : stage.parent;
-        return { label: stage.label, group, gate: stage.kind === "gate" };
+        return { label: stage.label, group, scope: stage.scopeStart !== undefined };
       },
       workerName: (role, state) => {
         const bp = factory.definition.blueprint;
-        if (bp?.format === "0.1" && isTransitionRole(role)) {
+        if (bp && isTransitionRole(role)) {
           return scopeWorker(bp, scopeForStep(bp, state, role)) ?? role;
         }
         try {

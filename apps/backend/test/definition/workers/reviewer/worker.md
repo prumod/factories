@@ -1,6 +1,6 @@
 ---
 description: Verifies the committed change against the requirements.
-workerRole: REVIEW
+workerRole: verify
 model: claude-opus-5-5
 ---
 # Reviewer

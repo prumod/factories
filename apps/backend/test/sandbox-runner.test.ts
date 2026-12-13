@@ -240,15 +240,11 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
     // result verification
     const w = await world("triage");
     w.sb.agent = (call) => {
-      writeIn(
-        call.root,
-        "workspace/.factory/result.json",
-        JSON.stringify({ skill: "approval", kind: "invalid-kind", text: "nope" }),
-      );
+      writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "question", prompt: 123 }));
       return 0;
     };
     await expect(AgentSandbox.use(w.ctx, w.run, stepFor(w), (sb) => sb.claude("prompt"))).rejects.toThrow(
-      /invalid approval wait request/,
+      /invalid question wait request/,
     );
     expect(w.sb.snapshots).toEqual([]);
     expect(w.sb.deleted).toEqual(["sb-1"]);

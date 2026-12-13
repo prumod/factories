@@ -117,13 +117,11 @@ function LaneLabel({
   title,
   code,
   group,
-  gate,
   className,
 }: {
   title: string;
   code: string;
   group?: string | null;
-  gate?: boolean;
   className?: string;
 }) {
   return (
@@ -135,14 +133,6 @@ function LaneLabel({
             className="shrink-0 rounded border border-border px-1 font-mono text-[10px] font-normal leading-4 text-muted-foreground"
           >
             {group}
-          </span>
-        )}
-        {gate && (
-          <span
-            data-slot="stage-gate"
-            className="shrink-0 rounded border border-amber-400/60 px-1 font-mono text-[10px] font-normal leading-4 text-amber-200"
-          >
-            gate
           </span>
         )}
         <span className="truncate">{title}</span>
@@ -464,7 +454,7 @@ function PhaseGroup({
 }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean } & TrySelection) {
   const look = phaseLook(phase);
   const [open, setOpen] = useState(() => phase.workers.some((lane) => lane.tries.some((t) => t.id === selected)));
-  const title = <LaneLabel title={look.title} code={phase.state} group={look.group} gate={phase.gate} />;
+  const title = <LaneLabel title={look.title} code={phase.state} group={look.group} />;
   const label =
     phase.workers.length > 0 ? (
       <CollapsibleTrigger aria-label={`${look.label} workers`} className="-ml-1 flex items-start gap-1 rounded">
