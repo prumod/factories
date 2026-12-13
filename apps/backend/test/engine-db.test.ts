@@ -3,7 +3,7 @@
  * where the user may create databases (test/with-postgres.sh starts a throwaway one); each test
  * gets its own fresh database. Without the variable every test here is skipped.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -2300,6 +2300,34 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(w.sandboxes).toEqual([]);
     expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
   });
+
+  // A follow-up's sandbox is live outside Stage states, so only its run moving on may make it an orphan.
+  dbTest.each([
+    ["was rerun", (db: PgDb, id: string) => db.move(id, "triage", "rerun")],
+    ["was cancelled", (db: PgDb, id: string) => db.move(id, "CANCELLED", "cancelled by operator")],
+    ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.move(id, "DONE", "moved on")],
+  ])(
+    "the sweep reaps the sandbox of a follow-up whose finished run %s, and interrupts that step",
+    async (_label, move) => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const created = (await db.createRun("run-follow-orphan", F, makeTicket(), "v", "issue-assigned"))!;
+      await db.move(created.id, "DONE", "seeded");
+      const followUp = randomUUID();
+      await db.addFollowUp(created.id, followUp, "alice", "What did you find?");
+      const step = (await db.createStep((await db.getRun(created.id))!, "foreman", "m", 1, "claude", followUp))!;
+      await db.claimStep(step.id);
+      await db.updateStep(step.id, { sandbox_id: "sb-follow-up" });
+      w.sandboxes = [{ id: "sb-follow-up", metadata: sandboxMeta(created, step) }];
+      await move(db, created.id);
+
+      await eng.sweepSandboxes();
+
+      expect(w.deletedSandboxes).toEqual(["sb-follow-up"]);
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
+    },
+  );
 
   dbTest("the sweep reaps the sandbox of a run that no longer exists", async () => {
     const { db } = await freshDb();
