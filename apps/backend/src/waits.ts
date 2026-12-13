@@ -39,6 +39,13 @@ export function waitStateOf(outcome: unknown): string | null {
   return typeof skill === "string" && Object.hasOwn(WAIT_REQUEST_STATES, skill) ? WAIT_REQUEST_STATES[skill]! : null;
 }
 
+/** The reason of the move that resumes a waiting Stage when the operator answers its Question or replies to its Gate. */
+export const waitReplyReason = (verb: "answered" | "replied", text: string): string => `the operator ${verb}: ${text}`;
+
+/** Whether a move's reason is that of an operator's reply to a wait, and not of a Rewind, Rerun or Continue. */
+export const isWaitReplyReason = (reason: string | null): boolean =>
+  /^the operator (answered|replied): /.test(reason ?? "");
+
 /** The step whose request a run waiting in `state` waits on: the latest succeeded step whose outcome asks for that wait. */
 export function askingStep(steps: ReadonlyArray<Step>, state: string): Step | undefined {
   return steps

@@ -44,7 +44,6 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
 function escapeGateReason(reason: string): string {
   return reason
     .replaceAll(/[\r\n\u2028\u2029]+/g, " ")
-    .replaceAll("@", "@\u200d")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

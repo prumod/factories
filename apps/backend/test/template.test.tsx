@@ -22,6 +22,12 @@ describe("render", () => {
     expect(out).toBe("1. Plan\n2. Implement");
   });
 
+  it("fences an inline code span with more backticks than the code holds", () => {
+    expect(render(<code>npm test</code>)).toBe("`npm test`");
+    expect(render(<code>echo `x` y</code>)).toBe("``echo `x` y``");
+    expect(render(<code>`x`</code>)).toBe("`` `x` ``");
+  });
+
   it("separates blocks with one blank line", () => {
     const out = render(
       <>

@@ -23,12 +23,12 @@ import type {
   TryToolCalls,
   WorkspaceEvent,
 } from "@factory/api";
-import { describeRunState, isTerminalState } from "@factory/api/run-states";
+import { describeRunState, isTerminalState, looksLikeStepState } from "@factory/api/run-states";
 
 import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
 import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
-import { isStepState, looksLikeStepState, runPhase } from "./engine.js";
+import { isStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
 import { redactJson } from "./redact.js";
@@ -203,6 +203,12 @@ function timelinePhases(
   return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
+/** The repository on the GitHub the ticket lives on; null for a ticket with no such page, like a question's `urn:` URL. */
+function repoUrlOf(ticket: { url: string; repo: string }): string | null {
+  const url = URL.parse(ticket.url);
+  return url?.protocol === "https:" || url?.protocol === "http:" ? `${url.origin}/${ticket.repo}` : null;
+}
+
 /**
  * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the events the
  * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
@@ -211,14 +217,14 @@ function timelinePhases(
 function workspaceEvents(
   events: Array<EventRow>,
   states: Array<RunState>,
-  repoUrl: string,
+  repoUrl: string | null,
   pr: RunSummary["pr"],
   redact: (text: string) => string,
 ): Array<WorkspaceEvent> {
   const markers: Array<WorkspaceEvent> = [];
   for (const e of events) {
     const push = pushOf(e);
-    if (push)
+    if (push && repoUrl)
       markers.push({
         kind: "push",
         at: e.created_at.toISOString(),
@@ -263,7 +269,7 @@ const undeliveredComment = z.object({ output: z.string(), reason: z.string() });
 /** A comment the Code host refused for good, recorded by the Stage's Step. */
 function undeliveredCommentMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
   const parsed = undeliveredComment.safeParse(step.comment_undelivered);
-  if (step.status !== "succeeded" || step.finished_at === null || !parsed.success) return [];
+  if (step.finished_at === null || !parsed.success) return [];
   return [
     {
       kind: "comment_undelivered",
@@ -454,8 +460,7 @@ function detail(
 ): RunDetail {
   const { redact } = disclosure;
   const ticket = ticketOf(run);
-  // On the GitHub the issue lives on.
-  const repoUrl = `${new URL(ticket.url).origin}/${ticket.repo}`;
+  const repoUrl = repoUrlOf(ticket);
   const last = states.at(-1);
   const base = summary(run, redact);
   const readOnly = run.definition_format === null;
@@ -463,7 +468,7 @@ function detail(
     ...base,
     ...(readOnly ? { readOnly } : {}),
     repo: ticket.repo,
-    branch: run.branch ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
+    branch: run.branch && repoUrl ? { name: redact(run.branch), url: `${repoUrl}/tree/${redact(run.branch)}` } : null,
     end:
       isTerminalState(run.state) && last?.state === run.state
         ? { state: last.state, at: last.at.toISOString(), reason: last.reason && redact(last.reason) }

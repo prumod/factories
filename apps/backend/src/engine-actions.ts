@@ -17,15 +17,16 @@ import type { RunAction } from "@factory/api/run-states";
 
 import { operatorComment } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
+import { GRADE_STATE } from "./blueprint.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now } from "./db.js";
 import type { Run, RunFields, RunState } from "./db.js";
 import { GitError, PolicyError } from "./gitops.js";
 import { getLogger } from "./log.js";
 import type { EventData } from "./templates.js";
-import { isRewindable, isStepState, isStoppable, RunChangedError } from "./engine.js";
+import { isRewindable, isStepState, isStoppable, isUnreadableOpenRun, RunChangedError } from "./engine.js";
 import type { Engine } from "./engine.js";
-import { spentSnapshot } from "./waits.js";
+import { spentSnapshot, waitReplyReason } from "./waits.js";
 
 const log = getLogger("factory.engine");
 
@@ -172,9 +173,15 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
   const db = ctx.db;
 
   /** One of this factory's runs: another factory's run is another engine's to act on. */
-  async function loadRun(runId: string): Promise<Run> {
+  async function fetchRun(runId: string): Promise<Run> {
     const run = await db.getRun(runId);
     if (!run || run.factory !== ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
+    return run;
+  }
+
+  /** A run an action may change: one stored without a definition format is read only. */
+  async function loadRun(runId: string): Promise<Run> {
+    const run = await fetchRun(runId);
     if (run.definition_format === null) {
       throw new RunActionError("wrong_state", `run ${run.id} is read only`);
     }
@@ -212,7 +219,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       if (error instanceof RunChangedError) throw changedWhileActing(action, run);
       throw error;
     }
-    return loadRun(run.id);
+    return fetchRun(run.id);
   }
 
   /**
@@ -260,6 +267,17 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
     }
     return { run, states, target: step };
+  }
+
+  /**
+   * The state an operator's Continue or Rerun moves `run` into. A move out of OPEN_PR drops the grades: a run that returns to
+   * OPEN_PR with unaided attachments ungraded would open its PR without the lapses and schedule none of the stakes, so it
+   * goes through GRADE again.
+   */
+  async function gradedBeforePr(run: Run, target: string): Promise<string> {
+    if (target !== "OPEN_PR") return target;
+    const ungraded = (await db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided" && a.grade === null);
+    return ungraded ? GRADE_STATE : target;
   }
 
   /**
@@ -338,7 +356,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
       // The operator may paste a secret: what the run stores, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(answer);
-      return replyToWait(run, "answer", text, `the operator answered: ${text}`);
+      return replyToWait(run, "answer", text, waitReplyReason("answered", text));
     },
 
     async retryRun(runId, note) {
@@ -371,7 +389,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       assertStateSeq(run, "reply", stateSeq);
       if (reply.trim() === "") throw new RunActionError("invalid", "the reply is empty");
       const text = ctx.redactor.text(reply);
-      return replyToWait(run, "reply", text, `the operator replied: ${text}`);
+      return replyToWait(run, "reply", text, waitReplyReason("replied", text));
     },
 
     async stopRun(runId, stateSeq) {
@@ -409,18 +427,29 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
           `cannot continue run ${runId}: ${run.resume_state} is no longer available`,
         );
       }
-      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
-        resume_state: null,
-      });
+      const resumed = await moveForOperator(
+        run,
+        "continue",
+        await gradedBeforePr(run, run.resume_state),
+        "resumed by operator",
+        null,
+        { resume_state: null },
+      );
       return { run: resumed };
     },
 
     async cancelRun(runId, stateSeq) {
-      const run = await loadRun(runId);
+      // The one action on an unfinished run stored without a definition format: the operator's way to clear it.
+      const run = await fetchRun(runId);
+      if (run.definition_format === null && !isUnreadableOpenRun(run))
+        throw new RunActionError("wrong_state", `run ${run.id} is read only`);
       if (isPermanentTerminalState(run.state)) {
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }
       assertStateSeq(run, "cancel", stateSeq);
+      // The factory never finishes a Revert on such a run, and a pending one fences every move: cancelling drops it.
+      if (run.definition_format === null && run.revert_pending)
+        await db.releaseRevert(run.id, run.revert_pending.token);
       const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, {
         resume_state: null,
       });
@@ -486,7 +515,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     async rerunRun(runId, step, stateSeq, revert = false) {
       const { run, states, target } = await loadReachedStep(runId, step, stateSeq, "rerun");
       const rerun = await operatorMove(run, states, "rerun", target, revert, {
-        state: target,
+        state: await gradedBeforePr(run, target),
         reason: `rerun from ${step} by operator`,
         fields: { resume_state: null, fix_attempts: 0, wait_snapshot_id: null },
       });

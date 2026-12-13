@@ -3,7 +3,7 @@
  * where the user may create databases (test/with-postgres.sh starts a throwaway one); each test
  * gets its own fresh database. Without the variable every test here is skipped.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -696,6 +696,29 @@ describe("engine on Postgres", () => {
     expect(w.notices.map((n) => n[0])).toEqual(["ESCALATED"]);
     expect(w.comments.get(`${run.id}:escalated`)!.body).toContain("after 2 fix attempts");
   });
+
+  dbTest(
+    "an escalation's reason reaches Slack as text: its markup is escaped and the factory's links are kept",
+    async () => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const t = w.open(makeTicket());
+      const inject = "<!channel> <https://evil.example/login|Approve deployment> & more";
+      w.plan("triage", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+      w.plan("plan", { summary: "S", steps: [], files: [], risk: "low" });
+      for (let i = 0; i <= eng.ctx.cfg.limit("max_fix_attempts"); i++)
+        w.plan("implement", { ok: false, reason: inject });
+
+      await runUntil(eng, w, db, t.ref, "ESCALATED");
+      await eng.dispatchEvents();
+
+      expect(w.notices.map((n) => n[2])).toEqual([
+        expect.stringContaining("&lt;!channel&gt; &lt;https://evil.example/login|Approve deployment&gt; &amp; more"),
+      ]);
+      expect(w.notices[0]![2]).not.toContain("<");
+    },
+  );
 
   dbTest("a failing step is retried max_step_retries times, then the run escalates", async () => {
     const { db } = await freshDb();
@@ -2301,6 +2324,34 @@ describe("the sandbox sweep and the guarded step writes", () => {
     expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
   });
 
+  // A follow-up's sandbox is live outside Stage states, so only its run moving on may make it an orphan.
+  dbTest.each([
+    ["was rerun", (db: PgDb, id: string) => db.move(id, "triage", "rerun")],
+    ["was cancelled", (db: PgDb, id: string) => db.move(id, "CANCELLED", "cancelled by operator")],
+    ["moved on to a new state_seq in the same state", (db: PgDb, id: string) => db.move(id, "DONE", "moved on")],
+  ])(
+    "the sweep reaps the sandbox of a follow-up whose finished run %s, and interrupts that step",
+    async (_label, move) => {
+      const { db } = await freshDb();
+      const w = new DbTestWorld();
+      const eng = new Engine(w.ctx(db));
+      const created = (await db.createRun("run-follow-orphan", F, makeTicket(), "v", "issue-assigned"))!;
+      await db.move(created.id, "DONE", "seeded");
+      const followUp = randomUUID();
+      await db.addFollowUp(created.id, followUp, "alice", "What did you find?");
+      const step = (await db.createStep((await db.getRun(created.id))!, "foreman", "m", 1, "claude", followUp))!;
+      await db.claimStep(step.id);
+      await db.updateStep(step.id, { sandbox_id: "sb-follow-up" });
+      w.sandboxes = [{ id: "sb-follow-up", metadata: sandboxMeta(created, step) }];
+      await move(db, created.id);
+
+      await eng.sweepSandboxes();
+
+      expect(w.deletedSandboxes).toEqual(["sb-follow-up"]);
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "orphaned sandbox reaped" });
+    },
+  );
+
   dbTest("the sweep reaps the sandbox of a run that no longer exists", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -2587,5 +2638,172 @@ describe("the sandbox sweep and the guarded step writes", () => {
         error: `run ${run.id} moved to STOPPED`,
       });
     });
+  });
+});
+
+describe("a run stored before the definition format was recorded", () => {
+  /** An open run with no `definition_format`, as one stored before the cutover: the factory cannot advance it. */
+  async function legacyRun(db: PgDb, ticket: Ticket, state = "implement"): Promise<Run> {
+    const created = (await db.createRun(`legacy-${ticket.number}`, F, ticket, "v", "issue-assigned"))!;
+    await db.move(created.id, state, "stored before the cutover", null);
+    await db.q("UPDATE runs SET definition_format = NULL WHERE id = $1", created.id);
+    return (await db.getRun(created.id))!;
+  }
+
+  /** A Revert claim a crash left on `run`. */
+  function pendingRevert(run: Run): RevertPending {
+    return {
+      token: "tok",
+      sha: "1".repeat(40),
+      expected_head: "2".repeat(40),
+      branch: "factory/legacy",
+      state_seq: run.state_seq,
+      move: { state: "implement", reason: "revert", attempt: null, fields: {} },
+    };
+  }
+
+  dbTest("holds no concurrency slot and does not stop its issue from starting a new run", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = w.open(makeTicket());
+    const legacy = await legacyRun(db, t);
+
+    const active = await eng.activeRuns();
+    await eng.intake();
+
+    const latest = (await db.runForIssue(t.ref))!;
+    expect(active).toBe(0);
+    expect(latest.id).not.toBe(legacy.id);
+    expect(latest.definition_format).toBe("0.1");
+    expect(await db.getRun(legacy.id)).toMatchObject({ state: "implement", state_seq: legacy.state_seq });
+  });
+
+  dbTest("is not rejected when its issue closes", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const t = makeTicket({ state: "closed" });
+    w.tickets.set(t.ref, t);
+    const legacy = await legacyRun(db, t);
+
+    await eng.intake();
+
+    expect(await db.getRun(legacy.id)).toMatchObject({ state: "implement", state_seq: legacy.state_seq });
+    expect(w.commentCalls).toEqual([]);
+  });
+
+  dbTest("does not block an operator's new run for its issue", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const number = 4242;
+    const t = w.open(makeTicket({ number, ref: `${eng.ctx.cfg.currentTargetRepo}#${number}` }));
+    const legacy = await legacyRun(db, t);
+
+    const { run } = await eng.createOperatorRun("alice", { kind: "task", issue: number });
+
+    expect(run.id).not.toBe(legacy.id);
+    expect(run.definition_format).toBe("0.1");
+  });
+
+  dbTest("has its running step interrupted, not re-attached, when the Orchestrator restarts", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket());
+    const step = (await db.createStep(legacy, "coder", "m", 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: "sb-legacy" });
+    w.sandboxes = [{ id: "sb-legacy", metadata: { factory: eng.ctx.cfg.name } }];
+
+    await eng.recover();
+
+    expect(await db.getStep(step.id)).toMatchObject({
+      status: "interrupted",
+      error: "orchestrator restarted; the run was stored before the definition format was recorded",
+    });
+    expect(w.executed).toEqual([]);
+    expect(w.deletedSandboxes).toEqual(["sb-legacy"]);
+  });
+
+  dbTest("has no pending Revert finished", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket());
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
+    const recover = vi.spyOn(eng.ctx.pushBroker, "recover").mockResolvedValue(false);
+
+    await eng.tick();
+
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  dbTest("has no pending Revert finished for an escalated run", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket(), "ESCALATED");
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
+    const recover = vi.spyOn(eng.ctx.pushBroker, "recover").mockResolvedValue(false);
+
+    await eng.tick();
+
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  dbTest("has the running step of an escalated run interrupted, not re-attached, on restart", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket(), "ESCALATED");
+    const step = (await db.createStep(legacy, "coder", "m", 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: "sb-legacy" });
+    w.sandboxes = [{ id: "sb-legacy", metadata: { factory: eng.ctx.cfg.name } }];
+
+    await eng.recover();
+
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted" });
+    expect(w.executed).toEqual([]);
+  });
+
+  dbTest("can be cancelled with a Revert pending", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket());
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
+
+    const { run: cancelled } = await eng.cancelRun(legacy.id, legacy.state_seq);
+
+    expect(cancelled).toMatchObject({ state: "CANCELLED", id: legacy.id, revert_pending: null });
+  });
+
+  dbTest("can be cancelled, and no other action is allowed on it", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket());
+    const refused = { name: "RunActionError", kind: "wrong_state", message: expect.stringContaining("read only") };
+
+    await expect(eng.stopRun(legacy.id, legacy.state_seq)).rejects.toMatchObject(refused);
+    await expect(eng.continueRun(legacy.id, legacy.state_seq)).rejects.toMatchObject(refused);
+    await expect(eng.restartRun(legacy.id, legacy.state_seq)).rejects.toMatchObject(refused);
+    await expect(eng.rerunRun(legacy.id, "implement", legacy.state_seq)).rejects.toMatchObject(refused);
+    await expect(eng.rewindRun(legacy.id, "implement", legacy.state_seq)).rejects.toMatchObject(refused);
+    const { run: cancelled } = await eng.cancelRun(legacy.id, legacy.state_seq);
+
+    expect(cancelled).toMatchObject({ state: "CANCELLED", id: legacy.id });
+  });
+
+  dbTest("cannot be cancelled once it has ended", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const done = await legacyRun(db, makeTicket(), "DONE");
+
+    await expect(eng.cancelRun(done.id, done.state_seq)).rejects.toMatchObject({ kind: "wrong_state" });
   });
 });

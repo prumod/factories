@@ -16,6 +16,7 @@ export interface ReattachFacts {
     provider: Harness;
     state: string;
     stateSeq: number;
+    isFollowUp: boolean;
     sandboxId: string | null;
     /** How many Orchestrator restarts re-attached the step before. */
     reattaches: number;
@@ -51,7 +52,7 @@ export function decideReattach(facts: ReattachFacts): ReattachPlan {
   if (run === null || run.state !== step.state || run.stateSeq !== step.stateSeq || run.revertPending)
     return interrupt("the run moved on");
   if (step.provider !== "claude") return interrupt(`its agent runs on ${step.provider}`);
-  if (Object.hasOwn(NOT_REATTACHED, step.state)) return interrupt(NOT_REATTACHED[step.state]!);
+  if (!step.isFollowUp && Object.hasOwn(NOT_REATTACHED, step.state)) return interrupt(NOT_REATTACHED[step.state]!);
   // A definition change since the step started can drop its stage or move it to another Harness: its agent is then not the stage's.
   if (facts.stageHarness === null) return interrupt("its stage is no longer in the definition");
   if (facts.stageHarness !== "claude") return interrupt(`its stage now runs on ${facts.stageHarness}`);

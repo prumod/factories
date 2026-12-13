@@ -821,10 +821,10 @@ export class MemDb implements Partial<Db> {
         .sort((a, b) => b.try - a.try)[0] ?? null
     );
   }
-  async workflowStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null> {
+  async workflowStep(runId: string, stateSeq: number): Promise<Step | null> {
     return (
-      (await this.stepsForRun(run.id))
-        .filter((step) => step.state_seq === run.state_seq && !step.follow_up_id)
+      (await this.stepsForRun(runId))
+        .filter((step) => step.state_seq === stateSeq && !step.follow_up_id)
         .sort((a, b) => b.try - a.try)[0] ?? null
     );
   }

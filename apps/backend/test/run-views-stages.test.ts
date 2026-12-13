@@ -54,6 +54,23 @@ function run(state: string): Run {
   };
 }
 
+async function detailOf(dir: string, states: Array<string>, stored: Run) {
+  const definition = load(dir);
+  const moves: Array<RunState> = states.map((state, i) => ({ state, at: at(i), reason: null, attempt: null }));
+  const views = runViews(
+    { factories: [{ name: "factory-test", redactor: { text: (t: string) => t }, definition }], dataDir: tmpPath() },
+    {
+      listRuns: async () => [],
+      getRun: async () => stored,
+      states: async () => moves,
+      stepsForRun: async () => [],
+      eventsForRun: async () => [],
+      attachmentsForRun: async () => [],
+    },
+  );
+  return (await views.run("run-1"))!;
+}
+
 async function phasesOf(dir: string, states: Array<string>, current = states.at(-1)!) {
   const definition = load(dir);
   const moves: Array<RunState> = states.map((state, i) => ({ state, at: at(i), reason: null, attempt: null }));
@@ -93,5 +110,23 @@ describe("the timeline's Stages", () => {
     const phases = await phasesOf(dir, ["RECEIVED", "triage", "plan", "implement"]);
 
     expect(phases.at(-1)).toMatchObject({ state: "implement", label: "Write the change", group: "Build and verify" });
+  });
+});
+
+describe("the run's links to its repository", () => {
+  test("a GitHub run links its branch under its repository", async () => {
+    const detail = await detailOf(variant(), ["RECEIVED", "triage"], { ...run("triage"), branch: "factory/1-t" });
+
+    expect(detail.branch).toEqual({ name: "factory/1-t", url: "https://example.test/acme/api/tree/factory/1-t" });
+  });
+
+  test("a question run, whose ticket URL is not http(s), links nothing", async () => {
+    const stored = run("DONE");
+    stored.ticket = { ...stored.ticket, source: "question", repo: "", url: "urn:factory:question:run-1" };
+    stored.branch = "factory/q";
+
+    const detail = await detailOf(variant(), ["RECEIVED", "DONE"], stored);
+
+    expect(detail.branch).toBeNull();
   });
 });

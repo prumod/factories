@@ -4,6 +4,7 @@ kind: redaction
 env_values:
   - CLAUDE_CODE_OAUTH_TOKEN
   - FACTORY_SLACK_WEBHOOK_URL
+  - FACTORY_CLAUDE_GATEWAY_TOKEN
 patterns:
   - "sk-ant-[A-Za-z0-9_-]{10,}"
   - "gh[pousr]_[A-Za-z0-9]{20,}"

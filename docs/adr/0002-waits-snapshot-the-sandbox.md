@@ -1,6 +1,6 @@
 # A wait releases the sandbox and resumes from a snapshot
 
-A stage may ask a person for an approval or an answer, and the answer can take up to 7 days. The run waits in `AWAIT_APPROVAL` or `AWAIT_ANSWER` with no sandbox running. When the answer arrives, the stage resumes in a new sandbox restored from a snapshot of the old one, and its worker continues the same session with `claude --continue`. A sandbox left running for a week would hold resources for nothing, and a fresh run would lose the work the worker had done.
+A stage may ask a person a Question or wait at a Gate, and the reply can take up to 7 days. The run waits in `AWAIT_ANSWER` or `AWAIT_GATE` with no sandbox running. When the answer arrives, the stage resumes in a new sandbox restored from a snapshot of the old one, and its worker continues the same session with `claude --continue`. A sandbox left running for a week would hold resources for nothing, and a fresh run would lose the work the worker had done.
 
 An OFS 0.1 Stage can declare Gates. The Worker evaluates their natural-language conditions during its work, and the factory opens Gates without conditions when the Stage finishes its work. A Gate uses the same snapshot flow and waits in `AWAIT_GATE`. The run thread accepts a reply for its current state sequence. The Foreman reads the redacted replies by Gate name when choosing the Transition. Configure the wait limit with `timeouts_minutes.AWAIT_GATE`. It defaults to seven days.
 

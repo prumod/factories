@@ -2,6 +2,7 @@ import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
+import { load } from "../src/config.js";
 import { main } from "../src/validate.js";
 import { AUTOMATION, DEF, SHIPPED_DEF, copyDefinition, edit, tmpPath, validate, write } from "./helpers.js";
 
@@ -14,6 +15,52 @@ interface Case {
 
 const SPEC_WORKER =
   "---\ndescription: Writes the implementation plan for the scoped deliverable.\nworkerRole: spec\n---\n# Spec\n";
+
+/** A 0.1 definition rejects each key of the earlier format at load, and the error names the key. */
+const RETIRED_KEYS: Array<Case> = (() => {
+  const factory = (d: string) => join(d, "factory.yaml");
+  const worker = (d: string) => join(d, "workers/foreman/worker.md");
+  return [
+    {
+      name: "rejects a retired top-level approvals map",
+      mutate: (d) => edit(factory(d), 'schemaVersion: "0.1"', 'schemaVersion: "0.1"\napprovals: { plan: plan }'),
+      stderr: "approvals",
+    },
+    {
+      name: "rejects a retired blueprint approvals map",
+      mutate: (d) =>
+        edit(factory(d), "blueprint:\n  worker: foreman", "blueprint:\n  worker: foreman\n  approvals: { plan: plan }"),
+      stderr: "approvals",
+    },
+    {
+      name: "rejects the retired plan_approval key",
+      mutate: (d) =>
+        edit(factory(d), 'schemaVersion: "0.1"', 'schemaVersion: "0.1"\nplan_approval: { required_for_risk: [high] }'),
+      stderr: "plan_approval",
+    },
+    {
+      name: "rejects the retired blueprint entry key",
+      mutate: (d) =>
+        edit(factory(d), "blueprint:\n  worker: foreman", "blueprint:\n  worker: foreman\n  entry: triage"),
+      stderr: "entry",
+    },
+    {
+      name: "rejects the retired stage routes key",
+      mutate: (d) => edit(factory(d), "      comment: deliverable\n", "      comment: deliverable\n      routes: []\n"),
+      stderr: "routes",
+    },
+    {
+      name: "rejects the retired worker provider key",
+      mutate: (d) => edit(worker(d), "workerRole: foreman", "workerRole: foreman\nprovider: claude"),
+      stderr: "provider",
+    },
+    {
+      name: "rejects the retired worker effort key",
+      mutate: (d) => edit(worker(d), "workerRole: foreman", "workerRole: foreman\neffort: high"),
+      stderr: "effort",
+    },
+  ];
+})();
 
 const INVALID: Array<Case> = [
   {
@@ -30,6 +77,7 @@ const INVALID: Array<Case> = [
     mutate: (dir) => edit(join(dir, "factory.yaml"), 'schemaVersion: "0.1"', 'schemaVersion: "0.1"\nchat: true'),
     stderr: "'chat' must NOT have additional properties",
   },
+  ...RETIRED_KEYS,
   {
     name: "test_wrong_schema_version_fails",
     mutate: (d) => edit(join(d, "factory.yaml"), 'schemaVersion: "0.1"', "schemaVersion: v2"),
@@ -165,6 +213,14 @@ describe("validate", () => {
       const r = validate(d);
       expect(r.returncode).not.toBe(0);
       if (c.stderr) expect(r.stderr).toContain(c.stderr);
+    });
+  }
+
+  for (const c of RETIRED_KEYS) {
+    test(`${c.name} when the factory loads`, () => {
+      const d = copyDefinition();
+      c.mutate(d);
+      expect(() => load(d)).toThrow(c.stderr);
     });
   }
 
