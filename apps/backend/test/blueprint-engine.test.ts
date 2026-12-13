@@ -2926,7 +2926,7 @@ Use the automation's entry.
     const proposal = await proposeFollowUp(setup, { name: "cancel" });
     const routing = world.sb.holdNextTurn("transition");
     await eng.advance(run);
-    const during = await db.workflowStep(run);
+    const during = await db.workflowStep(run.id, run.state_seq);
     const before = await threads.read(run.factory, thread.id);
     if (during?.role === "foreman") await routing.started;
     try {
@@ -3794,6 +3794,38 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       const gradeStep = (await db.stepsForRun(run.id)).find((s) => s.state === "GRADE")!;
       expect(gradeStep.model).toBe("claude-opus-5-5");
       expect(o.gh.pulls).toHaveLength(1);
+    },
+  );
+
+  dbTest.each(["Stop", "Escalate"])(
+    "%s from OPEN_PR and Continue grade the unaided attachments again, so their grades reach the PR and the schedule",
+    async (action) => {
+      const o = outside(withStake());
+      const { db } = await freshDb();
+      const eng = factory(db, o);
+      await cycle(eng);
+      await attachUnaided(db, o);
+      const atPr = await untilState(eng, db, o, "OPEN_PR");
+      if (action === "Stop") await eng.stopRun(atPr.id, atPr.state_seq);
+      else await eng.escalate(atPr, "The PR step was interrupted");
+      const paused = (await db.getRun(atPr.id))!;
+      await eng.continueRun(paused.id, paused.state_seq);
+      const run = await runToEnd(eng, db, o);
+      // state verification
+      expect(await history(db, run)).toEqual([
+        "RECEIVED",
+        "triage",
+        "plan",
+        "implement",
+        "verify",
+        "GRADE",
+        "OPEN_PR",
+        action === "Stop" ? "STOPPED" : "ESCALATED",
+        "GRADE",
+        "OPEN_PR",
+        "DONE",
+      ]);
+      expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
     },
   );
 

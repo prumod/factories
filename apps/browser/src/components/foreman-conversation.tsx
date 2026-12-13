@@ -1,4 +1,4 @@
-import type { ForemanFollowUp, RunThreadDetail } from "@factory/api";
+import type { ForemanFollowUp } from "@factory/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
@@ -9,8 +9,6 @@ import type { ReactNode } from "react";
 import { RunActionDecision } from "@/components/run-action-decision";
 import { followUpUrl, postFollowUp } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
-
-type ThreadTarget = Pick<RunThreadDetail, "factory" | "id" | "runId">;
 
 const ACTION_LABELS = {
   stop: "Stop the run",
@@ -29,13 +27,22 @@ export function ForemanMessage({ author = "Foreman", children }: { author?: stri
   );
 }
 
-export function ForemanProposal({ thread, turn }: { thread: ThreadTarget; turn: ForemanFollowUp }) {
+export function ForemanProposal({
+  factory,
+  threadId,
+  runId,
+  turn,
+}: {
+  factory: string;
+  threadId: string;
+  runId: string;
+  turn: ForemanFollowUp;
+}) {
   const queryClient = useQueryClient();
   const decision = useMutation({
     mutationFn: (approve: boolean) =>
-      postFollowUp(`${followUpUrl(thread.factory, thread.id)}/${encodeURIComponent(turn.id)}/decision`, { approve }),
-    onSettled: () =>
-      invalidateAfterRunAction(queryClient, thread.runId, { factory: thread.factory, threadId: thread.id }),
+      postFollowUp(`${followUpUrl(factory, threadId)}/${encodeURIComponent(turn.id)}/decision`, { approve }),
+    onSettled: () => invalidateAfterRunAction(queryClient, runId, { factory, threadId }),
   });
   const action = turn.action;
   if (!action) return null;
@@ -73,15 +80,15 @@ export function ForemanProposal({ thread, turn }: { thread: ThreadTarget; turn: 
   );
 }
 
-export function ForemanComposer({ thread }: { thread: ThreadTarget }) {
+export function ForemanComposer({ factory, threadId }: { factory: string; threadId: string }) {
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
-  const endpoint = followUpUrl(thread.factory, thread.id);
+  const endpoint = followUpUrl(factory, threadId);
   const send = useMutation({
     mutationFn: (message: string) => postFollowUp(endpoint, { text: message }),
     onSuccess: async () => {
       setText("");
-      await queryClient.invalidateQueries({ queryKey: ["thread", thread.factory, thread.id] });
+      await queryClient.invalidateQueries({ queryKey: ["thread", factory, threadId] });
     },
   });
   return (

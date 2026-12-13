@@ -17,6 +17,7 @@ import type { RunAction } from "@factory/api/run-states";
 
 import { operatorComment } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
+import { GRADE_STATE } from "./blueprint.js";
 import type { Ctx, EngineCtx } from "./ctx.js";
 import { now } from "./db.js";
 import type { Run, RunFields, RunState } from "./db.js";
@@ -411,9 +412,19 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
           `cannot continue run ${runId}: ${run.resume_state} is no longer available`,
         );
       }
-      const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
-        resume_state: null,
-      });
+      // A move out of OPEN_PR drops the grades. A run that returns to OPEN_PR with unaided attachments ungraded would open its PR
+      // without the lapses and schedule none of the stakes, so it goes through GRADE again.
+      const ungraded =
+        run.resume_state === "OPEN_PR" &&
+        (await ctx.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided" && a.grade === null);
+      const resumed = await moveForOperator(
+        run,
+        "continue",
+        ungraded ? GRADE_STATE : run.resume_state,
+        "resumed by operator",
+        null,
+        { resume_state: null },
+      );
       return { run: resumed };
     },
 

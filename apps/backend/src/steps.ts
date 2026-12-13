@@ -47,6 +47,7 @@ import { pullRequestOpenedEvent, pushedEvent } from "./push-broker.js";
 import { waitReplyOf, waitStateOf } from "./waits.js";
 import {
   completedStageStep,
+  readSessionTranscript,
   readStageOutputs,
   recordChildRun,
   scopeOutputInstructions,
@@ -62,7 +63,7 @@ const log = getLogger("factory.steps");
 type Dict = Record<string, any>;
 
 /** Python's str() of a value that may be None. */
-function py(v: unknown): string {
+function pythonStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
@@ -865,12 +866,23 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   return verdict;
 }
 
-/** The redacted transcript of the implement stage's step that produced the run's head. */
-function implementTranscript(steps: Array<Step>): string {
-  const implement = steps.filter((s) => s.role === "coder" && s.status === "succeeded").at(-1);
-  const path = implement?.transcripts?.find((p) => p.endsWith(".jsonl"));
-  if (!path || !isFile(path)) throw new StepFailure("GRADE: the run has no implement transcript");
-  return readFileSync(path, "utf8");
+/**
+ * The redacted transcript of the coder's work on the run's head: the coder Steps of the attempt that produced it. A Gate or
+ * a Question ends a Step and the reply resumes the Stage in a new Step, so the attempt is the final succeeded coder Step and
+ * the Steps before it that ended in a wait. An earlier Step that ended in a Stage result belongs to an earlier attempt.
+ */
+async function implementTranscript(steps: Array<Step>): Promise<string> {
+  const coders = steps.filter((step) => step.role === "coder" && step.status === "succeeded");
+  const asked = coders.slice(0, -1);
+  const attempt = [
+    ...asked.slice(asked.findLastIndex((step) => waitStateOf(step.outcome) === null) + 1),
+    ...coders.slice(-1),
+  ];
+  const hasTranscript = (step: Step) =>
+    (step.transcripts ?? []).some((path) => path.endsWith(".jsonl") && isFile(path));
+  if (attempt.length === 0 || !attempt.every(hasTranscript))
+    throw new StepFailure("GRADE: the run has no implement transcript");
+  return readSessionTranscript(attempt);
 }
 
 /** What the factory saw when it ran a stake's command check. */
@@ -924,7 +936,7 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
   await ws.checkout(head);
   const base = await ws.mergeBase(head);
   const diff = ctx.redactor.text(await ws.diff(base, head));
-  const transcript = implementTranscript(await ctx.db.stepsForRun(run.id));
+  const transcript = await implementTranscript(await ctx.db.stepsForRun(run.id));
   const evidenceDir = runDir(ctx, run.id, "evidence", step.id);
   const commands = new Map<string, StakeCommand>();
   const result = await AgentSandbox.use(ctx, run, step, async (sb) => {
@@ -994,7 +1006,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     return {
       invalidated: true,
       remote_sha: remote,
-      reason: `verdict is for ${py(v.commit_sha)}, branch head is ${py(remote)}`,
+      reason: `verdict is for ${pythonStr(v.commit_sha)}, branch head is ${pythonStr(remote)}`,
     };
   }
   await ensureCurrent(ctx, step);

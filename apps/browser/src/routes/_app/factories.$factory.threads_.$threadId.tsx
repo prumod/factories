@@ -125,7 +125,9 @@ function ForemanConversation({
               {turn.reply ??
                 (turn.failed ? "The Foreman could not answer this follow-up." : "Waiting for the Foreman…")}
             </ForemanMessage>
-            {!thread.readOnly && <ForemanProposal thread={thread} turn={turn} />}
+            {!thread.readOnly && (
+              <ForemanProposal factory={thread.factory} threadId={thread.id} runId={thread.runId} turn={turn} />
+            )}
           </li>
         ),
       },
@@ -139,7 +141,7 @@ function ForemanConversation({
       </ol>
       {gate ??
         (!thread.readOnly && (thread.run.kind !== "question" || thread.run.state === "DONE") && (
-          <ForemanComposer thread={thread} />
+          <ForemanComposer factory={thread.factory} threadId={thread.id} />
         ))}
     </>
   );

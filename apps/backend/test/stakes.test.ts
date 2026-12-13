@@ -6,7 +6,7 @@ import { PgDb } from "../src/db.js";
 import { build } from "../src/records.js";
 import { doImplement, doPlan, doTriage, doVerify, execute } from "../src/steps.js";
 import type { AgentCall } from "./fakes/local-sandboxes.js";
-import { read, ROOT } from "./helpers.js";
+import { read, ROOT, tmpPath, write } from "./helpers.js";
 import { GH_TOKEN, moveRun, stepFor } from "./step-harness.js";
 import type { Dict } from "./step-harness.js";
 import {
@@ -157,6 +157,41 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       expect(evidence.map((p) => p.split("/").at(-1))).toEqual(["stake-check-no-any.txt"]);
       expect(read(evidence[0]!)).toContain("found [REDACTED]");
       expect(read(evidence[0]!)).not.toContain(GH_TOKEN);
+    },
+  );
+
+  storeTest(
+    "the grader gets every coder turn of the attempt that made the head: the turns before a wait and the turns after it, not an earlier attempt",
+    async () => {
+      const s = await start({ "no-any.md": NEW_STAKE });
+      await s.unaided("run-1", "no-any");
+      const db = s.w.ctx.db;
+      /** A coder step that ended with `outcome` and left a transcript of one line. */
+      const coderStep = async (outcome: Dict, line: string) => {
+        const step = await s.step("run-1");
+        await db.claimStep(step.id);
+        const file = join(tmpPath(), `${step.id}-coder.jsonl`);
+        write(file, `${line}\n`);
+        await db.updateStep(step.id, { transcripts: [file] });
+        await db.completeStep(step.id, { status: "succeeded", outcome, finished_at: new Date() });
+      };
+      await coderStep({ ok: true }, "earlier attempt");
+      await s.fixAttempt("run-1");
+      await coderStep({ skill: "gate", gate: "check-in", outputs: {} }, "before the wait");
+      await db.move("run-1", "AWAIT_GATE", "the coder asked");
+      await db.move("run-1", "implement", "the operator replied");
+      await implemented(s, "run-1");
+
+      let seen = "";
+      s.w.results.grade = (c: AgentCall) => {
+        seen = read(join(c.root, "workspace/.factory/implement-transcript.jsonl"));
+        return graderSays(good("no-any"))();
+      };
+      await grade(s, "run-1");
+
+      expect(seen).toContain("before the wait");
+      expect(seen.indexOf("before the wait")).toBeLessThan(seen.indexOf("[REDACTED]"));
+      expect(seen).not.toContain("earlier attempt");
     },
   );
 

@@ -6,9 +6,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { canCancelRunState, canContinueRun, canStopRunState, describeRunState } from "@factory/api/run-states";
+import {
+  CORE_PHASES,
+  canCancelRunState,
+  canContinueRun,
+  canStopRunState,
+  describeRunState,
+} from "@factory/api/run-states";
 import { load } from "../src/config.js";
-import { CORE_PHASES, isAgentState, isStepState, stateTimeoutS, TERMINAL, WAIT_STATES } from "../src/engine.js";
+import { isAgentState, isStepState, stateTimeoutS, TERMINAL, WAIT_STATES } from "../src/engine.js";
 import { repoRoot } from "../src/paths.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
