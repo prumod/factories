@@ -3883,9 +3883,57 @@ describe("a comment that GitHub refuses for good does not strand a run", () => {
       world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
     });
 
+    const failed = (await db.stepsForRun(run.id)).filter(({ status }) => status === "failed");
+
     expect(run.state).toBe("ESCALATED");
     expect(await lastReason(db, run)).toContain("implement step failed");
     expect(await o.sb.list()).toEqual([]);
+    expect(failed.at(-1)?.comment_undelivered).toEqual({ output: "escalated", reason: expect.stringContaining("422") });
+  });
+
+  dbTest("a refused escalation comment after a timed-out Step is recorded and shown as a milestone", async () => {
+    const dir = stopsEarly();
+    addOfsIntake(dir);
+    const world = outside(dir);
+    world.cfg.raw.timeouts_minutes.implement = 1;
+    world.gh.commentFailure = (body) => (body.includes("stopped and needs a person") ? refusal() : undefined);
+    const { db } = await freshDb();
+    const engine = factory(db, world);
+    const turn = world.sb.holdNextTurn("transition");
+    const sleep = world.clock.sleep.bind(world.clock);
+    world.clock.sleep = async (ms) => {
+      await world.sb.nextTurnEnd();
+      await sleep(ms);
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() - 50_000);
+      const stage = await untilState(engine, db, world, "implement");
+      await cycle(engine);
+      vi.setSystemTime(stage.state_entered_at.getTime() + 55_000);
+      await engine.advance(stage);
+      await turn.started;
+      const choice = (await db.currentStep(stage))!;
+      vi.setSystemTime(choice.started_at!.getTime() + 61_000);
+      await engine.advance((await db.getRun(stage.id))!);
+      const run = (await db.getRun(stage.id))!;
+      const recorded = (await db.getStep(choice.id))!;
+
+      expect(run.state).toBe("ESCALATED");
+      expect(await lastReason(db, run)).toContain("timed out");
+      expect(recorded).toMatchObject({
+        status: "interrupted",
+        comment_undelivered: { output: "escalated", reason: expect.stringContaining("422") },
+      });
+      const milestones = runMilestones(run, await db.states(run.id), [], (text) => text, await db.stepsForRun(run.id));
+      expect(milestones.filter(({ kind }) => kind === "comment_undelivered")).toMatchObject([
+        { output: "escalated", stage: "implement" },
+      ]);
+    } finally {
+      await turn.finish();
+      await Promise.all(engine.inflight);
+      vi.useRealTimers();
+    }
   });
 
   dbTest("a refused pull request comment still completes OPEN_PR", async () => {
@@ -3900,5 +3948,9 @@ describe("a comment that GitHub refuses for good does not strand a run", () => {
     expect(run.pr).toMatchObject({ done: true });
     expect(o.gh.pulls).toHaveLength(1);
     expect(o.gh.comments.filter(({ body }) => body.includes("A pull request was opened"))).toEqual([]);
+    expect((await db.stepsForRun(run.id)).find(({ state }) => state === "OPEN_PR")?.comment_undelivered).toEqual({
+      output: "pr-opened",
+      reason: expect.stringContaining("422"),
+    });
   });
 });

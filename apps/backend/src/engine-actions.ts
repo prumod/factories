@@ -432,6 +432,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }
       assertStateSeq(run, "cancel", stateSeq);
+      // The factory never finishes a Revert on such a run, and a pending one fences every move: cancelling drops it.
+      if (run.definition_format === null && run.revert_pending)
+        await db.releaseRevert(run.id, run.revert_pending.token);
       const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, {
         resume_state: null,
       });

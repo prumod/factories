@@ -269,7 +269,7 @@ const undeliveredComment = z.object({ output: z.string(), reason: z.string() });
 /** A comment the Code host refused for good, recorded by the Stage's Step. */
 function undeliveredCommentMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
   const parsed = undeliveredComment.safeParse(step.comment_undelivered);
-  if (step.status !== "succeeded" || step.finished_at === null || !parsed.success) return [];
+  if (step.finished_at === null || !parsed.success) return [];
   return [
     {
       kind: "comment_undelivered",

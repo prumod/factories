@@ -51,7 +51,7 @@ describe("the deployment's own secrets", () => {
     expect(redactor.text(`leaked: ${GATEWAY_TOKEN}`)).toBe(`leaked: ${REDACTED}`);
   });
 
-  test("include the agy token file's text and each string in it when it is JSON", () => {
+  test("include the strings under the secret-bearing keys of the agy token file when it is JSON", () => {
     const dir = trackTmpDir(mkdtempSync(join(tmpdir(), "agy-auth-")));
     const file = join(dir, "antigravity-oauth-token");
     writeFileSync(
@@ -63,6 +63,32 @@ describe("the deployment's own secrets", () => {
     const redactor = new Redactor(policyWithoutGateway(), deploymentSecrets());
 
     expect(redactor.text("a access-token-value-1 b refresh-token-value-2 c")).toBe(`a ${REDACTED} b ${REDACTED} c`);
+  });
+
+  test("leave the agy token file's metadata readable", () => {
+    const dir = trackTmpDir(mkdtempSync(join(tmpdir(), "agy-auth-")));
+    const file = join(dir, "antigravity-oauth-token");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: "authorized_user",
+        provider: "antigravity",
+        token_type: "Bearer-token",
+        token_uri: "https://oauth2.googleapis.com/token",
+        auth_uri: "https://accounts.google.com/o/oauth2/auth",
+        auth_provider_x509_cert_url: "https://www.googleapis.com/oauth2/v1/certs",
+        credentials: { account: "production-account", client_secret: "client-secret-value-3", scopes: ["access-all"] },
+        access_token: "access-token-value-1",
+      }),
+    );
+    process.env.FACTORY_AGY_AUTH_FILE = file;
+
+    const redactor = new Redactor(policyWithoutGateway(), deploymentSecrets());
+
+    const metadata = "authorized_user antigravity Bearer-token production-account https://oauth2.googleapis.com/token";
+    expect(redactor.text(`${metadata} access-token-value-1 client-secret-value-3`)).toBe(
+      `${metadata} ${REDACTED} ${REDACTED}`,
+    );
   });
 
   test("include a plain-text agy token file, trimmed", () => {

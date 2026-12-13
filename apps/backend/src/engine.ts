@@ -254,7 +254,7 @@ export class Engine<C extends Ctx = Ctx> {
     const held = new Set<string>();
     for (const step of running) {
       const run = await this.db.getRun(step.run_id);
-      if (run && isUnreadableOpenRun(run)) {
+      if (run && run.definition_format === null) {
         if (await this.db.interruptStep(step.id, `orchestrator restarted; ${UNREADABLE_RUN_REASON}`))
           log.info(`step ${step.id} of run ${run.id} interrupted: ${UNREADABLE_RUN_REASON}`);
         continue;
@@ -481,7 +481,9 @@ export class Engine<C extends Ctx = Ctx> {
     // No step reads or pushes under a name that may now belong to another repository.
     if (this.ctx.intake.repository && !this.targetFollowed) return;
     // A Revert a crash left pending finishes first: its branch push is the one the run's state waits on.
-    for (const run of (await this.db.pendingReverts(this.ctx.cfg.name)).filter((run) => !isUnreadableOpenRun(run))) {
+    for (const run of (await this.db.pendingReverts(this.ctx.cfg.name)).filter(
+      (run) => run.definition_format !== null,
+    )) {
       const pending = run.revert_pending;
       if (!pending) continue;
       try {
@@ -1602,7 +1604,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /**
-   * Post a comment that must not hold up the move after it. A refusal for good is logged and recorded beside the current
+   * Post a comment that must not hold up the move after it. A refusal for good is logged and recorded beside the Stage's
    * Step, unless that holds one already; any other failure throws, so the next tick posts again.
    */
   private async commentOrNote(run: Run, output: string, key: string, body: string): Promise<void> {
@@ -1612,7 +1614,7 @@ export class Engine<C extends Ctx = Ctx> {
       if (!(error instanceof CommentRejectedError)) throw error;
       const reason = this.ctx.redactor.text(error.message);
       log.warning(`run ${run.id}: the ${output} comment was refused for good: ${reason}`);
-      const step = await this.db.currentStep(run);
+      const step = (await this.db.workflowStep(run)) ?? (await this.db.currentStep(run));
       if (step && !step.comment_undelivered) await this.db.recordCommentDelivery(step, { output, reason });
     }
   }

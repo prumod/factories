@@ -359,7 +359,9 @@ const replyBodySchema = z.object({
   stateSeq: gateSchema,
   reply: z.string().max(MAX_FOLLOW_UP_LENGTH),
 }) satisfies z.ZodType<ReplyRunRequest>;
-const retryBodySchema = z.object({ note: z.string().optional() }) satisfies z.ZodType<RetryRunRequest>;
+const retryBodySchema = z.object({
+  note: z.string().max(MAX_FOLLOW_UP_LENGTH).optional(),
+}) satisfies z.ZodType<RetryRunRequest>;
 const lifecycleBodySchema = z.object({ stateSeq: gateSchema.optional() }) satisfies z.ZodType<
   StopRunRequest & ContinueRunRequest & CancelRunRequest
 >;

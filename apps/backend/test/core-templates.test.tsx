@@ -299,4 +299,60 @@ describe("text a model wrote", () => {
     expect(body).toContain(defused);
     expect(body).not.toMatch(/@(?!‍)/);
   });
+
+  test("mentions no one in a pull request body's plan, verdict summary or checks", () => {
+    const run = {
+      ...SAMPLE_RUN,
+      plan: { ...SAMPLE_RUN.plan, summary: mention, steps: [mention], risk_reason: mention },
+      verdict: {
+        ...SAMPLE_RUN.verdict,
+        summary: mention,
+        checks: [{ name: mention, result: "pass", detail: mention }],
+      },
+    } as Run;
+
+    const body = cfg().emit("pr-body", run, { evidenceBranch: null, evidenceNames: [], testOutput: "", lapses: [] });
+
+    expect(body.split(defused)).toHaveLength(7);
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+
+  test("a gate reason's mention stays defused where Markdown escaping would unwrap its code", () => {
+    const body = cfg().emit("gate-wait", SAMPLE_RUN, {
+      name: "review",
+      prompt: "ok?",
+      reason: "see `@alice`",
+      threadUrl: null,
+    });
+
+    expect(body).not.toMatch(/@(?!‍)/);
+  });
+
+  describe("keeps what is not a mention", () => {
+    const render = (text: string) => cfg().emit("escalated", SAMPLE_RUN, { reason: text });
+
+    test("an email address", () => {
+      expect(render("write to dev@example.com")).toContain("write to dev@example.com");
+    });
+
+    test("an inline code span, and defuses a real mention beside it", () => {
+      const body = render("run `bun add @scope/pkg` then ask @alice");
+
+      expect(body).toContain("`bun add @scope/pkg`");
+      expect(body).toContain("ask @‍alice");
+    });
+
+    test("a fenced code block, and defuses a real mention after it", () => {
+      const body = render("before\n```ts\nimport x from '@scope/pkg';\n@Injectable()\n```\nask @alice");
+
+      expect(body).toContain("```ts\nimport x from '@scope/pkg';\n@Injectable()\n```");
+      expect(body).toContain("ask @‍alice");
+    });
+
+    test("defuses a mention in plain text, at the start and after punctuation", () => {
+      const body = render("@alice, (@bob) and @acme/security");
+
+      expect(body).toContain("@‍alice, (@‍bob) and @‍acme/security");
+    });
+  });
 });

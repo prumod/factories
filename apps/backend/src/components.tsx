@@ -28,7 +28,7 @@ export function Frontmatter(props: { data: Record<string, unknown> }): string {
   return "";
 }
 
-interface Check {
+export interface Check {
   name: string;
   result: string;
   detail?: string | null;

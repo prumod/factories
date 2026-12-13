@@ -2622,6 +2622,18 @@ describe("a run stored before the definition format was recorded", () => {
     return (await db.getRun(created.id))!;
   }
 
+  /** A Revert claim a crash left on `run`. */
+  function pendingRevert(run: Run): RevertPending {
+    return {
+      token: "tok",
+      sha: "1".repeat(40),
+      expected_head: "2".repeat(40),
+      branch: "factory/legacy",
+      state_seq: run.state_seq,
+      move: { state: "implement", reason: "revert", attempt: null, fields: {} },
+    };
+  }
+
   dbTest("holds no concurrency slot and does not stop its issue from starting a new run", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -2692,20 +2704,53 @@ describe("a run stored before the definition format was recorded", () => {
     const w = new DbTestWorld();
     const eng = new Engine(w.ctx(db));
     const legacy = await legacyRun(db, makeTicket());
-    const pending: RevertPending = {
-      token: "tok",
-      sha: "1".repeat(40),
-      expected_head: "2".repeat(40),
-      branch: "factory/legacy",
-      state_seq: legacy.state_seq,
-      move: { state: "implement", reason: "revert", attempt: null, fields: {} },
-    };
-    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pending));
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
     const recover = vi.spyOn(eng.ctx.pushBroker, "recover").mockResolvedValue(false);
 
     await eng.tick();
 
     expect(recover).not.toHaveBeenCalled();
+  });
+
+  dbTest("has no pending Revert finished for an escalated run", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket(), "ESCALATED");
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
+    const recover = vi.spyOn(eng.ctx.pushBroker, "recover").mockResolvedValue(false);
+
+    await eng.tick();
+
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  dbTest("has the running step of an escalated run interrupted, not re-attached, on restart", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket(), "ESCALATED");
+    const step = (await db.createStep(legacy, "coder", "m", 1, "claude"))!;
+    await db.claimStep(step.id);
+    await db.updateStep(step.id, { sandbox_id: "sb-legacy" });
+    w.sandboxes = [{ id: "sb-legacy", metadata: { factory: eng.ctx.cfg.name } }];
+
+    await eng.recover();
+
+    expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted" });
+    expect(w.executed).toEqual([]);
+  });
+
+  dbTest("can be cancelled with a Revert pending", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const eng = new Engine(w.ctx(db));
+    const legacy = await legacyRun(db, makeTicket());
+    await db.q("UPDATE runs SET revert_pending = $2 WHERE id = $1", legacy.id, JSON.stringify(pendingRevert(legacy)));
+
+    const { run: cancelled } = await eng.cancelRun(legacy.id, legacy.state_seq);
+
+    expect(cancelled).toMatchObject({ state: "CANCELLED", id: legacy.id, revert_pending: null });
   });
 
   dbTest("can be cancelled, and no other action is allowed on it", async () => {
