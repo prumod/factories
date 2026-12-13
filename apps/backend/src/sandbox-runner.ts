@@ -629,7 +629,7 @@ export class AgentSandbox {
 
   /**
    * Restore a paused step's sandbox from its snapshot, run fn with it, and release the sandbox afterwards. When fn returns, the
-   * step has finished, so the snapshot goes too and the run's wait record clears. A step that throws keeps the snapshot:
+   * step has finished, so the snapshot goes too and the run's wait record (snapshot and reply) clears while the run is still in that visit. A step that throws keeps the snapshot:
    * a retry restores from it.
    */
   static async resume<T>(
@@ -641,7 +641,8 @@ export class AgentSandbox {
   ): Promise<T> {
     const out = await AgentSandbox.use(ctx, run, step, fn, { restoreFrom: snapshotId });
     await ctx.sandboxes.deleteSnapshot(snapshotId);
-    await ctx.db.updateRun(run.id, { wait_snapshot_id: null });
+    if (!(await ctx.db.clearWait(run.id, run.state_seq, snapshotId)))
+      throw new Error(`run ${run.id} moved on while its step resumed from snapshot ${snapshotId}`);
     return out;
   }
 

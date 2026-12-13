@@ -122,6 +122,18 @@ function chooseTransition(call: AgentCall, route?: string, reason = "Follow the 
   return { skill: "transition", route: route ?? transitionContext(call).routes[0].to, reason };
 }
 
+/** What each implement call finds in `.factory/feedback.json`, in call order: null when the file is absent. */
+function recordImplementFeedback(world: Outside): Array<Dict | null> {
+  const seen: Array<Dict | null> = [];
+  const implement = world.results.implement!;
+  world.results.implement = (call) => {
+    const file = join(call.root, "workspace/.factory/feedback.json");
+    seen.push(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null);
+    return implement(call);
+  };
+  return seen;
+}
+
 // ---- the outside world ----
 
 class FakeClock implements Clock {
@@ -467,16 +479,88 @@ dbTest("re-entering a Scope through plan lets implement use the one available fi
   });
   writeOfsFile(directory, "workers/planner/worker.md", "---\nworkerRole: spec\n---\nPlan.\n");
   addOfsIntake(directory);
+  let feedback: Array<Dict | null> = [];
   const { db, run } = await play(directory, (world) => {
     implementEachRound(world);
+    feedback = recordImplementFeedback(world);
     world.results.verify = (call) => verdict(call, { verdict: "fail", summary: "Subtraction fails" });
   });
   const implementations = (await db.stepsForRun(run.id)).filter(({ state }) => state === "implement");
 
   expect(implementations.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
-  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1, rework_counts: { work: 1 } });
+  expect(feedback).toEqual([null, expect.objectContaining({ source: "route", from: "plan", route: "implement" })]);
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 1 });
+  expect(run.rework_counts).toEqual({ work: 1, verify: 1 });
   expect(await lastReason(db, run)).toContain("verify sent the change back to work");
 });
+
+dbTest.each(["root", "nested"] as const)(
+  "the first route back into a %s implement Stage costs one fix attempt and carries the route feedback",
+  async (depth) => {
+    const target = depth === "root" ? "implement" : "fix";
+    const ready = depth === "root" ? "verify" : "end";
+    const build = (limit: number) =>
+      nestedOfs((definition) => {
+        definition.max_fix_attempts = limit;
+        const { verify } = definition.blueprint.stages;
+        const review = {
+          worker: "reviewer",
+          prompt: "Review.",
+          to: [
+            { stage: target, when: "Changes remain" },
+            { stage: "end", when: "Ready" },
+          ],
+        };
+        const implement = { worker: "builder", prompt: "Make the change." };
+        verify.to = "end";
+        definition.blueprint.start.to = "implement";
+        definition.blueprint.stages =
+          depth === "root"
+            ? {
+                implement: { ...implement, to: "review" },
+                review: { ...review, to: [review.to[0], { stage: "verify", when: "Ready" }] },
+                verify,
+              }
+            : {
+                implement: { ...implement, to: "polish" },
+                polish: {
+                  worker: "builder",
+                  start: { to: "review" },
+                  stages: { review, fix: { ...implement, prompt: "Fix it.", to: "end" } },
+                  to: "verify",
+                },
+                verify,
+              };
+      });
+    const play326 = async (limit: number) => {
+      const directory = build(limit);
+      addOfsIntake(directory);
+      let reviews = 0;
+      let feedback: Array<Dict | null> = [];
+      const played = await play(directory, (world) => {
+        implementEachRound(world);
+        feedback = recordImplementFeedback(world);
+        world.results.stage = () => ({ skill: "stage", summary: "Reviewed" });
+        world.results.transition = (call) =>
+          transitionContext(call).stage === "review"
+            ? chooseTransition(call, ++reviews === 1 ? target : ready)
+            : chooseTransition(call);
+      });
+      return { ...played, feedback };
+    };
+
+    const allowed = await play326(1);
+    expect(allowed.run).toMatchObject({ state: "DONE", fix_attempts: 1 });
+    expect(allowed.feedback).toEqual([
+      null,
+      expect.objectContaining({ source: "route", from: "review", route: target }),
+    ]);
+
+    const refused = await play326(0);
+    expect(refused.run).toMatchObject({ state: "ESCALATED", fix_attempts: 0 });
+    expect(await lastReason(refused.db, refused.run)).toContain("after 0 fix attempts");
+  },
+);
 
 dbTest("forward Transitions in a re-entered Scope leave the inner Stage its rework allowance", async () => {
   const directory = nestedOfs((definition) => {
@@ -506,7 +590,8 @@ dbTest("forward Transitions in a re-entered Scope leave the inner Stage its rewo
   });
 
   expect(reviews).toBe(3);
-  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 0, rework_counts: { work: 1, read: 1 } });
+  expect(run).toMatchObject({ state: "ESCALATED", fix_attempts: 0 });
+  expect(run.rework_counts).toEqual({ read: 1, work: 1, review: 1 });
   expect(await lastReason(db, run)).toContain("read reached its rework limit of 1");
 });
 
@@ -833,7 +918,7 @@ describe("declared Gates in a 0.1 Stage", () => {
   const gateComments = (o: Outside) =>
     o.gh.comments.filter(({ body }) => body.includes("waits at Gate")).map(({ body }) => body);
 
-  dbTest.each(["Rerun", "Rewind", "Escalate", "Stop"] as const)(
+  dbTest.each(["Rerun", "Rewind", "Escalate"] as const)(
     "%s after a completion Gate reply gives the new Stage visit a fresh Gate",
     async (action) => {
       const directory = flatOfs((definition: Dict) => {
@@ -856,8 +941,7 @@ describe("declared Gates in a 0.1 Stage", () => {
         ({ run: interrupted } = await eng.rerunRun(replied.id, "implement", replied.state_seq));
       } else {
         if (action === "Rewind") await eng.rewindRun(replied.id, "implement", replied.state_seq);
-        else if (action === "Escalate") await eng.escalate(replied, "The Stage was interrupted");
-        else await eng.stopRun(replied.id, replied.state_seq);
+        else await eng.escalate(replied, "The Stage was interrupted");
         interrupted = (await db.getRun(replied.id))!;
         await eng.continueRun(interrupted.id, interrupted.state_seq);
       }
@@ -867,15 +951,54 @@ describe("declared Gates in a 0.1 Stage", () => {
       const run = await runToEnd(eng, db, world);
       const routed = world.agentCalls.find((call) => call.skill === "transition")!;
 
-      expect(interrupted).toMatchObject({
-        feedback: action === "Stop" ? replied.feedback : null,
-        wait_snapshot_id: action === "Stop" ? firstWait.wait_snapshot_id : null,
-      });
+      expect(interrupted).toMatchObject({ feedback: null, wait_snapshot_id: null });
       expect(fresh).toMatchObject({ state: "implement", feedback: null, wait_snapshot_id: null });
       expect(secondWait.wait_snapshot_id).not.toBe(firstWait.wait_snapshot_id);
       expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === firstWait.wait_snapshot_id)).toHaveLength(1);
       expect(transitionContext(routed).gates.release).toEqual({ reply: "current approval", outputs: gate.outputs });
       expect(run).toMatchObject({ state: "DONE", feedback: null, wait_snapshot_id: null });
+    },
+  );
+
+  dbTest(
+    "Stop during the resumed visit, then Continue, resumes the Worker with the reply and asks no second time",
+    async () => {
+      const directory = flatOfs((definition: Dict) => {
+        definition.blueprint.stages.implement.gates = { release: gate };
+        definition.blueprint.stages.implement.to = [
+          { stage: "verify", when: "The Gate reply approves the change" },
+          { stage: "rejected", when: "The Gate reply declines the change" },
+        ];
+      });
+      addOfsIntake(directory);
+      const world = outside(directory);
+      implementEachRound(world);
+      const feedback = recordImplementFeedback(world);
+      const { db } = await freshDb();
+      const eng = factory(db, world);
+      const wait = await untilState(eng, db, world, "AWAIT_GATE");
+      const turn = world.sb.holdNextTurn("implement");
+      const { run: replied } = await eng.replyRun(wait.id, wait.state_seq, "approved");
+      await turn.started;
+      await eng.stopRun(replied.id, replied.state_seq);
+      await turn.finish();
+      await Promise.all(eng.inflight);
+      const stopped = (await db.getRun(replied.id))!;
+      await eng.continueRun(stopped.id, stopped.state_seq);
+      const run = await runToEnd(eng, db, world);
+      const resumed = world.agentCalls.filter((call) => call.skill === "implement").at(-1)!;
+
+      expect(stopped).toMatchObject({
+        state: "STOPPED",
+        feedback: replied.feedback,
+        wait_snapshot_id: wait.wait_snapshot_id,
+      });
+      expect(run).toMatchObject({ state: "DONE", feedback: null, wait_snapshot_id: null });
+      expect((await history(db, run)).filter((state) => state === "AWAIT_GATE")).toHaveLength(1);
+      expect(resumed.command).toContain("--continue");
+      expect(replyBlockOf(resumed.command)).toBe("approved");
+      expect(feedback.at(-1)).toBeNull(); // the reply reaches the Worker through the prompt, not feedback.json
+      expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === wait.wait_snapshot_id)).toHaveLength(1);
     },
   );
 

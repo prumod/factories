@@ -409,7 +409,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       }
       const resumed = await moveForOperator(run, "continue", run.resume_state, "resumed by operator", null, {
         resume_state: null,
-        ...(run.feedback?.source === "wait" ? { feedback: null, wait_snapshot_id: null } : {}),
       });
       return { run: resumed };
     },

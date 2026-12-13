@@ -63,6 +63,17 @@ describe("the step a Question's answer resumes", () => {
     expect(w.agentCalls.at(-1)!.command).toContain("claude -p --continue ");
   });
 
+  test("an Orchestrator restart re-attaches the resumed step as restored only while the wait's snapshot is held", async () => {
+    // state verification
+    const { w, run } = await answered();
+    const step = stepFor(w, { id: "run-1-s2-t1", sandbox_id: "sb-9", reattaches: [new Date()] });
+
+    expect(sandboxEntry(run, step)).toEqual({ reattach: { sandbox: "sb-9", restored: true } });
+    expect(sandboxEntry({ ...run, wait_snapshot_id: null }, step)).toEqual({
+      reattach: { sandbox: "sb-9", restored: false },
+    });
+  });
+
   test("a step of another Stage does not restore the wait's snapshot", async () => {
     // state verification
     const { w, run } = await answered();

@@ -1196,8 +1196,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   /**
    * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. Once the run has a change, routes into root implement Stages and returns to a nested Scope or an
-   * inner implement Stage count against max_fix_attempts. A root Transition to `end` goes through delivery.
+   * the run. Once the run has a change, a route into an implement Stage, at any depth, or back to a Scope start Stage already entered
+   * in the current visit of its parent Scope, costs one fix attempt and carries route feedback. The one exception: the first
+   * implement Stage entered in a Scope visit that a fix attempt already opened (the loop was counted when it entered the Scope).
+   * That entry costs nothing, and it still carries the route feedback. A root Transition to `end` goes through delivery.
    * A Transition back to a Stage in the current Scope visit counts against that Stage's rework limit.
    */
   private async go(
@@ -1221,12 +1223,11 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
-    const fixesChange =
-      (kind === "implement" && target.parent === null) ||
-      (previouslyEntered && (kind === "implement" || target.scopeStart));
+    const { sendBack, previouslyEntered, openedByFix } = await this.routeHistory(run, stage.id, target);
+    const countedAtEntry = kind === "implement" && openedByFix && !previouslyEntered;
+    const fixesChange = !countedAtEntry && (kind === "implement" || (previouslyEntered && target.scopeStart));
+    const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
     if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
-      const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
       await this.fixOrEscalate(
         run,
         target.scopeStart ? { ...feedback, scopeEntry: true } : feedback,
@@ -1246,21 +1247,27 @@ export class Engine<C extends Ctx = Ctx> {
       next.id,
       reason,
       kind === "implement" ? 1 : null,
-      target.scopeStart ? { ...over.fields, feedback: null } : (over.fields ?? {}),
+      target.scopeStart
+        ? { ...over.fields, feedback: null }
+        : { ...over.fields, ...(countedAtEntry ? { feedback } : {}) },
       [],
       sendBack ? next.id : null,
     );
   }
 
-  /** A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. */
+  /**
+   * A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. `openedByFix` says that
+   * entry was a fix attempt: only fixOrEscalate records an attempt above 1 (a plain move into an implement Stage records 1).
+   */
   private async routeHistory(run: Run, from: string, target: FlatStage) {
     const states = await this.db.states(run.id);
-    const scopeEntry = target.parent === null ? 0 : states.findLastIndex(({ state }) => state === target.parent) + 1;
+    const scopeAt = target.parent === null ? -1 : states.findLastIndex(({ state }) => state === target.parent);
     const lastEntry = states.findLastIndex(({ state }) => state === target.id) + 1;
-    const previouslyEntered = lastEntry > scopeEntry;
+    const previouslyEntered = lastEntry > scopeAt + 1;
     return {
       sendBack: from === target.id || (previouslyEntered && lastEntry >= (run.rework_start_seq ?? 1)),
       previouslyEntered,
+      openedByFix: scopeAt >= 0 && (states[scopeAt]!.attempt ?? 0) > 1,
     };
   }
 
