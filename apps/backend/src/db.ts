@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS runs (
   rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
   rework_start_seq INTEGER,
   scope_handoff JSONB,
+  fix_credit_scope TEXT,
   definition_format TEXT
 );
 CREATE TABLE IF NOT EXISTS run_states (
@@ -171,6 +172,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS wait_snapshot_id TEXT;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS rework_start_seq INTEGER;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS scope_handoff JSONB;
+-- The Scope a fix attempt re-entered whose first implement entry is still unpaid (the fix credit). NULL means no credit, which is also what a run already in flight has.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS fix_credit_scope TEXT;
 -- A NULL format marks a run from before the cutover. Finished 0.1 runs already stored on
 -- staging or production also remain NULL and become read-only. Leave all existing rows as stored.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS definition_format TEXT;
@@ -319,6 +322,8 @@ export interface Run {
   rework_start_seq?: number | null;
   /** A nested Scope has ended and its enclosing Scope is ready to route on its output. */
   scope_handoff?: { stage: string; outputs: unknown } | null;
+  /** The Scope a fix attempt re-entered, while its first implement entry is still unpaid; null when no credit is held. */
+  fix_credit_scope?: string | null;
   plan: Dict | null;
   verdict: Dict | null;
   verdict_history: Array<Dict> | null;

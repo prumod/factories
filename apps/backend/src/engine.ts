@@ -750,6 +750,7 @@ export class Engine<C extends Ctx = Ctx> {
     const applied: RunFields = {
       ...(clearScopeFeedback || clearWaitFeedback ? { feedback: null } : {}),
       ...(clearHandoff ? { scope_handoff: null } : {}),
+      ...(this.losesFixCredit(run, state) ? { fix_credit_scope: null } : {}),
       ...fields,
       ...(spent ? { wait_snapshot_id: null } : {}),
     };
@@ -757,6 +758,22 @@ export class Engine<C extends Ctx = Ctx> {
       throw new RunChangedError(run);
     if (spent) await this.discardSnapshot(spent);
     await this.announce(run, state, stored);
+  }
+
+  /**
+   * Whether a move to `state` ends the fix credit the run holds. It ends on any implement entry (that entry spends it), and on
+   * any move out of the credit Scope's subtree, delivery phases included. A Stop, an Escalate, a wait and a Continue keep it.
+   */
+  private losesFixCredit(run: Run, state: string): boolean {
+    const scope = run.fix_credit_scope;
+    if (scope === undefined || scope === null) return false;
+    if (isResumableState(state) || isWaitState(state)) return false;
+    const stage = this.ctx.cfg.blueprint?.stages.get(state);
+    return (
+      stage === undefined ||
+      assignStage(this.ctx.cfg, stage).kind === "implement" ||
+      !this.lineage(stage).includes(scope)
+    );
   }
 
   /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
@@ -1201,8 +1218,11 @@ export class Engine<C extends Ctx = Ctx> {
    *
    * The fix-attempt rule, the same at every depth: once the run has a change, a route into an implement Stage, or back to a
    * Scope start Stage already entered in the current visit of its parent Scope, costs one fix attempt and carries route
-   * feedback. The one exception is the fix credit (see `holdsFixCredit`): the first implement entry after a fix attempt
-   * re-entered a Scope was paid when it re-entered that Scope. That entry costs nothing and still carries the route feedback.
+   * feedback. The one exception is the fix credit (`runs.fix_credit_scope`): a fix attempt that sends the run into a Scope
+   * sets the credit to that Scope, and the first implement entry inside its subtree costs nothing, carries the route feedback
+   * and spends the credit. The credit also ends when the run leaves the Scope's subtree, enters a delivery phase, or an
+   * operator Rerun or Rewind resets the fix attempts; a Stop, an Escalate, a wait and a Continue keep it. A fix attempt into
+   * a Scope outside the credit Scope's subtree replaces the credit; one into a Scope inside it keeps it.
    */
   private async go(
     run: Run,
@@ -1225,8 +1245,9 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const target = this.stage(next.id);
     const kind = assignStage(this.ctx.cfg, target).kind;
-    const { sendBack, previouslyEntered, fixCredit } = await this.routeHistory(run, stage.id, target);
-    const countedAtEntry = kind === "implement" && fixCredit;
+    const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
+    const credit = run.fix_credit_scope ?? null;
+    const countedAtEntry = kind === "implement" && credit !== null && this.lineage(target).slice(1).includes(credit);
     const fixesChange = !countedAtEntry && (kind === "implement" || (previouslyEntered && target.scopeStart));
     const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
     if (fixesChange && run.head_sha && run.head_sha !== run.base_sha) {
@@ -1266,32 +1287,7 @@ export class Engine<C extends Ctx = Ctx> {
     return {
       sendBack: from === target.id || (previouslyEntered && lastEntry >= (run.rework_start_seq ?? 1)),
       previouslyEntered,
-      fixCredit: this.holdsFixCredit(run, states, target),
     };
-  }
-
-  /**
-   * Whether a fix attempt that re-entered a Scope the target sits in is still unspent. Only fixOrEscalate records an attempt
-   * above 1, and it records the run's new fix_attempts + 1, so a row of an ancestor Scope with that attempt is the credit.
-   * The credit is spent by any implement Stage entered since; it is lost when the run leaves the outermost ancestor's subtree,
-   * and when a Rerun or Rewind resets fix_attempts. Other rows leave it alone: a nested Scope's entry, a Scope's own
-   * handoff, and a Stop, Escalate or Continue (a Continue records no attempt, so the row it writes is no evidence either way).
-   */
-  private holdsFixCredit(
-    run: Run,
-    states: ReadonlyArray<{ state: string; attempt: number | null }>,
-    target: FlatStage,
-  ) {
-    const ancestors = this.lineage(target).slice(1);
-    const outermost = ancestors.at(-1);
-    if (outermost === undefined) return false;
-    const credit = states.findLast(({ state, attempt }) => {
-      const stage = this.blueprint.stages.get(state);
-      if (stage === undefined) return false;
-      const held = ancestors.includes(state) && attempt === run.fix_attempts + 1;
-      return held || !this.lineage(stage).includes(outermost) || assignStage(this.ctx.cfg, stage).kind === "implement";
-    });
-    return credit !== undefined && ancestors.includes(credit.state) && credit.attempt === run.fix_attempts + 1;
   }
 
   /** The Stage and its parents, innermost first. */
@@ -1406,12 +1402,15 @@ export class Engine<C extends Ctx = Ctx> {
     const rework = options.rework === true ? target : null;
     if (rework !== null && !(await this.takeSendBackOrEscalate(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
+    const scope = this.ctx.cfg.blueprint?.stages.get(target)?.scopeStart === undefined ? null : this.stage(target);
+    const held = run.fix_credit_scope ?? null;
+    const credit = scope === null ? null : held !== null && this.lineage(scope).includes(held) ? held : target;
     await this.move(
       run,
       target,
       cut(this.ctx.redactor.text(`fix attempt ${n}: ${reason}`), 500),
       n + 1,
-      { fix_attempts: n, feedback },
+      { fix_attempts: n, feedback, ...(credit === null ? {} : { fix_credit_scope: credit }) },
       [],
       rework,
     );

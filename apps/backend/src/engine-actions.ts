@@ -279,7 +279,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
     const fields: RunFields = {
       ...(run.feedback?.source === "wait" || run.feedback?.scopeEntry === true ? { feedback: null } : {}),
       ...move.fields,
-      ...(ctx.cfg.blueprint ? { rework_counts: {}, rework_start_seq: run.state_seq + 1, scope_handoff: null } : {}),
+      ...(ctx.cfg.blueprint
+        ? { rework_counts: {}, rework_start_seq: run.state_seq + 1, scope_handoff: null, fix_credit_scope: null }
+        : {}),
     };
     if (revert && run.branch) {
       let moved: boolean;
