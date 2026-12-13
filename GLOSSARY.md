@@ -5,30 +5,34 @@ An automated software factory: Workers take issues on a target repository and de
 ## Language
 
 **Blueprint**:
-The workflow of a factory, in `factory.yaml`: an `entry` Stage and the Stages the run moves through, joined by Routes. The engine interprets it; the core holds no workflow of its own.
-_Avoid_: Pipeline, state machine, workflow (alone)
+The workflow a factory declares in `factory.yaml`. It names the Foreman, the starting Transition and the Stages in the root Scope.
+
+**Scope**:
+A group of Stages with its own driver and starting Transition. A nested Scope returns its outputs to the parent driver when it reaches `end`.
 
 **Stage**:
-One node of the blueprint, with an ID (a dot path when nested, such as `work.verify`). A Stage names a Worker, a Runner, Skills and the Routes that leave it. A run is in one Stage at a time; a Rewind or Rerun targets a Stage the run has reached. A Stage of `kind: gate` is a Gate._Avoid_: Step (for the node; a step is one run of a Stage), phase (for the node), state
+A named node in a Scope. It declares its Worker, prompt and outgoing Transitions. It can declare Gates, inputs and outputs.
+_Avoid_: Step (for the node), phase, state
 
 **Step**:
-One run of a Stage, or of the core's own grading or pull-request phase. A Stage the run reaches again, by a rework, a Rewind or a Rerun, runs a new step. Each Step has its own sandbox and Transcript. In an Open Factory Spec 0.1 definition, inline Steps share their Scope Worker's session.
-_Avoid_: Stage (for one run of it)
+One visit by a Worker to a Stage, a turn by a Scope driver, or an execution of a core phase.
 
-**Route**:
-An edge from a Stage to another Stage or to an end (`done`, `escalated`, `rejected`), with a plain-language `when` condition. The Stage's Worker picks the Route when the Stage has more than one.
-_Avoid_: Transition, edge
+**Transition**:
+A link in a Blueprint from a start or a Stage to its next Stage or outcome. The Scope driver evaluates the declared `when` conditions in order and chooses a Transition.
+
+**Foreman**:
+The Worker who drives the root Scope and answers in the Run Thread.
 
 **Move**:
 A run's change from one state to another: into a Stage, a wait, a pause or an end.
 _Avoid_: Transition, state change
 
 **Worker**:
-The role a Stage hands its work to, defined in `workers/<name>/worker.md`: a prompt, a `workerRole` and optional model, effort, Runner and Skills. One Worker can serve several Stages.
+The role a Stage hands its work to, defined in `workers/<name>/worker.md`: a prompt, a `workerRole` and optional model or Harness, Runner and Skills. One Worker can serve several Stages.
 _Avoid_: Agent (for the definition), actor, bot
 
 **Runner**:
-The sandbox a Stage's step runs in, defined in `runners/<name>.yaml`: image, shape, setup commands and extra egress hosts.
+The sandbox a Stage's step runs in, defined in `runners/<name>.yaml`: image, platform, resources and setup commands.
 _Avoid_: Sandbox (for the definition), executor, harness
 
 **Harness**:
@@ -138,7 +142,7 @@ The branch of the target repository that a run's Workers change, with the checko
 _Avoid_: Worktree (a Git term; a Workspace is not a Git worktree), run branch, checkout (alone)
 
 **Restart**:
-An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the blueprint's entry Stage using the stored ticket snapshot. The new run's Workspace is set by the factory's `runs.new.workspace`: a Workspace of its own (`new-worktree`, the default) or the restarted run's (`current-checkout`). It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
+An Owner or Member action on any run (regardless of state, Code host triggers, or open pull requests) that cancels the current run if it is non-terminal and creates a new run for the same issue from the Blueprint's start using the stored ticket snapshot. The new run's Workspace is set by the factory's `runs.new.workspace`: a Workspace of its own (`new-worktree`, the default) or the restarted run's (`current-checkout`). It makes no Code host issue or pull request mutations. Restart retires the old Retry concept.
 _Avoid_: Retry (retired in favor of Restart), rerun (for starting a new run from scratch)
 
 **New run on this branch**:
@@ -154,27 +158,16 @@ An Owner or Member action on a run that has reached a Stage that stops any activ
 _Avoid_: Retry (for a Stage the run already left), restart (Restart is Cancel-and-Restart, not this)
 
 **Gate**:
-In an Open Factory Spec 0.1 Blueprint, a declared pause inside a Stage. The Worker evaluates conditional Gates and records whether each opens, with a reason. The factory opens completion Gates when the Stage submits its result. The run pauses in `AWAIT_GATE` until an Owner or Member replies. The Worker resumes in the same Stage and can reopen the Gate if it needs a different reply.
-In v1alpha2, a Stage of `kind: gate` where the run waits in `gate:<stage ID>` for a person's route choice or reply.
-
-**Approval request**:
-A request an agent makes during a Stage for a person to approve a text before the work continues. Each request has a kind: `content`, `tool use` or `stage move`. The blueprint sets where each answer leads, per kind. The run waits in the state `AWAIT_APPROVAL` until a person approves or declines it. If no one answers within 7 days, the run ends in `ESCALATED`. A 0.1 definition has no approval requests: its Worker asks a Question with the choices `approve` and `decline`.
-_Avoid_: Approval gate (Gate is a blueprint checkpoint), plan approval, sign-off, needs info
+A planned pause declared within a Stage. The run waits in `AWAIT_GATE` for a reply in its Run Thread. The asking Stage resumes and its driver uses the reply when picking the Transition.
 
 **Question**:
-A request an agent makes during a Stage for a person to choose one of the options the agent wrote, or to answer in free text. The run waits in the state `AWAIT_ANSWER` until a person answers. The answer goes back to the asking Stage, whose Worker picks the next step. If no one answers within 7 days, the run ends in `ESCALATED`. In a 0.1 definition an unplanned approval is a Question with the choices `approve` and `decline`, and the Worker continues or not on the answer.
-_Avoid_: Approval request (its answers are fixed), needs info (the retired `NEEDS_INFO`), clarification
+An unplanned request a Worker makes during a Stage, with optional choices and a free-text answer. The run waits in `AWAIT_ANSWER`. The answer goes to the asking Stage.
 
 **Question run**:
-An Open Factory Spec 0.1 run started from the dashboard to ask one factory's Foreman a question. The Foreman answers in the Run Thread and the run ends without a branch or pull request.
-
-**Decline**:
-An Owner or Member's answer to an approval request that sends the run back to the same Stage with a note, so the Stage runs again. The run does not end. Each decline counts toward the Rework limit of that Stage.
-_Avoid_: Reject (the run ends as `REJECTED`), request changes, revise, return, deny (Access requests use deny)
+A run started from the dashboard to ask the Foreman a question. The answer appears in its Run Thread.
 
 **Rework limit**:
-The number of times the work may go back to a Stage for another pass, counted per Stage, before the run ends in `ESCALATED`. A decline, an answer to a question that sends the work back, and a failed verify all count against the limit of the Stage the work returns to.
-_Avoid_: Fix attempt, retry, revision, attempt, round
+The number of returns to a Stage allowed before the run escalates. The Stage can set its own limit or inherit `max_fix_attempts`.
 
 **Revert**:
 An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target Stage's baseline commit (or the run's initial base branch commit for Stages reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.

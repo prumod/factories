@@ -14,13 +14,10 @@ Self-hosted software factory: GitHub issues become verified, risk-gated pull req
 A run starts when an issue that carries a factory's routing label is assigned to a login listed in that factory's automation.
 
 ```
-RECEIVED → TRIAGE → PLAN → [AWAIT_PLAN_APPROVAL] → IMPLEMENT → VERIFY → [GRADE] → OPEN_PR
-              ↓                                        ↑  fail     ↓
-          NEEDS_INFO                                    └──────────┘ (max_fix_attempts)
-                                                                   → ESCALATED
+RECEIVED → triage → plan → implement → verify → [GRADE] → OPEN_PR
 ```
 
-Triage restates the deliverable on the issue, or asks a question when the issue is unclear. Steps in brackets run only when they apply. After the PR opens, the factory waits for its GitHub Actions runs and sends red CI back to IMPLEMENT.
+The Foreman picks Transitions in the root Scope. The Blueprint can pause a Stage at a Gate, and a Worker can ask a Question. An Owner or Member replies in the Run Thread. After the PR opens, CI can send a change back for another implementation attempt.
 
 ## Core and definitions
 

@@ -34,5 +34,7 @@ Read this before adding or changing a test, or before choosing how to verify a c
 
 ## Planned
 
+- Contract suites for the rest of `MemDb` against `PgDb`. Stakes run against both stores in `apps/backend/test/stakes.test.ts`. Extend that pattern so step tests cannot pass against a stale in-memory copy.
+
 - Contract suites for the rest of `MemDb` against `PgDb`. `apps/backend/test/stakes.test.ts` already runs its stakes behavior against both stores (`describe.each(STORES)`); `engine-db.test.ts` runs against `PgDb` only. Extend the `STORES` pattern so step tests cannot pass against a stale in-memory copy.
 - `FakeGitHub` against the `GitHub` adapter. Only the `GitHubApi` type ties them together today; `adapters.test.ts` tests each with its own assertions.
