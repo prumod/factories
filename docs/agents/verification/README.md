@@ -12,7 +12,9 @@ Forces a step of a `prumod/factory-test` run to keep failing on staging, then ch
 1. `incidents.sh prepare CANARY` pushes branch `factory-staging` of `prumod/factory-test`. Its definition sets
    `incidents.repository: prumod/factories` and `incidents.labels: ["factory:Factory"]`, so the staging
    `prumod/factories` factory picks the incident up. Its Runner's setup command fails until the deployed agent tools
-   bundle holds `/opt/factory-tools/share/incident-canary-CANARY`. Use a new CANARY for each acceptance. Wait for the
+   bundle holds `/opt/factory-tools/share/incident-canary-CANARY`. The bundle holds it only when the staging image is built
+   with `INCIDENT_CANARY=CANARY` (a build-arg of `deploy-staging.yml`), so each acceptance needs a new CANARY, that
+   build-arg changed to it, and a new staging build. Wait for the
    staging log line `started from the registered repository prumod/factory-test branch factory-staging`.
 2. `incidents.sh start` opens a test issue, adds `factory:Prumod@staging` and assigns it. It prints the issue number.
 3. `incidents.sh filed ISSUE` waits for the run to escalate and fails unless exactly one issue that a Bot opened in

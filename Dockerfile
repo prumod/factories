@@ -31,8 +31,11 @@ RUN bun add -g --trust "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@alib
  && curl -fsSL https://antigravity.google/cli/install.sh | bash \
  && bun pm cache rm && rm -rf /var/lib/apt/lists/*
 
-COPY docker/bundle-tools.sh docker/factory-screenshot.cjs /usr/local/share/factory-tools-src/
-RUN /usr/local/share/factory-tools-src/bundle-tools.sh /opt/factory-tools
+COPY docker/bundle-tools.sh docker/incident-canary.sh docker/factory-screenshot.cjs /usr/local/share/factory-tools-src/
+# The incident canary (docker/incident-canary.sh) is set only by the staging build (deploy-staging.yml); production
+# leaves INCIDENT_CANARY empty and the bundle gets no file.
+ARG INCIDENT_CANARY=""
+RUN INCIDENT_CANARY="$INCIDENT_CANARY" /usr/local/share/factory-tools-src/bundle-tools.sh /opt/factory-tools
 
 # The node image ships user "node" with uid 1000; rename it to "agent".
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \

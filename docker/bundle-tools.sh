@@ -78,6 +78,8 @@ wrap curl "${L}CURL_CA_BUNDLE=\"\$T/etc/ssl/ca-certificates.crt\" " '"$T/libexec
 wrap factory-screenshot "export ${L}PLAYWRIGHT_BROWSERS_PATH=\"\$T/ms-playwright\" NODE_PATH=\"\$T/lib/node_modules\" FONTCONFIG_FILE=\"\$T/etc/fonts/fonts.conf\" XDG_CACHE_HOME=\"\${XDG_CACHE_HOME:-/tmp/.cache}\"
 " '"$T/libexec/node"' '"$T/lib/factory-screenshot.cjs"'
 
+"$here/incident-canary.sh" "$T" "${INCIDENT_CANARY:-}"
+
 chmod -R a+rX "$T"
 find "$T" -type f -printf '%P %s\n' | sort | sha256sum | cut -c1-16 >"$T/.bundle-id"
 echo "agent tools bundle $(cat "$T/.bundle-id"): $(du -sh "$T" | cut -f1)"
