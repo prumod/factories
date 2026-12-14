@@ -15,3 +15,8 @@ The failure is the factory's (its core, image or agent tools), not the task's.
 Reproduce it in a failing test, fix it, and deliver a pull request that closes this
 issue: once the fix is merged and deployed, the escalated run continues by itself.
 If the failure is not the factory's to fix, reject the issue with the reason.
+
+On staging, an error that names a missing `/opt/factory-tools/share/incident-canary-<CANARY>`
+file comes from the staging acceptance of incidents (docs/agents/verification/incidents.sh):
+it is the factory's to fix, on purpose. The fix makes the agent tools bundle
+(docker/bundle-tools.sh) create that empty file, with a test that the bundle script creates it.
