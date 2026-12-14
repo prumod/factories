@@ -33,13 +33,23 @@ export interface TextRedactor {
   text(s: string): string;
 }
 
+/** One incident issue to file: its repository, the key that names it once, its text and labels. */
+export interface IncidentIssue {
+  repository: string;
+  key: string;
+  title: string;
+  body: string;
+  /** The labels it opens with: an automation that routes by one of them picks the incident up. */
+  labels: ReadonlyArray<string>;
+}
+
 /** Files incidents (`incidents.repository`) where a person or an agent picks them up. */
 export interface IncidentTracker {
   /**
-   * Open an issue in `repository` once per `key` and return its URL. `since` is no later than the first attempt for
-   * the key: an issue a lost answer hid is found among those changed since. A second call with the key returns that issue.
+   * Open the issue once per `key` and return its URL. `since` is no later than the first attempt for the key: an issue
+   * a lost answer hid is found among those changed since. A second call with the key returns that issue.
    */
-  file(repository: string, key: string, title: string, body: string, since: Date): Promise<string>;
+  file(issue: IncidentIssue, since: Date): Promise<string>;
 }
 
 /** The shared context of the engine and the step handlers (steps.Ctx, plus the store). */

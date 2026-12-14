@@ -15,8 +15,8 @@ export function createEngineBus(ctx: Pick<Ctx, "notifier" | "incidents">): Event
     // Without a tracker the incident stays pending: the deployment that runs the factory files it once one is wired.
     incident: async ({ payload, created_at: createdAt }) => {
       if (!ctx.incidents) throw new Error("no incident tracker is configured");
-      const { repository, key, title, body } = payload as Record<string, string>;
-      await ctx.incidents.file(repository!, key!, title!, body!, createdAt);
+      const { repository, key, title, body, labels } = payload as Record<string, string> & { labels: Array<string> };
+      await ctx.incidents.file({ repository: repository!, key: key!, title: title!, body: body!, labels }, createdAt);
     },
     notification: async ({ run_id: runId, payload }) => {
       const { event, issue_ref: issueRef, ticket_url: ticketUrl, message } = payload as Record<string, string>;

@@ -118,7 +118,7 @@ class DbTestWorld {
   lagging = false;
   notices: Array<[string, string, string]> = [];
   /** Incident issues filed, by key, as GitHubIncidents opens them: one per key. */
-  incidents = new Map<string, { repository: string; title: string; body: string }>();
+  incidents = new Map<string, { repository: string; title: string; body: string; labels: ReadonlyArray<string> }>();
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
   sandboxes: Array<SandboxInfo> = [];
   deletedSandboxes: Array<string> = [];
@@ -194,8 +194,8 @@ class DbTestWorld {
       },
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
       incidents: {
-        file: async (repository, key, title, body) => {
-          if (!w.incidents.has(key)) w.incidents.set(key, { repository, title, body });
+        file: async ({ repository, key, title, body, labels }) => {
+          if (!w.incidents.has(key)) w.incidents.set(key, { repository, title, body, labels });
           return `https://example.test/${repository}/issues/${key}`;
         },
       },
@@ -771,6 +771,46 @@ describe("engine on Postgres", () => {
     });
     expect(filed!.body).toContain(`failed ${retries + 1} times in a row`);
     expect(filed!.body).not.toContain("tok-secret");
+  });
+
+  dbTest("an incident opens with incidents.labels, suffixed with the deployment's environment", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory", labels: ["factory:Factory"] };
+    ctx.cfg.environment = "staging";
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([["factory:Factory@staging"]]);
+  });
+
+  dbTest("a run working on an incident issue files its own incident without the routing labels", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory", labels: ["factory:Factory"] };
+    const eng = new Engine(ctx);
+    const incidentIssue = makeTicket({ body: `The triage step failed.\n\n${marker("run-0:incident:4")}` });
+    const t = w.open(incidentIssue);
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([[]]);
   });
 
   dbTest("a run that escalates on the task's own outcome files no incident", async () => {
