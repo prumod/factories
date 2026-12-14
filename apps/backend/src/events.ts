@@ -11,7 +11,7 @@ import { eventId } from "./event-id.js";
  * The kinds the `events` table accepts (its CHECK constraint is built from this list). `merged` and `closed_unmerged`
  * are reserved for the PR's end, which nothing records yet. Adding a kind needs a migration of the CHECK.
  */
-export const EVENT_KINDS = ["pr_opened", "pushed", "merged", "closed_unmerged", "notification"] as const;
+export const EVENT_KINDS = ["pr_opened", "pushed", "merged", "closed_unmerged", "notification", "incident"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 /** A fact to record for a run. The id is derived from the run, `kind` and `subject`, so one fact is one row. */
@@ -92,6 +92,17 @@ export function notificationEvent(
   payload: { message: string; issue_ref: string; ticket_url: string; at: string },
 ): NewEvent {
   return { kind: "notification", subject: `${event}:${key}`, payload: { event, ...payload } };
+}
+
+/**
+ * An incident: the run escalated because a step kept failing. The subscriber files `body` as an issue in `repository`,
+ * once per `key` (the run and the state sequence it escalated from).
+ */
+export function incidentEvent(
+  key: string,
+  payload: { repository: string; title: string; body: string; issue_ref: string },
+): NewEvent {
+  return { kind: "incident", subject: key, payload: { key, ...payload } };
 }
 
 /** An `effects` row, as the migration reads it. */

@@ -29,6 +29,7 @@ export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "pr-opened",
   "escalated",
   "rejected",
+  "incident",
   "pr-body",
   "stage-prompt",
   "stage-gates-prompt",
@@ -129,6 +130,28 @@ export function registerCoreTemplates(on: On): void {
     <p>
       Work on this issue will not start (run <code>{run.id}</code>): {reason}
     </p>
+  ));
+
+  on("incident", ({ run, factory, state, error, tries }) => (
+    <>
+      <p>
+        Run <code>{run.id}</code> of factory <code>{factory.name}</code> escalated because its <code>{state}</code> step
+        failed {tries} {tries === 1 ? "time" : "times"} in a row. The failure is the factory&apos;s, not the outcome of
+        the task, so the run&apos;s issue does not need a person: this does.
+      </p>
+      <h2>Last error</h2>
+      <CommandOutput text={error} />
+      <h2>Where</h2>
+      <p>
+        Factory version <code>{factory.version}</code>
+        {run.ticket.url || run.issue_ref ? `, for ${run.ticket.url || run.issue_ref}` : ""}.
+      </p>
+      <h2>Done when</h2>
+      <p>
+        A test reproduces the failure, the fix makes it pass, and the run continues from <code>{state}</code> (Continue
+        on the run&apos;s dashboard page).
+      </p>
+    </>
   ));
 
   on("pr-body", ({ run, factory, evidenceBranch, evidenceNames, testOutput, lapses }) => {

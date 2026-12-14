@@ -93,6 +93,8 @@ export interface EventData {
   escalated: { reason: string };
   /** Issue comment: the run is rejected; no work on the issue. */
   rejected: { reason: string };
+  /** An issue in the incidents repository: the run escalated because a step of `state` kept failing with `error`. */
+  incident: { state: string; error: string; tries: number };
   /** The pull request description: the evidence branch the factory pushed, the verifier's test output and the run's lapses. */
   "pr-body": { evidenceBranch: string | null; evidenceNames: Array<string>; testOutput: string; lapses: Array<Lapse> };
   /**
@@ -142,6 +144,7 @@ export const HOST_EVENTS: ReadonlySet<EventName> = new Set([
   "pr-opened",
   "escalated",
   "rejected",
+  "incident",
   "pr-body",
 ]);
 
@@ -154,6 +157,7 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "pr-opened",
   "escalated",
   "rejected",
+  "incident",
   "pr-body",
   "stage-prompt",
   "stage-gates-prompt",

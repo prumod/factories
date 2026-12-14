@@ -13,6 +13,7 @@ const factoryKeys = [
   "base_branch",
   "code_review",
   "git_author",
+  "incidents",
   "max_concurrent_runs",
   "max_fix_attempts",
   "max_goal_rounds",

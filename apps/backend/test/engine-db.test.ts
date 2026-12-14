@@ -117,6 +117,8 @@ class DbTestWorld {
   /** GitHub is slow to show a new comment: it is posted, but a read right after does not list it. */
   lagging = false;
   notices: Array<[string, string, string]> = [];
+  /** Incident issues filed, by key, as GitHubIncidents opens them: one per key. */
+  incidents = new Map<string, { repository: string; title: string; body: string }>();
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
   sandboxes: Array<SandboxInfo> = [];
   deletedSandboxes: Array<string> = [];
@@ -191,6 +193,12 @@ class DbTestWorld {
         },
       },
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
+      incidents: {
+        file: async (repository, key, title, body) => {
+          if (!w.incidents.has(key)) w.incidents.set(key, { repository, title, body });
+          return `https://example.test/${repository}/issues/${key}`;
+        },
+      },
       sandboxes: {
         list: async () => w.sandboxes,
         delete: async (id) => {
@@ -735,6 +743,69 @@ describe("engine on Postgres", () => {
     const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
     expect(w.executed).toEqual(Array.from({ length: retries + 1 }, (_, i) => `triage#${i + 1}`));
     expect((await db.states(run.id)).at(-1)!.reason).toBe(`triage step failed: sandbox died ${retries}`);
+  });
+
+  dbTest("a run that escalates because a step kept failing files one incident, redacted", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory" };
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    const retries = ctx.cfg.limit("max_step_retries");
+    for (let i = 0; i <= retries; i++) {
+      w.plan("triage", async () => {
+        throw new Error(`sandbox died with tok-secret ${i}`);
+      });
+    }
+
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+    await eng.dispatchEvents();
+
+    const filed = w.incidents.get(`${run.id}:incident:${run.state_seq - 1}`);
+    expect([...w.incidents.keys()]).toHaveLength(1);
+    expect(filed).toMatchObject({
+      repository: "acme/factory",
+      title: `${ctx.cfg.name}: triage step failed: sandbox died with [REDACTED] ${retries}`,
+    });
+    expect(filed!.body).toContain(`failed ${retries + 1} times in a row`);
+    expect(filed!.body).not.toContain("tok-secret");
+  });
+
+  dbTest("a run that escalates on the task's own outcome files no incident", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory" };
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    w.plan("triage", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+    w.plan("plan", { summary: "S", steps: [], files: [], risk: "low" });
+    for (let i = 0; i <= ctx.cfg.limit("max_fix_attempts"); i++) w.plan("implement", { ok: false, reason: "broken" });
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect(w.incidents.size).toBe(0);
+  });
+
+  dbTest("a factory without incidents.repository files no incident when a step keeps failing", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect(w.incidents.size).toBe(0);
   });
 
   dbTest("a state past its timeout escalates and kills the step's sandbox", async () => {

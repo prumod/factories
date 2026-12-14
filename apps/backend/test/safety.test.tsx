@@ -124,6 +124,7 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   "pr-opened": [{}],
   escalated: [{ reason: "timed out" }],
   rejected: [{ reason: "out of scope" }],
+  incident: [{ state: "triage", error: "triage: no result file (claude exit -1)", tries: 2 }],
   "pr-body": [
     prData,
     { ...prData, evidenceBranch: null, evidenceNames: [], testOutput: "" },

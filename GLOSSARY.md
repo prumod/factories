@@ -172,3 +172,7 @@ The number of returns to a Stage allowed before the run escalates. The Stage can
 **Revert**:
 An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the run's `factory/` branch to the target Stage's baseline commit (or the run's initial base branch commit for Stages reached before any commit was pushed) and force-pushes it through the push broker, enforcing the `factory/` branch prefix and protected-path policy even when a pull request is already open. When toggled off or when the run has no branch, the remote branch is left untouched. It makes no Code host issue or pull request mutations.
 _Avoid_: Reset (alone), force-push (for the dashboard toggle), rollback
+
+**Incident**:
+A run that escalated because one of its Steps kept failing (the sandbox, the Harness or the agent's result broke, not the task's outcome), filed as one issue in the definition's `incidents.repository`. A run that escalates on its own outcome, such as the Rework limit, is no Incident.
+_Avoid_: Bug report, alert, outage

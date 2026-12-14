@@ -137,6 +137,21 @@
         }
       }
     },
+    "incidents": {
+      "description": "Where the factory files an incident: a run that escalates because a step kept failing (an infrastructure or agent failure, not the outcome of the task). Absent: the factory files none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "description": "The GitHub repository, OWNER/NAME, that receives one issue per incident. The factory's GitHub App must be able to open issues there.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        }
+      }
+    },
     "poll_interval_seconds": {
       "type": "integer",
       "minimum": 5,

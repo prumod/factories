@@ -19,7 +19,7 @@ import { BoardIntake, BoardNotifier, BoardThreadSync, createBoardClient, isBoard
 import type { BoardHandle } from "./adapters/board.js";
 import { automationIntake } from "./adapters/automations.js";
 import type { IntakeSource } from "./adapters/automations.js";
-import { GitHub } from "./adapters/github.js";
+import { GitHub, GitHubIncidents } from "./adapters/github.js";
 import type { GitHubApi } from "./adapters/github.js";
 import { CompositeNotifier, NullNotifier, SlackNotifier } from "./adapters/notify.js";
 import type { Notifier } from "./adapters/notify.js";
@@ -366,6 +366,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         pushBroker,
         redactor: new Redactor(cfg.redactionPolicyPath, deploymentSecrets()),
         notifier,
+        incidents: new GitHubIncidents(github),
         publicUrl: process.env.FACTORY_PUBLIC_URL,
         threadSync,
         execute,

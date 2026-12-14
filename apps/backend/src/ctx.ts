@@ -33,12 +33,23 @@ export interface TextRedactor {
   text(s: string): string;
 }
 
+/** Files incidents (`incidents.repository`) where a person or an agent picks them up. */
+export interface IncidentTracker {
+  /**
+   * Open an issue in `repository` once per `key` and return its URL. `since` is no later than the first attempt for
+   * the key: an issue a lost answer hid is found among those changed since. A second call with the key returns that issue.
+   */
+  file(repository: string, key: string, title: string, body: string, since: Date): Promise<string>;
+}
+
 /** The shared context of the engine and the step handlers (steps.Ctx, plus the store). */
 export interface Ctx {
   cfg: Config;
   db: Db;
   intake: IntakeAdapter;
   notifier: Notifier;
+  /** Files incident issues; the incident events of a factory without one stay pending. */
+  incidents?: IncidentTracker;
   /** The public dashboard origin (FACTORY_PUBLIC_URL), when configured. */
   publicUrl?: string | undefined;
   threadSync?: ThreadSyncAdapter;

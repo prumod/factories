@@ -48,7 +48,7 @@ import type { Ctx, EngineCtx, SandboxInfo } from "./ctx.js";
 import { MAX_FOLLOW_UP_ATTEMPTS, now, runningSinceS } from "./db.js";
 import type { Run, RunFields, Step } from "./db.js";
 import { createEngineBus } from "./event-subscribers.js";
-import { dispatchPending, notificationEvent } from "./events.js";
+import { dispatchPending, incidentEvent, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { OperatorRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
@@ -1015,7 +1015,7 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (st === "failed") {
       const routing = isTransitionRole(step.role);
       if (routing && step.outcome?.retryable === false) {
-        await this.escalate(run, pythonStr(step.error));
+        await this.escalate(run, pythonStr(step.error), {}, this.incident(run, pythonStr(step.error), 1));
         return;
       }
       const tries = (await this.db.stepsForRun(run.id)).filter(
@@ -1028,7 +1028,12 @@ export class Engine<C extends Ctx = Ctx> {
       if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
         await this.retry(run, step, true);
       } else {
-        await this.escalate(run, `${run.state} step failed: ${pythonStr(step.error)}`);
+        await this.escalate(
+          run,
+          `${run.state} step failed: ${pythonStr(step.error)}`,
+          {},
+          this.incident(run, pythonStr(step.error), tries.length),
+        );
       }
     } else if (st === "succeeded") {
       await this.onSuccess(run, step);
@@ -1648,20 +1653,37 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** `fields` override what the move sets: Continue's escalation of a stopped run clears `resume_state`, which would name STOPPED. */
-  async escalate(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
+  /** `incident` is recorded with the move: the events of `incident()` when a step kept failing, none otherwise. */
+  async escalate(run: Run, reason: string, fields: RunFields = {}, incident: Array<NewEvent> = []): Promise<void> {
     await this.commentOrNote(run, "escalated", `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isWaitState(run.state) ? null : run.state;
     // Redacted before the cut: a cut through a secret would otherwise store the start of it.
-    await this.move(
-      run,
-      "ESCALATED",
-      cut(this.ctx.redactor.text(reason), 1000),
-      null,
-      { resume_state, ...fields },
-      this.notice(run, "ESCALATED", reason),
-    );
+    await this.move(run, "ESCALATED", cut(this.ctx.redactor.text(reason), 1000), null, { resume_state, ...fields }, [
+      ...this.notice(run, "ESCALATED", reason),
+      ...incident,
+    ]);
+  }
+
+  /**
+   * The incident of a run whose step in its current state failed `tries` times in a row with `error` as the last
+   * error: a factory failure, not an outcome of the task. None when the definition names no `incidents.repository`.
+   * The issue's text is rendered and redacted now, so the event holds what is filed.
+   */
+  private incident(run: Run, error: string, tries: number): Array<NewEvent> {
+    const repository = this.ctx.cfg.incidentRepository;
+    if (repository === null) return [];
+    const redacted = this.ctx.redactor.text(error);
+    const firstLine = redacted.split("\n", 1)[0]!.trim();
+    return [
+      incidentEvent(`${run.id}:incident:${run.state_seq}`, {
+        repository,
+        title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
+        body: this.ctx.redactor.text(this.ctx.cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
+        issue_ref: run.issue_ref,
+      }),
+    ];
   }
 
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */

@@ -2,7 +2,14 @@ import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
-import { lastAssignment, GitHub, GitHubError, GitHubIntake, splitRef } from "../src/adapters/github.js";
+import {
+  lastAssignment,
+  GitHub,
+  GitHubError,
+  GitHubIncidents,
+  GitHubIntake,
+  splitRef,
+} from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
 import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
 import { cutSlackText, NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
@@ -678,6 +685,100 @@ describe("a comment posted through the GitHub client lands once", () => {
     await intake.comment("acme/api#7", "doc-example", "a real comment");
 
     expect(stored.map(({ body }) => markerKey(body))).toEqual(["k1", "doc-example"]);
+  });
+});
+
+describe("an incident filed through the GitHub client opens one issue", () => {
+  type Stored = {
+    number: number;
+    title: string;
+    body: string;
+    html_url: string;
+    user: { type: string };
+    updated_at: string;
+  };
+  const SINCE = new Date("2026-06-01T12:00:00Z");
+
+  /** The repository's issues behind GitHub's REST paths: `state=all` and `since` on the update time. `lose` drops the first POST's answer after storing it. */
+  function repository(opts: { seed?: Array<Stored>; lose?: boolean } = {}) {
+    const stored: Array<Stored> = [...(opts.seed ?? [])];
+    const requests: Array<string> = [];
+    let lose = opts.lose ?? false;
+    const fetchFake = (async (url: URL, init: RequestInit) => {
+      requests.push(`${init.method} ${url.pathname}`);
+      if (init.method === "GET") {
+        const since = url.searchParams.get("since");
+        const page = Number(url.searchParams.get("page") ?? 1);
+        const visible = stored.filter((i) => since === null || i.updated_at >= since);
+        return new Response(JSON.stringify(page === 1 ? visible : []), { status: 200 });
+      }
+      const { title, body } = JSON.parse(String(init.body)) as { title: string; body: string };
+      const number = stored.length + 1;
+      const issue = {
+        number,
+        title,
+        body,
+        html_url: `https://github.example.test/acme/factory/issues/${number}`,
+        user: { type: "Bot" },
+        updated_at: SINCE.toISOString(),
+      };
+      stored.push(issue);
+      if (lose) {
+        lose = false;
+        throw Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
+      }
+      return new Response(JSON.stringify(issue), { status: 201 });
+    }) as unknown as typeof fetch;
+    const gh = new GitHub(async () => "tok", { fetch: fetchFake, sleep: async () => undefined });
+    return { stored, requests, incidents: new GitHubIncidents(gh) };
+  }
+
+  test("opens an issue in the incidents repository with the key as its footer", async () => {
+    const { stored, incidents } = repository();
+
+    const url = await incidents.file("acme/factory", "run-1:incident:3", "triage step failed", "Body", SINCE);
+
+    expect(url).toBe("https://github.example.test/acme/factory/issues/1");
+    expect(stored.map(({ title, body }) => [title, body])).toEqual([
+      ["triage step failed", "Body\n\n<!-- factory:run-1:incident:3 -->"],
+    ]);
+  });
+
+  test("a second delivery of the incident finds the issue and opens none", async () => {
+    const { stored, incidents } = repository();
+
+    const first = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const second = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+
+    expect(second).toBe(first);
+    expect(stored).toHaveLength(1);
+  });
+
+  test("a POST whose answer was lost after GitHub stored it opens no second issue", async () => {
+    const { stored, requests, incidents } = repository({ lose: true });
+
+    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+
+    expect(url).toBe("https://github.example.test/acme/factory/issues/1");
+    expect(stored).toHaveLength(1);
+    expect(requests.filter((r) => r.startsWith("POST"))).toEqual(["POST /repos/acme/factory/issues"]);
+  });
+
+  test("a person's issue that quotes the marker is not the factory's", async () => {
+    const quoted = {
+      number: 1,
+      title: "Copied",
+      body: "<!-- factory:run-1:incident:3 -->",
+      html_url: "https://github.example.test/acme/factory/issues/1",
+      user: { type: "User" },
+      updated_at: SINCE.toISOString(),
+    };
+    const { stored, incidents } = repository({ seed: [quoted] });
+
+    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+
+    expect(url).toBe("https://github.example.test/acme/factory/issues/2");
+    expect(stored).toHaveLength(2);
   });
 });
 
