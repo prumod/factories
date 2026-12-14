@@ -18,5 +18,9 @@ If the failure is not the factory's to fix, reject the issue with the reason.
 
 On staging, an error that names a missing `/opt/factory-tools/share/incident-canary-<CANARY>`
 file comes from the staging acceptance of incidents (docs/agents/verification/incidents.sh):
-it is the factory's to fix, on purpose. The fix makes the agent tools bundle
-(docker/bundle-tools.sh) create that empty file, with a test that the bundle script creates it.
+it is the factory's to fix, on purpose. The fix is one line in docker/bundle-tools.sh that
+creates that empty file under "$T/share", with a test that the script holds that line. Do not
+add build arguments, flags or workflow changes: the empty file is harmless in production.
+In this sandbox bun is not on PATH (prumod/factories#427): write every command with
+/workspace/.tools/node_modules/.bin/bun, for example
+`/workspace/.tools/node_modules/.bin/bun run --cwd apps/backend test <file>`.
