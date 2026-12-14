@@ -810,6 +810,26 @@ describe("engine on Postgres", () => {
     expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([["factory:Factory@staging"]]);
   });
 
+  dbTest("a run working on an incident issue files its own incident without the routing labels", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory", labels: ["factory:Factory"] };
+    const eng = new Engine(ctx);
+    const incidentIssue = makeTicket({ body: `The triage step failed.\n\n${marker("run-0:incident:4")}` });
+    const t = w.open(incidentIssue);
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([[]]);
+  });
+
   dbTest("a run that escalates on the task's own outcome files no incident", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();

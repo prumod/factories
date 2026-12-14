@@ -26,7 +26,7 @@ import {
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { CommentRejectedError } from "./adapters/intake.js";
+import { CommentRejectedError, footerKey } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
 import { redactTicket } from "./redact.js";
 import {
@@ -1706,7 +1706,9 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * The incident of a run whose step in its current state failed `tries` times in a row with `error` as the last
    * error: a factory failure, not an outcome of the task. None when the definition names no `incidents.repository`.
-   * The issue's text is rendered and redacted now, so the event holds what is filed.
+   * The issue's text is rendered and redacted now, so the event holds what is filed. A run working on an incident
+   * issue files its own without `incidents.labels`, for a person: a failure that also breaks the run fixing it would
+   * otherwise open incident after incident, each starting the next run.
    */
   private incident(run: Run, error: string, tries: number): Array<NewEvent> {
     const incidents = this.ctx.cfg.incidents;
@@ -1716,7 +1718,7 @@ export class Engine<C extends Ctx = Ctx> {
     return [
       incidentEvent(`${run.id}:incident:${run.state_seq}`, {
         repository: incidents.repository,
-        labels: incidents.labels,
+        labels: isIncidentIssue(run.ticket.body) ? [] : incidents.labels,
         // The escalation's move adds one to state_seq (Db.move): the run waits for the fix at that sequence.
         state_seq: run.state_seq + 1,
         title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
@@ -1794,4 +1796,9 @@ export class Engine<C extends Ctx = Ctx> {
   markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
+}
+
+/** The issue is an incident the factory filed: its body ends with an incident key's footer (`<run>:incident:<seq>`). */
+function isIncidentIssue(body: string | null | undefined): boolean {
+  return /:incident:\d+$/.test(footerKey(body) ?? "");
 }
