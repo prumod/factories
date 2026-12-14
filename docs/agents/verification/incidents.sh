@@ -24,8 +24,12 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 die() { echo "incidents.sh: $*" >&2; exit 1; }
 sql() { docker exec "$POSTGRES" psql -U postgres -d factory -At -F '|' -c "$1"; }
 
+# The issue number: digits only, since it goes into SQL.
+issue_number() { [[ "${1:-}" =~ ^[0-9]+$ ]] || die "ISSUE must be an issue number"; echo "$1"; }
+
 # The latest run of the test issue: id|state|state_seq|created_at (ISO).
 run_of() {
+  issue_number "$1" >/dev/null
   sql "SELECT id, state, state_seq, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
        FROM runs WHERE issue_ref = '$TARGET#$1' ORDER BY created_at DESC LIMIT 1"
 }
@@ -84,7 +88,8 @@ start() {
 }
 
 filed() {
-  local issue=${1:?usage: incidents.sh filed ISSUE} row id since deadline=$((SECONDS + TIMEOUT_S)) urls count
+  local issue row id since deadline=$((SECONDS + TIMEOUT_S)) keys urls count
+  issue=$(issue_number "${1:-}")
   row=$(wait_state "$issue" ESCALATED)
   id=$(cut -d'|' -f1 <<<"$row")
   since=$(cut -d'|' -f4 <<<"$row")
@@ -93,9 +98,13 @@ filed() {
   while :; do
     sql "SELECT kind, delivered_at IS NOT NULL, attempts, coalesce(last_error, '') FROM events
          WHERE run_id = '$id' AND kind = 'incident'"
-    # Issues the factory (a Bot) opened in the incidents repository for this run.
-    urls=$(gh api --paginate "repos/$INCIDENTS/issues?state=all&since=$since&per_page=100" \
-      --jq ".[] | select(.pull_request == null and .user.type == \"Bot\" and (.body // \"\" | contains(\"$id\"))) | .html_url")
+    # The footer markers of the run's incidents, as the factory ends each issue it opens (`<!-- factory:KEY -->`).
+    keys=$(sql "SELECT payload->>'key' FROM events WHERE run_id = '$id' AND kind = 'incident'" \
+      | jq -Rnc '[inputs | select(length > 0) | "<!-- factory:\(.) -->"]')
+    # Issues a Bot opened in the incidents repository whose body ends with one of those markers.
+    urls=$(gh api --paginate "repos/$INCIDENTS/issues?state=all&since=$since&per_page=100" | jq -r --argjson keys "$keys" \
+      '.[] | select(.pull_request == null and .user.type == "Bot")
+           | select((.body // "" | rtrimstr("\n")) as $b | any($keys[]; . as $k | $b | endswith($k))) | .html_url')
     count=$(grep -c . <<<"$urls" || true)
     if ((count > 0)); then
       ((count == 1)) || die "$count incident issues for run $id: $urls"
@@ -109,7 +118,8 @@ filed() {
 }
 
 continued() {
-  local issue=${1:?usage: incidents.sh continued ISSUE} row id
+  local issue row id
+  issue=$(issue_number "${1:-}")
   row=$(wait_state "$issue" '[a-z][a-z0-9_-]*|GRADE|OPEN_PR|AWAIT_GATE|AWAIT_ANSWER|DONE')
   id=$(cut -d'|' -f1 <<<"$row")
   echo "run $id left ESCALATED: now $(cut -d'|' -f2 <<<"$row")"
