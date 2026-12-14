@@ -59,6 +59,8 @@ prepare() {
 # Staging acceptance of incidents (docs/agents/verification/incidents.sh in $INCIDENTS).
 incidents:
   repository: $INCIDENTS
+  # The staging $INCIDENTS factory's incident automation starts a run on it (the core adds @staging).
+  labels: ["factory:Factory"]
 YAML
   # Every step's sandbox runs this before the agent: the step fails until the deployed agent tools hold the canary.
   local runner

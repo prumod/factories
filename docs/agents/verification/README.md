@@ -10,7 +10,8 @@ Forces a step of a `prumod/factory-test` run to keep failing on staging, then ch
 `prumod/factories` (term Incident in [GLOSSARY.md](../../../GLOSSARY.md)).
 
 1. `incidents.sh prepare CANARY` pushes branch `factory-staging` of `prumod/factory-test`. Its definition sets
-   `incidents.repository: prumod/factories`, and its Runner's setup command fails until the deployed agent tools
+   `incidents.repository: prumod/factories` and `incidents.labels: ["factory:Factory"]`, so the staging
+   `prumod/factories` factory picks the incident up. Its Runner's setup command fails until the deployed agent tools
    bundle holds `/opt/factory-tools/share/incident-canary-CANARY`. Use a new CANARY for each acceptance. Wait for the
    staging log line `started from the registered repository prumod/factory-test branch factory-staging`.
 2. `incidents.sh start` opens a test issue, adds `factory:Prumod@staging` and assigns it. It prints the issue number.
