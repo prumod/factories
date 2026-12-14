@@ -13,6 +13,9 @@ mkdir -p "$T/bin" "$T/libexec" "$T/lib/node_modules" "$T/etc/ssl" "$T/etc/fonts"
 # Incident #430's fix in the staging acceptance (docs/agents/verification/incidents.sh). Remove it once that
 # acceptance's run has continued: nothing else reads it.
 : >"$T/share/incident-canary-p7"
+# Incident #434's fix in the staging acceptance (docs/agents/verification/incidents.sh). Remove it once that
+# acceptance's run has continued: nothing else reads it.
+: >"$T/share/incident-canary-p8"
 
 # Claude Code, Open Code Review (ocr), Antigravity CLI (agy), Node and Playwright with its headless Chromium.
 cp -L "$(readlink -f "$(command -v claude)")" "$T/libexec/claude"
