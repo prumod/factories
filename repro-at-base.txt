@@ -1,0 +1,49 @@
+$ NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vitest run test/bundle-tools.test.ts
+Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored. The following esbuild options were set: `{ jsx: 'automatic', jsxImportSource: '#jsx' }`
+
+ RUN  v4.1.11 /tmp/verify-base/apps/backend
+
+ ❯ test/bundle-tools.test.ts (3 tests | 2 failed) 17ms
+     × creates the empty canary file exactly once 11ms
+     × creates it after the mkdir that makes share/, because the redirect fails under set -e when the directory is missing 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/bundle-tools.test.ts > the agent tools bundle's incident canary p8 (docker/bundle-tools.sh) > creates the empty canary file exactly once
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ test/bundle-tools.test.ts:14:22
+     12|   test("creates the empty canary file exactly once", () => {
+     13|     const matching = lines.filter((line) => line === CANARY_P8_LINE);
+     14|     expect(matching).toHaveLength(1);
+       |                      ^
+     15|   });
+     16|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test/bundle-tools.test.ts > the agent tools bundle's incident canary p8 (docker/bundle-tools.sh) > creates it after the mkdir that makes share/, because the redirect fails under set -e when the directory is missing
+AssertionError: expected -1 to be greater than 11
+ ❯ test/bundle-tools.test.ts:21:25
+     19|     const canaryIndex = lines.indexOf(CANARY_P8_LINE);
+     20|     expect(shareDirIndex).toBeGreaterThanOrEqual(0);
+     21|     expect(canaryIndex).toBeGreaterThan(shareDirIndex);
+       |                         ^
+     22|   });
+     23|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  21:05:28
+   Duration  303ms (transform 41ms, setup 48ms, import 15ms, tests 17ms, environment 0ms)
+
+error: script "test" exited with code 1

@@ -1,0 +1,11 @@
+$ NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vitest run test/bundle-tools.test.ts
+Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored. The following esbuild options were set: `{ jsx: 'automatic', jsxImportSource: '#jsx' }`
+
+ RUN  v4.1.11 /workspace/repo/apps/backend
+
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  21:05:23
+   Duration  261ms (transform 42ms, setup 49ms, import 15ms, tests 9ms, environment 0ms)
+

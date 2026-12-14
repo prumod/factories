@@ -1,0 +1,6 @@
+$ oxfmt --check .
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 436ms on 331 files using 2 threads.
+format exit=0

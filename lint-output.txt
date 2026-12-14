@@ -1,0 +1,13 @@
+$ oxlint . && scripts/check-no-js-sources.sh
+apps/backend/test/dashboard-actions.test.ts:277:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:295:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:298:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:347:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:351:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:364:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/backend/test/dashboard-actions.test.ts:368:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/browser/e2e/not-running-yet.spec.ts:62:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/browser/e2e/not-running-yet.spec.ts:63:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/browser/e2e/not-running-yet.spec.ts:65:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+apps/browser/e2e/not-running-yet.spec.ts:66:5: warning factory(no-statements-between-expects): Move this statement before the first `expect` of the block, or after the last one, so the assertions sit together.
+lint exit=0

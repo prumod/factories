@@ -1,0 +1,1653 @@
+$ bun run --cwd apps/backend build && bun run --cwd apps/browser build
+$ tsc -p tsconfig.json && bun build --target=node --minify src/factory-read-server.ts --outfile dist/factory-read-server.mjs
+Bundled 243 modules in 58ms
+
+  factory-read-server.mjs  0.38 MB  (entry point)
+
+$ NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vite build
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 3588 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/client/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2         10.25 kB
+dist/client/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2          11.23 kB
+dist/client/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2           18.74 kB
+dist/client/assets/inter-greek-wght-normal-CkhJZR-_.woff2              18.99 kB
+dist/client/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2       25.96 kB
+dist/client/assets/inter-latin-wght-normal-Dx4kXJAl.woff2              48.25 kB
+dist/client/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2          85.06 kB
+dist/client/assets/styles-CAL85v8B.css                                143.19 kB │ gzip:  21.27 kB
+dist/client/assets/github-dark-default-D5ilOxxL.js                      0.05 kB │ gzip:   0.07 kB
+dist/client/assets/mermaid-WFAXDIZX-2Wt-Lsw-.js                         0.05 kB │ gzip:   0.07 kB
+dist/client/assets/name-check-stub-CMg-8UVf.js                          0.06 kB │ gzip:   0.07 kB
+dist/client/assets/inline-style-D5LiaI5R.js                             0.11 kB │ gzip:   0.11 kB
+dist/client/assets/chevron-right-CbKzBtgh.js                            0.17 kB │ gzip:   0.16 kB
+dist/client/assets/elements-TtNg9wSQ.js                                 0.20 kB │ gzip:   0.17 kB
+dist/client/assets/run-action-cache-B87pKiH8.js                         0.23 kB │ gzip:   0.16 kB
+dist/client/assets/paths-_4mDGSxc.js                                    0.26 kB │ gzip:   0.15 kB
+dist/client/assets/log-out-_hjfLLTZ.js                                  0.27 kB │ gzip:   0.22 kB
+dist/client/assets/use-now-Cc00R29A.js                                  0.28 kB │ gzip:   0.21 kB
+dist/client/assets/_-Nj_oRm4u.js                                        0.33 kB │ gzip:   0.25 kB
+dist/client/assets/format-BQsN6xM9.js                                   0.38 kB │ gzip:   0.26 kB
+dist/client/assets/signed-out-BvGROL4D.js                               0.46 kB │ gzip:   0.33 kB
+dist/client/assets/awaiting-approval-pXJLUiUa.js                        0.49 kB │ gzip:   0.36 kB
+dist/client/assets/codeowners-C8r90Shi.js                               0.54 kB │ gzip:   0.31 kB
+dist/client/assets/notice-D9lRDqxx.js                                   0.59 kB │ gzip:   0.33 kB
+dist/client/assets/not-allowed-BNzTPD5M.js                              0.64 kB │ gzip:   0.44 kB
+dist/client/assets/highlighted-body-JLMTFACH-2UBWKA2E.js                0.66 kB │ gzip:   0.41 kB
+dist/client/assets/shellsession-DZdJuHd_.js                             0.71 kB │ gzip:   0.42 kB
+dist/client/assets/rolldown-runtime-XKyaHtl9.js                         0.72 kB │ gzip:   0.42 kB
+dist/client/assets/tsv-sltzmVWM.js                                      0.73 kB │ gzip:   0.33 kB
+dist/client/assets/announce-DCIYNtoH.js                                 0.79 kB │ gzip:   0.50 kB
+dist/client/assets/html-derivative-zG1x8fML.js                          0.84 kB │ gzip:   0.45 kB
+dist/client/assets/page-header-Cvbm3tC_.js                              0.90 kB │ gzip:   0.48 kB
+dist/client/assets/git-rebase-WKrMcflD.js                               0.98 kB │ gzip:   0.43 kB
+dist/client/assets/qmldir-DCQb3MpD.js                                   0.99 kB │ gzip:   0.44 kB
+dist/client/assets/button-BRPHlSRH.js                                   1.01 kB │ gzip:   0.55 kB
+dist/client/assets/field-context-DFABSBDz.js                            1.04 kB │ gzip:   0.57 kB
+dist/client/assets/csv-Dx-8-gkx.js                                      1.13 kB │ gzip:   0.36 kB
+dist/client/assets/git-commit-BSykSTBG.js                               1.22 kB │ gzip:   0.52 kB
+dist/client/assets/xsl-Bd7alYZi.js                                      1.36 kB │ gzip:   0.49 kB
+dist/client/assets/item-icon-BgYpnaHL.js                                1.40 kB │ gzip:   0.78 kB
+dist/client/assets/factories._factory.workers-Cuup4UnV.js               1.41 kB │ gzip:   0.70 kB
+dist/client/assets/sparql-D_iOobhT.js                                   1.47 kB │ gzip:   0.81 kB
+dist/client/assets/factories._factory.threads-DdNka6QZ.js               1.47 kB │ gzip:   0.72 kB
+dist/client/assets/ini-B5eOa1yu.js                                      1.51 kB │ gzip:   0.49 kB
+dist/client/assets/fortran-fixed-form-DEKoE2YW.js                       1.66 kB │ gzip:   0.68 kB
+dist/client/assets/docker-IyjqRm3v.js                                   1.73 kB │ gzip:   0.59 kB
+dist/client/assets/dotenv-CuH5my32.js                                   1.74 kB │ gzip:   0.60 kB
+dist/client/assets/selection-model-BfI9qAX7.js                          1.77 kB │ gzip:   0.79 kB
+dist/client/assets/desktop-Dlh5hvp9.js                                  1.82 kB │ gzip:   0.75 kB
+dist/client/assets/hxml-Dcm88srW.js                                     1.89 kB │ gzip:   0.89 kB
+dist/client/assets/button-CTE-Vyb5.js                                   1.95 kB │ gzip:   0.87 kB
+dist/client/assets/env-Bo-pCXeH.js                                      2.05 kB │ gzip:   1.05 kB
+dist/client/assets/typeahead-CW7q6wxH.js                                2.09 kB │ gzip:   1.14 kB
+dist/client/assets/erb-CyjZ4knI.js                                      2.13 kB │ gzip:   0.62 kB
+dist/client/assets/wenyan-C8pVoKbM.js                                   2.15 kB │ gzip:   1.08 kB
+dist/client/assets/slack-dark-CMu0smFa.js                               2.18 kB │ gzip:   0.77 kB
+dist/client/assets/stream-tokenizer-D5U_CvzT.js                         2.20 kB │ gzip:   1.00 kB
+dist/client/assets/jssm-DXw9l8Rf.js                                     2.23 kB │ gzip:   0.61 kB
+dist/client/assets/laserwave-HSLx0L75.js                                2.25 kB │ gzip:   0.77 kB
+dist/client/assets/avatar-C9Uppq4F.js                                   2.27 kB │ gzip:   1.04 kB
+dist/client/assets/edge-D4Nvwgsf.js                                     2.30 kB │ gzip:   0.67 kB
+dist/client/assets/horizon-bright-DaEDgBmR.js                           2.33 kB │ gzip:   0.82 kB
+dist/client/assets/reg-CRGYupPL.js                                      2.33 kB │ gzip:   0.69 kB
+dist/client/assets/slack-ochin-BBne7cjw.js                              2.34 kB │ gzip:   0.80 kB
+dist/client/assets/github-dark-default-zacuWV-M.js                      2.34 kB │ gzip:   0.82 kB
+dist/client/assets/dracula-soft-DXuNm1Kq.js                             2.36 kB │ gzip:   0.79 kB
+dist/client/assets/snazzy-light-CV8HUEmk.js                             2.37 kB │ gzip:   0.81 kB
+dist/client/assets/useMutation-BQfjX2Q8.js                              2.37 kB │ gzip:   0.98 kB
+dist/client/assets/min-light-DVOTDhnA.js                                2.38 kB │ gzip:   0.76 kB
+dist/client/assets/horizon-Ba2cwkSy.js                                  2.39 kB │ gzip:   0.81 kB
+dist/client/assets/material-theme-CnthUGfg.js                           2.43 kB │ gzip:   0.79 kB
+dist/client/assets/material-theme-ocean-CWR-LogA.js                     2.43 kB │ gzip:   0.80 kB
+dist/client/assets/material-theme-darker-DUi03Qre.js                    2.43 kB │ gzip:   0.79 kB
+dist/client/assets/material-theme-lighter-D2-qr5Vw.js                   2.44 kB │ gzip:   0.78 kB
+dist/client/assets/material-theme-palenight-Cnv8m1ra.js                 2.44 kB │ gzip:   0.80 kB
+dist/client/assets/min-dark-EXoM-6Xo.js                                 2.44 kB │ gzip:   0.78 kB
+dist/client/assets/platform-CzyMurqH.js                                 2.46 kB │ gzip:   1.20 kB
+dist/client/assets/vesper-sUHevyKv.js                                   2.46 kB │ gzip:   0.80 kB
+dist/client/assets/tabbable-C04_mizE.js                                 2.48 kB │ gzip:   1.09 kB
+dist/client/assets/diff-woXpYk--.js                                     2.56 kB │ gzip:   0.68 kB
+dist/client/assets/everforest-dark-CjdfwUBe.js                          2.57 kB │ gzip:   0.83 kB
+dist/client/assets/gleam-CSRkHgEL.js                                    2.57 kB │ gzip:   0.81 kB
+dist/client/assets/everforest-light-CfVwwCBP.js                         2.57 kB │ gzip:   0.84 kB
+dist/client/assets/hy-CZbG8q4J.js                                       2.64 kB │ gzip:   1.17 kB
+dist/client/assets/poimandres-DUFjrgxT.js                               2.69 kB │ gzip:   0.85 kB
+dist/client/assets/one-dark-pro-08PdtLzi.js                             2.74 kB │ gzip:   0.96 kB
+dist/client/assets/nord-u7hMircQ.js                                     2.75 kB │ gzip:   0.88 kB
+dist/client/assets/rose-pine-BSqRqUae.js                                2.78 kB │ gzip:   0.85 kB
+dist/client/assets/rose-pine-moon-CAU7u1h4.js                           2.78 kB │ gzip:   0.85 kB
+dist/client/assets/rose-pine-dawn-U6TBE82u.js                           2.79 kB │ gzip:   0.84 kB
+dist/client/assets/openscad-BUDT5pXO.js                                 2.81 kB │ gzip:   1.00 kB
+dist/client/assets/log-BNLmms1o.js                                      2.84 kB │ gzip:   0.89 kB
+dist/client/assets/json-42mipy3Q.js                                     2.89 kB │ gzip:   0.82 kB
+dist/client/assets/cairo-DLTphjLi.js                                    2.93 kB │ gzip:   0.80 kB
+dist/client/assets/berry-DKpUyyne.js                                    2.99 kB │ gzip:   0.80 kB
+dist/client/assets/jsonl-CmCQp5Yx.js                                    3.00 kB │ gzip:   0.78 kB
+dist/client/assets/plastic-B8mE6BxX.js                                  3.01 kB │ gzip:   0.89 kB
+dist/client/assets/ayu-dark-CwczpL8O.js                                 3.02 kB │ gzip:   0.95 kB
+dist/client/assets/ayu-light-DSh22xiD.js                                3.02 kB │ gzip:   0.94 kB
+dist/client/assets/ayu-mirage-JE6hAyHG.js                               3.02 kB │ gzip:   0.95 kB
+dist/client/assets/jsonc-CYpm1nAK.js                                    3.10 kB │ gzip:   0.78 kB
+dist/client/assets/logo-Cluzi2Zq.js                                     3.12 kB │ gzip:   1.46 kB
+dist/client/assets/gruvbox-dark-hard-QTgQQZn-.js                        3.12 kB │ gzip:   0.98 kB
+dist/client/assets/gruvbox-dark-soft-XCkqeBhR.js                        3.12 kB │ gzip:   0.98 kB
+dist/client/assets/gruvbox-dark-medium-9d5YdCTx.js                      3.12 kB │ gzip:   0.97 kB
+dist/client/assets/gruvbox-light-hard--5-nXqNp.js                       3.12 kB │ gzip:   0.98 kB
+dist/client/assets/gruvbox-light-soft-CIJpzjAO.js                       3.12 kB │ gzip:   0.99 kB
+dist/client/assets/gruvbox-light-medium-COA1PZW2.js                     3.12 kB │ gzip:   0.98 kB
+dist/client/assets/createLucideIcon-CTMyR_01.js                         3.13 kB │ gzip:   1.50 kB
+dist/client/assets/kanagawa-wave-D-tTv4k2.js                            3.13 kB │ gzip:   0.98 kB
+dist/client/assets/kanagawa-dragon-DhTFvBMT.js                          3.14 kB │ gzip:   0.99 kB
+dist/client/assets/kanagawa-lotus--m8sdOxn.js                           3.14 kB │ gzip:   0.97 kB
+dist/client/assets/github-dark-BL6HSl_n.js                              3.21 kB │ gzip:   1.02 kB
+dist/client/assets/github-light-mYhEBkPo.js                             3.21 kB │ gzip:   1.02 kB
+dist/client/assets/factories._factory.settings-CGyCzY7N.js              3.22 kB │ gzip:   1.29 kB
+dist/client/assets/po-BiJDBrnU.js                                       3.23 kB │ gzip:   0.90 kB
+dist/client/assets/json5-BR5RXkoi.js                                    3.24 kB │ gzip:   0.82 kB
+dist/client/assets/mipsasm-BMqwQI7S.js                                  3.25 kB │ gzip:   1.17 kB
+dist/client/assets/github-dark-dimmed-Mc0P9idi.js                       3.26 kB │ gzip:   1.02 kB
+dist/client/assets/one-light-DgvUEtgI.js                                3.26 kB │ gzip:   0.98 kB
+dist/client/assets/github-light-default-DVlCqP3X.js                     3.26 kB │ gzip:   1.00 kB
+dist/client/assets/github-dark-high-contrast-IMKX2AVF.js                3.26 kB │ gzip:   1.02 kB
+dist/client/assets/github-light-high-contrast-Dj6zTyWR.js               3.26 kB │ gzip:   1.01 kB
+dist/client/assets/tasl-DMoTqEGO.js                                     3.28 kB │ gzip:   0.84 kB
+dist/client/assets/rbs-C0MpOrj4.js                                      3.30 kB │ gzip:   0.72 kB
+dist/client/assets/aurora-x-rMvKqtYI.js                                 3.32 kB │ gzip:   0.95 kB
+dist/client/assets/genie-CV2tkWYe.js                                    3.34 kB │ gzip:   1.20 kB
+dist/client/assets/rel-BtDbiS_P.js                                      3.36 kB │ gzip:   1.10 kB
+dist/client/assets/dracula-Cf1PG3MT.js                                  3.36 kB │ gzip:   1.01 kB
+dist/client/assets/vala-zf12oZj6.js                                     3.36 kB │ gzip:   1.18 kB
+dist/client/assets/night-owl-light-RoU30LE0.js                          3.37 kB │ gzip:   0.97 kB
+dist/client/assets/night-owl-Bdcs0PMi.js                                3.39 kB │ gzip:   1.05 kB
+dist/client/assets/splunk-BC2Px7Mm.js                                   3.42 kB │ gzip:   1.51 kB
+dist/client/assets/access-NAT40IR5.js                                   3.44 kB │ gzip:   1.50 kB
+dist/client/assets/hurl-jiJ4Cyz5.js                                     3.50 kB │ gzip:   1.09 kB
+dist/client/assets/dark-plus-CHgc6GYj.js                                3.54 kB │ gzip:   1.10 kB
+dist/client/assets/pointer-C2W-Ts9u.js                                  3.54 kB │ gzip:   1.46 kB
+dist/client/assets/red-BJvdDEUx.js                                      3.57 kB │ gzip:   1.11 kB
+dist/client/assets/monokai-DkggTbGy.js                                  3.57 kB │ gzip:   1.06 kB
+dist/client/assets/light-plus-CUjWrTSi.js                               3.59 kB │ gzip:   1.09 kB
+dist/client/assets/fluent-C03EYrpw.js                                   3.60 kB │ gzip:   0.89 kB
+dist/client/assets/ssh-config-BgfXC-Er.js                               3.61 kB │ gzip:   1.59 kB
+dist/client/assets/jsonnet-CJTPZ8u_.js                                  3.61 kB │ gzip:   1.03 kB
+dist/client/assets/kdl-CsD5j6eV.js                                      3.62 kB │ gzip:   1.03 kB
+dist/client/assets/narrat-_X_XdTYD.js                                   3.66 kB │ gzip:   1.09 kB
+dist/client/assets/turtle-ByJddavk.js                                   3.69 kB │ gzip:   0.96 kB
+dist/client/assets/glsl-DBf8kQxW.js                                     3.69 kB │ gzip:   1.46 kB
+dist/client/assets/solarized-dark-CmYmhSgI.js                           3.71 kB │ gzip:   1.12 kB
+dist/client/assets/solarized-light-CjLLwxRp.js                          3.71 kB │ gzip:   1.10 kB
+dist/client/assets/chevron-DJcJVXWu.js                                  3.78 kB │ gzip:   1.65 kB
+dist/client/assets/live-DH2og_Cv.js                                     3.78 kB │ gzip:   1.73 kB
+dist/client/assets/andromeeda-DW8vo71h.js                               3.84 kB │ gzip:   1.16 kB
+dist/client/assets/zenscript-BnlCZFoB.js                                3.90 kB │ gzip:   1.28 kB
+dist/client/assets/ron-VUp2lXgN.js                                      3.90 kB │ gzip:   0.97 kB
+dist/client/assets/gn-CAXYAgV-.js                                       4.01 kB │ gzip:   1.48 kB
+dist/client/assets/pascal-4ZHwLPI5.js                                   4.14 kB │ gzip:   1.67 kB
+dist/client/assets/factories._factory.automations-yUiD6Ub_.js           4.18 kB │ gzip:   1.37 kB
+dist/client/assets/http-ynmm9XFY.js                                     4.41 kB │ gzip:   1.06 kB
+dist/client/assets/tcl-CZd0xW_V.js                                      4.42 kB │ gzip:   1.50 kB
+dist/client/assets/tokyo-night-D4ZgDiA7.js                              4.42 kB │ gzip:   1.23 kB
+dist/client/assets/nextflow-CSgcYZcx.js                                 4.50 kB │ gzip:   1.16 kB
+dist/client/assets/rosmsg-CAekHB0j.js                                   4.51 kB │ gzip:   1.05 kB
+dist/client/assets/pierre-dark-B2jZWvHG.js                              4.59 kB │ gzip:   1.25 kB
+dist/client/assets/pierre-light-Vf__O3ev.js                             4.59 kB │ gzip:   1.25 kB
+dist/client/assets/pierre-dark-soft-DdE7dyP3.js                         4.59 kB │ gzip:   1.27 kB
+dist/client/assets/pierre-light-soft-C3QCXKvN.js                        4.60 kB │ gzip:   1.25 kB
+dist/client/assets/pierre-dark-tritanopia-CXimiT7X.js                   4.60 kB │ gzip:   1.24 kB
+dist/client/assets/pierre-light-tritanopia-CKLy6XvA.js                  4.60 kB │ gzip:   1.24 kB
+dist/client/assets/pierre-dark-protanopia-deuteranopia-CebgQdRf.js      4.61 kB │ gzip:   1.27 kB
+dist/client/assets/pierre-light-protanopia-deuteranopia-BUtWcCQC.js     4.62 kB │ gzip:   1.26 kB
+dist/client/assets/polar-C7UOKdEL.js                                    4.66 kB │ gzip:   1.12 kB
+dist/client/assets/sdbl-bTVj8UrX.js                                     4.69 kB │ gzip:   2.00 kB
+dist/client/assets/fennel-DQxkIbk2.js                                   4.76 kB │ gzip:   1.53 kB
+dist/client/assets/bibtex-Ci_nEsc7.js                                   4.78 kB │ gzip:   0.83 kB
+dist/client/assets/houston-B6x0XVpU.js                                  4.87 kB │ gzip:   1.26 kB
+dist/client/assets/lib-m_q9jTTN.js                                      5.01 kB │ gzip:   2.76 kB
+dist/client/assets/vitesse-light-BxMp8E1Y.js                            5.02 kB │ gzip:   1.26 kB
+dist/client/assets/llvm-DqHOMS-s.js                                     5.03 kB │ gzip:   2.01 kB
+dist/client/assets/vitesse-dark-CJkzwmKT.js                             5.07 kB │ gzip:   1.27 kB
+dist/client/assets/vitesse-black-CfklMpOb.js                            5.07 kB │ gzip:   1.27 kB
+dist/client/assets/wgsl-BsKzXJz4.js                                     5.13 kB │ gzip:   1.38 kB
+dist/client/assets/gdresource-xMC7jr7x.js                               5.28 kB │ gzip:   1.33 kB
+dist/client/assets/zig-CMLA9XwU.js                                      5.33 kB │ gzip:   1.55 kB
+dist/client/assets/qml-BQ_VstfA.js                                      5.33 kB │ gzip:   1.38 kB
+dist/client/assets/loader-BNR_abYV.js                                   5.34 kB │ gzip:   1.40 kB
+dist/client/assets/dax-BkyTk9wS.js                                      5.35 kB │ gzip:   2.21 kB
+dist/client/assets/bicep-CUHmPFLl.js                                    5.37 kB │ gzip:   1.14 kB
+dist/client/assets/factories._factory.workers_._name-DFv8Ccfg.js        5.39 kB │ gzip:   1.75 kB
+dist/client/assets/xml-CJx_hAt3.js                                      5.44 kB │ gzip:   1.25 kB
+dist/client/assets/awk-BWXHIvNe.js                                      5.45 kB │ gzip:   1.37 kB
+dist/client/assets/catppuccin-mocha-C_2G67cS.js                         5.47 kB │ gzip:   1.38 kB
+dist/client/assets/catppuccin-latte-BILSUICr.js                         5.47 kB │ gzip:   1.38 kB
+dist/client/assets/catppuccin-frappe-pyXErRRU.js                        5.47 kB │ gzip:   1.38 kB
+dist/client/assets/catppuccin-macchiato-Ck60ZZQE.js                     5.47 kB │ gzip:   1.39 kB
+dist/client/assets/factories._factory.stakes-BlPZp9Fg.js                5.60 kB │ gzip:   1.77 kB
+dist/client/assets/jinja-B2nuVHF1.js                                    5.62 kB │ gzip:   1.36 kB
+dist/client/assets/lean-CewbzKMR.js                                     5.77 kB │ gzip:   1.91 kB
+dist/client/assets/powerquery-DNMTfnFr.js                               5.89 kB │ gzip:   1.51 kB
+dist/client/assets/shaderlab-TOUzSsQk.js                                5.91 kB │ gzip:   2.08 kB
+dist/client/assets/cypher-ClKdZ_lG.js                                   5.94 kB │ gzip:   1.71 kB
+dist/client/assets/coq-CGaSfhwR.js                                      6.04 kB │ gzip:   1.95 kB
+dist/client/assets/roving-focus-TPvh4cfi.js                             6.06 kB │ gzip:   2.56 kB
+dist/client/assets/vb-DOwzaHZ0.js                                       6.06 kB │ gzip:   2.32 kB
+dist/client/assets/moonbit-D9W784E_.js                                  6.07 kB │ gzip:   1.70 kB
+dist/client/assets/min-dark-BSWPekZh.js                                 6.28 kB │ gzip:   1.70 kB
+dist/client/assets/gdshader-CBce3t8t.js                                 6.31 kB │ gzip:   1.72 kB
+dist/client/assets/ara-4CJ0cIlV.js                                      6.35 kB │ gzip:   1.80 kB
+dist/client/assets/verilog-B2gwz-sJ.js                                  6.40 kB │ gzip:   1.92 kB
+dist/client/assets/clojure-DqKBuwfJ.js                                  6.40 kB │ gzip:   1.41 kB
+dist/client/assets/postcss-BXeXVLqQ.js                                  6.41 kB │ gzip:   1.90 kB
+dist/client/assets/toml-CcmNWLt0.js                                     6.41 kB │ gzip:   1.28 kB
+dist/client/assets/action-8z35pq5L.js                                   6.50 kB │ gzip:   2.72 kB
+dist/client/assets/proto-DB4EqR-F.js                                    6.54 kB │ gzip:   1.41 kB
+dist/client/assets/engine-oniguruma-BO8SA_1o.js                         6.58 kB │ gzip:   2.53 kB
+dist/client/assets/chapel-C_yIxKK6.js                                   6.62 kB │ gzip:   1.85 kB
+dist/client/assets/red-CYlAq2b0.js                                      6.73 kB │ gzip:   1.70 kB
+dist/client/assets/talonscript-CohzipZa.js                              6.75 kB │ gzip:   1.48 kB
+dist/client/assets/r-C0eHyz6n.js                                        6.80 kB │ gzip:   1.89 kB
+dist/client/assets/riscv-Ckw8ddFX.js                                    6.90 kB │ gzip:   1.97 kB
+dist/client/assets/soy-DBgMV_3R.js                                      6.92 kB │ gzip:   1.62 kB
+dist/client/assets/solarized-light-DFPxpIYQ.js                          6.93 kB │ gzip:   1.79 kB
+dist/client/assets/min-light-DDpmG2fV.js                                6.96 kB │ gzip:   1.88 kB
+dist/client/assets/scheme-DQCgrYNe.js                                   7.16 kB │ gzip:   2.04 kB
+dist/client/assets/hlsl-Cvrh5tZx.js                                     7.25 kB │ gzip:   2.18 kB
+dist/client/assets/solarized-dark-b97czJOk.js                           7.39 kB │ gzip:   1.89 kB
+dist/client/assets/qss-Fe1Jh2GI.js                                      7.46 kB │ gzip:   2.57 kB
+dist/client/assets/prisma-DMgNhnYS.js                                   7.73 kB │ gzip:   1.48 kB
+dist/client/assets/systemd-BxMlprV5.js                                  7.86 kB │ gzip:   2.54 kB
+dist/client/assets/useQuery-DEi34_Q9.js                                 8.02 kB │ gzip:   2.95 kB
+dist/client/assets/regexp-CCN76yWg.js                                   8.05 kB │ gzip:   1.47 kB
+dist/client/assets/jsx-runtime-C3cWAN_r.js                              8.24 kB │ gzip:   3.11 kB
+dist/client/assets/monokai-BscAjiQZ.js                                  8.24 kB │ gzip:   1.97 kB
+dist/client/assets/haml-MvCfcv0X.js                                     8.33 kB │ gzip:   1.86 kB
+dist/client/assets/vue-html-BBM4UO8W.js                                 8.47 kB │ gzip:   1.68 kB
+dist/client/assets/plsql-DGHpHOYJ.js                                    8.50 kB │ gzip:   2.99 kB
+dist/client/assets/dart-CHZY9Xhz.js                                     8.60 kB │ gzip:   1.99 kB
+dist/client/assets/horizon-CE9ld1lL.js                                  8.77 kB │ gzip:   1.94 kB
+dist/client/assets/kotlin-DhhofPvG.js                                   8.77 kB │ gzip:   2.12 kB
+dist/client/assets/horizon-bright-DSNQnXHK.js                           8.78 kB │ gzip:   1.96 kB
+dist/client/assets/make-Dixweg8N.js                                     8.95 kB │ gzip:   1.76 kB
+dist/client/assets/andromeeda-vGVdxbeo.js                               9.01 kB │ gzip:   2.35 kB
+dist/client/assets/sas-DC4F9y1U.js                                      9.06 kB │ gzip:   3.82 kB
+dist/client/assets/dark-plus-Cs2F2srj.js                                9.09 kB │ gzip:   2.10 kB
+dist/client/assets/slack-dark-DnToyrRv.js                               9.11 kB │ gzip:   1.96 kB
+dist/client/assets/smithy-Dgaz7aur.js                                   9.12 kB │ gzip:   1.51 kB
+dist/client/assets/sass-DXrisJhu.js                                     9.28 kB │ gzip:   2.48 kB
+dist/client/assets/plastic-DQwYfKfQ.js                                  9.29 kB │ gzip:   1.96 kB
+dist/client/assets/slack-ochin-B2OO5cIa.js                              9.42 kB │ gzip:   2.08 kB
+dist/client/assets/pierre-dark-vibrant-DzBsxHvQ.js                      9.57 kB │ gzip:   1.61 kB
+dist/client/assets/pierre-light-vibrant-DDuTEIhH.js                     9.57 kB │ gzip:   1.59 kB
+dist/client/assets/jison-CZsiyrSO.js                                    9.69 kB │ gzip:   1.87 kB
+dist/client/assets/tex-Bmmg45Le.js                                      9.73 kB │ gzip:   3.10 kB
+dist/client/assets/themes-ByGZ6hm9.js                                   9.80 kB │ gzip:   2.97 kB
+dist/client/assets/cmake-Bj61d0ZC.js                                    9.84 kB │ gzip:   3.37 kB
+dist/client/assets/light-plus-DVQuIRkW.js                               9.93 kB │ gzip:   2.27 kB
+dist/client/assets/hcl-Dh228itO.js                                     10.04 kB │ gzip:   1.93 kB
+dist/client/assets/rst-CFIvEOFm.js                                     10.30 kB │ gzip:   2.24 kB
+dist/client/assets/pkl-ot-7Btpt.js                                     10.36 kB │ gzip:   1.37 kB
+dist/client/assets/dream-maker-DW3nJb8Q.js                             10.46 kB │ gzip:   2.25 kB
+dist/client/assets/raku-B3gFvitq.js                                    10.46 kB │ gzip:   2.94 kB
+dist/client/assets/nextflow-groovy-D7IRt6Pp.js                         10.52 kB │ gzip:   2.16 kB
+dist/client/assets/yaml-BY1dOrT3.js                                    10.57 kB │ gzip:   2.32 kB
+dist/client/assets/synthwave-84-wQeDKbzQ.js                            10.78 kB │ gzip:   2.15 kB
+dist/client/assets/just-D4SaWSq3.js                                    10.84 kB │ gzip:   2.61 kB
+dist/client/assets/elm-x2IF6yQx.js                                     10.94 kB │ gzip:   2.09 kB
+dist/client/assets/github-light-EUqPIrTm.js                            11.18 kB │ gzip:   2.49 kB
+dist/client/assets/prolog-iXnhIJG7.js                                  11.34 kB │ gzip:   3.84 kB
+dist/client/assets/terraform-DswuEJGm.js                               11.38 kB │ gzip:   2.51 kB
+dist/client/assets/github-dark-C-LZuMrd.js                             11.40 kB │ gzip:   2.53 kB
+dist/client/assets/puppet-CDv2pdJW.js                                  11.43 kB │ gzip:   2.10 kB
+dist/client/assets/laserwave-C_8bwKvT.js                               11.49 kB │ gzip:   2.57 kB
+dist/client/assets/phases-Be9xJNex.js                                  11.54 kB │ gzip:   4.37 kB
+dist/client/assets/factories._factory.threads_._threadId-BLbzAbYg.js   11.92 kB │ gzip:   4.07 kB
+dist/client/assets/gherkin-DExj1W_8.js                                 11.93 kB │ gzip:   5.04 kB
+dist/client/assets/wasm-ByWQv1Qj.js                                    12.00 kB │ gzip:   2.17 kB
+dist/client/assets/hjson-CxZEssPk.js                                   12.04 kB │ gzip:   1.64 kB
+dist/client/assets/surrealql-h0PQCFLw.js                               12.06 kB │ gzip:   3.30 kB
+dist/client/assets/apache-U0d_L8uA.js                                  12.44 kB │ gzip:   3.71 kB
+dist/client/assets/handlebars-DZi9CvTQ.js                              12.48 kB │ gzip:   2.43 kB
+dist/client/assets/shiki-Dm3zbG0T.js                                   12.55 kB │ gzip:   4.87 kB
+dist/client/assets/vesper-DdrHHSXu.js                                  12.73 kB │ gzip:   1.99 kB
+dist/client/assets/beancount-C2IN4Vk8.js                               12.84 kB │ gzip:   2.21 kB
+dist/client/assets/bat-qdxAdBWQ.js                                     12.88 kB │ gzip:   3.23 kB
+dist/client/assets/factories-VoMcNloO.js                               13.01 kB │ gzip:   5.35 kB
+dist/client/assets/fish-BJitypiv.js                                    13.03 kB │ gzip:   1.73 kB
+dist/client/assets/nsis-CjNLYCLg.js                                    13.11 kB │ gzip:   4.06 kB
+dist/client/assets/v-DBj4K9d_.js                                       13.32 kB │ gzip:   2.75 kB
+dist/client/assets/vitesse-light-VbXTXTou.js                           13.61 kB │ gzip:   3.03 kB
+dist/client/assets/aurora-x-CDeNXAV0.js                                13.65 kB │ gzip:   2.28 kB
+dist/client/assets/vitesse-black-fwtXNY1n.js                           13.67 kB │ gzip:   3.05 kB
+dist/client/assets/vitesse-dark-BZCL-v6S.js                            13.75 kB │ gzip:   3.06 kB
+dist/client/assets/pug-CueMe1Oe.js                                     13.84 kB │ gzip:   2.58 kB
+dist/client/assets/synthwave-84-nFMaYfgc.js                            14.03 kB │ gzip:   2.85 kB
+dist/client/assets/smalltalk-BHpQb5nM.js                               14.11 kB │ gzip:   2.14 kB
+dist/client/assets/github-light-default-BXViO-2h.js                    14.15 kB │ gzip:   3.02 kB
+dist/client/assets/github-light-high-contrast-B68TUdTA.js              14.27 kB │ gzip:   3.00 kB
+dist/client/assets/clarity-CtfBBspg.js                                 14.35 kB │ gzip:   2.50 kB
+dist/client/assets/github-dark-dimmed-Bx1FflLF.js                      14.43 kB │ gzip:   3.11 kB
+dist/client/assets/github-dark-default-DXG-b-1a.js                     14.43 kB │ gzip:   3.12 kB
+dist/client/assets/github-dark-high-contrast-B_tTalzw.js               14.59 kB │ gzip:   3.07 kB
+dist/client/assets/gnuplot-7GGW24-e.js                                 14.77 kB │ gzip:   3.27 kB
+dist/client/assets/rust-DpiIf5JO.js                                    15.16 kB │ gzip:   2.72 kB
+dist/client/assets/kusto-C7mF5XQf.js                                   15.16 kB │ gzip:   3.92 kB
+dist/client/assets/nix-IvuFDN5E.js                                     15.50 kB │ gzip:   2.47 kB
+dist/client/assets/actionscript-3-Cs6JJXT5.js                          15.53 kB │ gzip:   2.70 kB
+dist/client/assets/lua-CxMwO_Mz.js                                     15.60 kB │ gzip:   3.19 kB
+dist/client/assets/abap-CLvhMVsD.js                                    15.84 kB │ gzip:   5.93 kB
+dist/client/assets/matlab-D7qyCx1q.js                                  16.07 kB │ gzip:   3.06 kB
+dist/client/assets/cue-CE9AQfxI.js                                     16.19 kB │ gzip:   2.04 kB
+dist/client/assets/elixir-BQwyj_cP.js                                  16.26 kB │ gzip:   2.76 kB
+dist/client/assets/luau-VGWVLoqX.js                                    16.29 kB │ gzip:   3.56 kB
+dist/client/assets/solidity-Bj7E1mRn.js                                16.40 kB │ gzip:   3.14 kB
+dist/client/assets/odin-B1RWQWA5.js                                    16.50 kB │ gzip:   2.92 kB
+dist/client/assets/textarea-D7AqkZAH.js                                16.50 kB │ gzip:   6.02 kB
+dist/client/assets/ts-tags-BJYJ_DXd.js                                 16.54 kB │ gzip:   2.05 kB
+dist/client/assets/kanagawa-wave-BML5mF2J.js                           17.11 kB │ gzip:   2.90 kB
+dist/client/assets/kanagawa-lotus-BmuOG9ZW.js                          17.11 kB │ gzip:   2.91 kB
+dist/client/assets/kanagawa-dragon-Bozd7klA.js                         17.12 kB │ gzip:   2.92 kB
+dist/client/assets/move-BYnGhZoM.js                                    17.65 kB │ gzip:   3.06 kB
+dist/client/assets/graphql-DTnqPoeZ.js                                 18.08 kB │ gzip:   2.54 kB
+dist/client/assets/liquid-DZ2yKB_9.js                                  18.10 kB │ gzip:   3.14 kB
+dist/client/assets/svelte-BjJxriRn.js                                  18.25 kB │ gzip:   3.15 kB
+dist/client/assets/material-theme-Bm3Qr25_.js                          18.61 kB │ gzip:   3.10 kB
+dist/client/assets/material-theme-darker-2IIEA8gg.js                   18.62 kB │ gzip:   3.10 kB
+dist/client/assets/material-theme-ocean-CHQ94UKr.js                    18.62 kB │ gzip:   3.12 kB
+dist/client/assets/material-theme-lighter-uhdI0v04.js                  18.63 kB │ gzip:   3.10 kB
+dist/client/assets/material-theme-palenight-B5W6OYN7.js                18.63 kB │ gzip:   3.11 kB
+dist/client/assets/lib-DMtK1EFU.js                                     19.05 kB │ gzip:   6.55 kB
+dist/client/assets/gdscript-DYvRD3hg.js                                19.08 kB │ gzip:   3.76 kB
+dist/client/assets/groovy-CacY0gHj.js                                  19.17 kB │ gzip:   3.59 kB
+dist/client/assets/ayu-dark-DluEY0Gj.js                                20.07 kB │ gzip:   3.93 kB
+dist/client/assets/ayu-mirage-Bqwy1Gya.js                              20.08 kB │ gzip:   3.91 kB
+dist/client/assets/glimmer-js-D6M3MOmY.js                              20.08 kB │ gzip:   2.94 kB
+dist/client/assets/glimmer-ts-DfokzFjG.js                              20.08 kB │ gzip:   2.93 kB
+dist/client/assets/mdc-Bc7j-rRZ.js                                     20.08 kB │ gzip:   6.80 kB
+dist/client/assets/powershell-QtSnmXcu.js                              20.14 kB │ gzip:   4.05 kB
+dist/client/assets/ayu-light-C3h-C4tm.js                               20.14 kB │ gzip:   3.89 kB
+dist/client/assets/viml-DvXPmvsu.js                                    20.35 kB │ gzip:   6.73 kB
+dist/client/assets/snazzy-light-4G7pJPwS.js                            20.77 kB │ gzip:   3.80 kB
+dist/client/assets/dracula-BHWKrbxM.js                                 21.06 kB │ gzip:   3.99 kB
+dist/client/assets/dracula-soft-5eyTD99u.js                            21.07 kB │ gzip:   4.02 kB
+dist/client/assets/wit-DdvCle-K.js                                     21.46 kB │ gzip:   2.87 kB
+dist/client/assets/rose-pine-aMsaMD1D.js                               21.73 kB │ gzip:   3.88 kB
+dist/client/assets/rose-pine-moon-DO-qXg-I.js                          21.74 kB │ gzip:   3.89 kB
+dist/client/assets/rose-pine-dawn-8PwUyIlP.js                          21.74 kB │ gzip:   3.89 kB
+dist/client/assets/nushell--0fT3PI1.js                                 21.76 kB │ gzip:   5.44 kB
+dist/client/assets/nim-Bzsd8mjy.js                                     22.45 kB │ gzip:   3.15 kB
+dist/client/assets/common-lisp-Cv5bFMCO.js                             22.57 kB │ gzip:   6.07 kB
+dist/client/assets/gruvbox-dark-hard-C820rvS2.js                       22.63 kB │ gzip:   4.15 kB
+dist/client/assets/gruvbox-dark-soft-MrdJrrXF.js                       22.63 kB │ gzip:   4.15 kB
+dist/client/assets/gruvbox-light-hard-BC_s9l72.js                      22.63 kB │ gzip:   4.16 kB
+dist/client/assets/gruvbox-light-soft-BSMLrYjP.js                      22.63 kB │ gzip:   4.16 kB
+dist/client/assets/gruvbox-dark-medium-BPjhmG05.js                     22.63 kB │ gzip:   4.15 kB
+dist/client/assets/gruvbox-light-medium-BAWPOn9u.js                    22.63 kB │ gzip:   4.16 kB
+dist/client/assets/cadence-CQ2zXKGN.js                                 23.66 kB │ gzip:   3.65 kB
+dist/client/assets/sql-BJYzzGx2.js                                     23.73 kB │ gzip:   7.57 kB
+dist/client/assets/astro-BngVf-Vk.js                                   24.02 kB │ gzip:   7.60 kB
+dist/client/assets/apl-B2CApK1w.js                                     24.02 kB │ gzip:   4.16 kB
+dist/client/assets/templ-B8KaQl_2.js                                   24.06 kB │ gzip:   5.41 kB
+dist/client/assets/angular-html-DbefOYVd.js                            24.24 kB │ gzip:   3.99 kB
+dist/client/assets/vhdl-BroJfC0k.js                                    24.25 kB │ gzip:   3.86 kB
+dist/client/assets/purescript-9MfHhQsQ.js                              24.67 kB │ gzip:   3.24 kB
+dist/client/assets/twig-Bf7V1wC8.js                                    24.85 kB │ gzip:   4.01 kB
+dist/client/assets/vue-BeSZAYMy.js                                     24.96 kB │ gzip:   3.03 kB
+dist/client/assets/one-light-D7Lr4KcI.js                               25.29 kB │ gzip:   3.63 kB
+dist/client/assets/fsharp-D13ZGOAj.js                                  25.30 kB │ gzip:   4.12 kB
+dist/client/assets/marko-r9UJPNdX.js                                   25.73 kB │ gzip:   3.66 kB
+dist/client/assets/night-owl-light-eJ-hLW7d.js                         25.89 kB │ gzip:   4.23 kB
+dist/client/assets/c3-D0apG41V.js                                      26.37 kB │ gzip:   3.97 kB
+dist/client/assets/system-verilog-Dh5ihWbf.js                          26.54 kB │ gzip:   4.85 kB
+dist/client/assets/nord-Cb4Vim4T.js                                    26.72 kB │ gzip:   4.35 kB
+dist/client/assets/use-primitive-BO54U9Si.js                           26.74 kB │ gzip:  10.84 kB
+dist/client/assets/codeql-oeQT6MSM.js                                  26.87 kB │ gzip:   3.79 kB
+dist/client/assets/typespec-BGhR2SqG.js                                26.99 kB │ gzip:   2.75 kB
+dist/client/assets/scss-CNJYx4G4.js                                    27.26 kB │ gzip:   4.23 kB
+dist/client/assets/java-DmZF03nx.js                                    27.28 kB │ gzip:   4.31 kB
+dist/client/assets/coffee-DCXaW2x4.js                                  27.42 kB │ gzip:   6.35 kB
+dist/client/assets/razor-DKbaSFqp.js                                   27.45 kB │ gzip:   3.54 kB
+dist/client/assets/scala-BiFt_7mu.js                                   28.88 kB │ gzip:   3.93 kB
+dist/client/assets/night-owl-DhmEMT88.js                               28.91 kB │ gzip:   5.14 kB
+dist/client/assets/crystal-HDtM80sC.js                                 29.41 kB │ gzip:   4.44 kB
+dist/client/assets/applescript-CCn79oCD.js                             29.56 kB │ gzip:   5.94 kB
+dist/client/assets/factories._factory.definition-DBSeZP8J.js           30.20 kB │ gzip:  10.68 kB
+dist/client/assets/pierre-dark-CpLgRqie.js                             30.54 kB │ gzip:   4.74 kB
+dist/client/assets/pierre-light-CoaEpmwp.js                            30.54 kB │ gzip:   4.73 kB
+dist/client/assets/pierre-dark-soft-kZQmAZld.js                        30.55 kB │ gzip:   4.77 kB
+dist/client/assets/pierre-light-soft-lWLdNTOI.js                       30.55 kB │ gzip:   4.73 kB
+dist/client/assets/pierre-dark-tritanopia-CpjhbsIL.js                  30.56 kB │ gzip:   4.68 kB
+dist/client/assets/pierre-light-tritanopia-CEbqgOJL.js                 30.57 kB │ gzip:   4.69 kB
+dist/client/assets/pierre-dark-protanopia-deuteranopia-B35FxJx-.js     30.59 kB │ gzip:   4.76 kB
+dist/client/assets/pierre-light-protanopia-deuteranopia-0fSaH845.js    30.59 kB │ gzip:   4.72 kB
+dist/client/assets/stylus-B6D30XZt.js                                  31.06 kB │ gzip:   8.01 kB
+dist/client/assets/julia-BqNVScfB.js                                   31.22 kB │ gzip:   4.34 kB
+dist/client/assets/ahk-DwADkxyd.js                                     31.44 kB │ gzip:   7.83 kB
+dist/client/assets/_app-CHqdCeJm.js                                    33.42 kB │ gzip:  12.19 kB
+dist/client/assets/poimandres-DRFjx7u4.js                              33.49 kB │ gzip:   5.49 kB
+dist/client/assets/bsl-_VjlB9mv.js                                     33.94 kB │ gzip:   8.35 kB
+dist/client/assets/nginx-BiHSRcGz.js                                   35.35 kB │ gzip:   4.45 kB
+dist/client/assets/houston-CsvMBhTu.js                                 35.41 kB │ gzip:   5.76 kB
+dist/client/assets/tokyo-night-oM2G3aXe.js                             35.66 kB │ gzip:   6.22 kB
+dist/client/assets/haxe-C8oCnwJJ.js                                    35.94 kB │ gzip:   6.00 kB
+dist/client/assets/org-D0z5J7r3.js                                     36.26 kB │ gzip:   3.68 kB
+dist/client/assets/sheet-presentation-aY1P4Fdz.js                      36.45 kB │ gzip:  13.28 kB
+dist/client/assets/one-dark-pro-C6YyR8OD.js                            37.05 kB │ gzip:   6.10 kB
+dist/client/assets/erlang-Cphh6RMH.js                                  37.47 kB │ gzip:   4.36 kB
+dist/client/assets/bird2-CYIUgYqB.js                                   38.67 kB │ gzip:   8.49 kB
+dist/client/assets/cobol-DJ9emjzS.js                                   39.07 kB │ gzip:  10.88 kB
+dist/client/assets/asm-Cmm7eHzH.js                                     40.71 kB │ gzip:   8.16 kB
+dist/client/assets/haskell-D8IpX4py.js                                 41.48 kB │ gzip:   6.41 kB
+dist/client/assets/shellscript-DG0er0mb.js                             41.54 kB │ gzip:   6.13 kB
+dist/client/assets/perl-DSZpjAyA.js                                    43.14 kB │ gzip:   4.64 kB
+dist/client/assets/d-qD-0Kul2.js                                       43.78 kB │ gzip:   8.43 kB
+dist/client/assets/pierre-dark-vibrant-CpQYzh95.js                     44.75 kB │ gzip:   5.28 kB
+dist/client/assets/pierre-light-vibrant-D80Fkn33.js                    44.76 kB │ gzip:   5.27 kB
+dist/client/assets/ahk2-_6rzW9BS.js                                    45.05 kB │ gzip:   9.87 kB
+dist/client/assets/ruby-SpTrDNEO.js                                    46.63 kB │ gzip:   5.70 kB
+dist/client/assets/go-rLFTqkRN.js                                      46.81 kB │ gzip:   5.14 kB
+dist/client/assets/apex-KFGFyKwG.js                                    47.88 kB │ gzip:   6.85 kB
+dist/client/assets/ada-X3Y2mlq2.js                                     48.07 kB │ gzip:   5.96 kB
+dist/client/assets/imba-DsUTQ-LC.js                                    49.92 kB │ gzip:   9.47 kB
+dist/client/assets/catppuccin-mocha-DjuaAJKi.js                        50.84 kB │ gzip:   8.47 kB
+dist/client/assets/catppuccin-latte-CtsyrtPq.js                        50.84 kB │ gzip:   8.48 kB
+dist/client/assets/catppuccin-frappe-C9Q5zVZY.js                       50.85 kB │ gzip:   8.48 kB
+dist/client/assets/catppuccin-macchiato-R8nAf1vR.js                    50.85 kB │ gzip:   8.48 kB
+dist/client/assets/popup-DkxneLuj.js                                   53.11 kB │ gzip:  20.07 kB
+dist/client/assets/css-28T6ABEL.js                                     53.43 kB │ gzip:  12.53 kB
+dist/client/assets/everforest-dark-sB-x3p7T.js                         53.74 kB │ gzip:   8.37 kB
+dist/client/assets/everforest-light-Df2xbC6M.js                        53.74 kB │ gzip:   8.36 kB
+dist/client/assets/mermaid-BxpfTIzt.js                                 54.80 kB │ gzip:   4.79 kB
+dist/client/assets/wikitext-ClFFjSW2.js                                55.87 kB │ gzip:   4.81 kB
+dist/client/assets/stata-CANxZdMU.js                                   56.99 kB │ gzip:  12.40 kB
+dist/client/assets/html-xg5kwvwR.js                                    57.32 kB │ gzip:  11.78 kB
+dist/client/assets/ballerina-B7ZEbQpA.js                               58.68 kB │ gzip:   8.10 kB
+dist/client/assets/markdown-BYOwaDjH.js                                59.32 kB │ gzip:   5.66 kB
+dist/client/assets/runs-BLDrELQI.js                                    61.34 kB │ gzip:  17.24 kB
+dist/client/assets/ocaml-O90oeIOV.js                                   62.44 kB │ gzip:   5.04 kB
+dist/client/assets/link-C1kPKvz4.js                                    63.49 kB │ gzip:  22.79 kB
+dist/client/assets/mojo-fg40_ntQ.js                                    69.51 kB │ gzip:   9.20 kB
+dist/client/assets/python-gzcpVVnB.js                                  69.94 kB │ gzip:   9.09 kB
+dist/client/assets/c-NZxYjD9R.js                                       72.17 kB │ gzip:  10.55 kB
+dist/client/assets/latex-CdMZza0I.js                                   73.24 kB │ gzip:   6.78 kB
+dist/client/assets/vyper-CgoNMtux.js                                   74.64 kB │ gzip:  10.69 kB
+dist/client/assets/hack-gtYgwEcA.js                                    81.07 kB │ gzip:  26.45 kB
+dist/client/assets/swift-CyEgAFGc.js                                   87.22 kB │ gzip:  14.79 kB
+dist/client/assets/fortran-free-form-CYNrtFtB.js                       88.96 kB │ gzip:  11.18 kB
+dist/client/assets/runs_._runId-KXzpQLNK.js                            90.56 kB │ gzip:  31.40 kB
+dist/client/assets/csharp-dmMxLVLW.js                                  91.43 kB │ gzip:  10.79 kB
+dist/client/assets/racket-DcIDlBhZ.js                                  92.38 kB │ gzip:  15.07 kB
+dist/client/assets/less-DVTAwKKz.js                                    97.62 kB │ gzip:  14.84 kB
+dist/client/assets/blade-CJoxmvIk.js                                  104.97 kB │ gzip:  28.30 kB
+dist/client/assets/objective-c-D1A_Heim.js                            105.40 kB │ gzip:  23.63 kB
+dist/client/assets/php-BJRzLxXW.js                                    113.12 kB │ gzip:  28.84 kB
+dist/client/assets/asciidoc-SCjQUq34.js                               136.04 kB │ gzip:   9.45 kB
+dist/client/assets/mdx-DQZ5AkYe.js                                    136.10 kB │ gzip:  23.54 kB
+dist/client/assets/typst-DxctUuHF.js                                  163.49 kB │ gzip:  10.96 kB
+dist/client/assets/objective-cpp-BsSzOQcm.js                          171.96 kB │ gzip:  30.98 kB
+dist/client/assets/javascript-DF6j-435.js                             174.89 kB │ gzip:  16.68 kB
+dist/client/assets/tsx-r6-X8vM1.js                                    175.60 kB │ gzip:  16.68 kB
+dist/client/assets/code-Dgx2erNZ.js                                   177.57 kB │ gzip:  55.96 kB
+dist/client/assets/jsx-vimVRUsC.js                                    177.85 kB │ gzip:  16.77 kB
+dist/client/assets/typescript-Dvuj33DD.js                             181.14 kB │ gzip:  16.29 kB
+dist/client/assets/angular-ts-CvKvjrwq.js                             183.73 kB │ gzip:  16.78 kB
+dist/client/assets/vue-vine-D-Me5wQp.js                               190.05 kB │ gzip:  18.08 kB
+dist/client/assets/wasm-4KdTHw0F.js                                   211.96 kB │ gzip: 158.87 kB
+dist/client/assets/wolfram-DLL8P-h_.js                                262.38 kB │ gzip:  77.63 kB
+dist/client/assets/index-BhpemKoP.js                                  313.36 kB │ gzip:  97.96 kB
+dist/client/assets/highlights-fYBKrIqe.js                             481.25 kB │ gzip: 203.04 kB
+dist/client/assets/cpp-Y8tBED_W.js                                    785.54 kB │ gzip:  58.27 kB
+dist/client/assets/emacs-lisp-DR2vtWaj.js                             790.01 kB │ gzip: 200.31 kB
+dist/client/assets/transcript-view-C6WUkss0.js                        835.57 kB │ gzip: 235.98 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.62s
+vite v8.3.8 building ssr environment for production...
+transforming...
+✓ 118 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/server/assets/utils-K4UzeJky.js                                   0.11 kB │ gzip:  0.11 kB
+dist/server/assets/start-DCuTSEuX.js                                   0.13 kB │ gzip:  0.12 kB
+dist/server/assets/empty-plugin-adapters-Butv5p6u.js                   0.21 kB │ gzip:  0.15 kB
+dist/server/assets/chevron-Bn-viuZG.js                                 0.36 kB │ gzip:  0.25 kB
+dist/server/assets/use-now-BDFnwyc0.js                                 0.40 kB │ gzip:  0.27 kB
+dist/server/assets/not-allowed-Cc6sRwTg.js                             0.50 kB │ gzip:  0.33 kB
+dist/server/assets/paths-B3ZSdJ4H.js                                   0.56 kB │ gzip:  0.28 kB
+dist/server/assets/_-D70OfA6t.js                                       0.57 kB │ gzip:  0.38 kB
+dist/server/assets/awaiting-approval-Bf1uoXW3.js                       0.58 kB │ gzip:  0.36 kB
+dist/server/assets/run-action-cache-Cx74I-Pt.js                        0.67 kB │ gzip:  0.38 kB
+dist/server/assets/factories--lwJ9K56.js                               0.75 kB │ gzip:  0.45 kB
+dist/server/assets/signed-out-DlMhZ5NH.js                              0.76 kB │ gzip:  0.46 kB
+dist/server/assets/format-502F5GyJ.js                                  0.82 kB │ gzip:  0.45 kB
+dist/server/assets/notice-axlAHXUE.js                                  0.84 kB │ gzip:  0.41 kB
+dist/server/assets/page-header-DUF6A0zA.js                             1.42 kB │ gzip:  0.64 kB
+dist/server/assets/run-state-B1k8XcWr.js                               1.48 kB │ gzip:  0.69 kB
+dist/server/assets/code-CXo7Qsry.js                                    1.57 kB │ gzip:  0.80 kB
+dist/server/assets/factories._factory.workers-lHlxKCd_.js              2.15 kB │ gzip:  0.90 kB
+dist/server/assets/phases-B5twiBA2.js                                  2.26 kB │ gzip:  0.88 kB
+dist/server/assets/factories._factory.threads-Df9SuJoR.js              2.37 kB │ gzip:  0.96 kB
+dist/server/assets/stake-badges-BLit3Edr.js                            2.82 kB │ gzip:  1.01 kB
+dist/server/assets/factories._factory.settings-Dhv7ZyX6.js             5.07 kB │ gzip:  1.58 kB
+dist/server/assets/access-C3bz6rYW.js                                  5.20 kB │ gzip:  1.85 kB
+dist/server/assets/factories._factory.automations-8cXwDV2s.js          6.63 kB │ gzip:  1.86 kB
+dist/server/assets/_tanstack-start-manifest_v-DpVvf3cO.js              6.78 kB │ gzip:  1.46 kB
+dist/server/assets/factories._factory.definition-DnNCTG6L.js           7.17 kB │ gzip:  2.33 kB
+dist/server/assets/factories._factory.workers_._name-9dTevVND.js       8.37 kB │ gzip:  2.22 kB
+dist/server/assets/factories._factory.stakes-80R8AjnX.js               8.56 kB │ gzip:  2.30 kB
+dist/server/assets/transcript-view-CKkUI_Bc.js                         8.93 kB │ gzip:  2.84 kB
+dist/server/assets/api-BTWybrrL.js                                     9.78 kB │ gzip:  2.15 kB
+dist/server/assets/router-sRP4jE8Z.js                                 11.31 kB │ gzip:  3.00 kB
+dist/server/assets/runs-B_NsXkl-.js                                   11.35 kB │ gzip:  3.40 kB
+dist/server/assets/_app-B0aNOdN4.js                                   13.48 kB │ gzip:  4.21 kB
+dist/server/assets/factories._factory.threads_._threadId-DzDaAA7R.js  19.94 kB │ gzip:  5.58 kB
+dist/server/assets/runs_._runId-DQUG5fKm.js                           50.08 kB │ gzip: 12.71 kB
+dist/server/server.js                                                 92.54 kB │ gzip: 23.44 kB
+
+✓ built in 1.42s
+[prerender] Prerendering pages...
+[prerender] Concurrency: 36
+[prerender] Crawling: /
+[prerender] Prerendered 1 pages:
+[prerender] - /
+$ scripts/parallel.sh "bun run --cwd packages/api typecheck" "bun run --cwd apps/backend typecheck" "bun run --cwd apps/browser typecheck:built" "bun run lint:boundaries"
+===== bun run --cwd packages/api typecheck: ok in 8s =====
+$ tsc -p tsconfig.json
+===== bun run --cwd apps/backend typecheck: ok in 35s =====
+$ tsc -p tsconfig.json --noEmit
+===== bun run --cwd apps/browser typecheck:built: ok in 31s =====
+$ tsc -p tsconfig.json
+===== bun run lint:boundaries: ok in 7s =====
+$ depcruise packages
+
+✔ no dependency violations found (7 modules, 3 dependencies cruised)
+
+$ NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vitest run
+Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored. The following esbuild options were set: `{ jsx: 'automatic', jsxImportSource: '#jsx' }`
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90m/workspace/repo/apps/backend[39m
+
+[90mstderr[2m | test/blueprint-engine.test.ts
+[22m[39mthe re-attach tests: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+[90mstderr[2m | test/blueprint-engine.test.ts
+[22m[39mblueprint-engine.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/blueprint-engine.test.ts [2m([22m[2m196 tests[22m[2m | [22m[33m196 skipped[39m[2m)[22m
+[90mstderr[2m | test/engine-db.test.ts
+[22m[39mengine-db.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/engine-db.test.ts [2m([22m[2m156 tests[22m[2m | [22m[33m156 skipped[39m[2m)[22m
+2026-12-14T21:01:19.447Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:19.552Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:19.633Z INFO factory.dashboard sign-in awaiting approval: mallory
+2026-12-14T21:01:19.640Z INFO factory.dashboard sign-in awaiting approval: mallory
+2026-12-14T21:01:19.726Z WARNING factory.dashboard sign-in refused: mallory is denied
+2026-12-14T21:01:19.787Z INFO factory.dashboard sign-in: bob (member)
+2026-12-14T21:01:19.795Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:19.891Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:19.937Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:19.988Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.042Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.162Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.208Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.214Z INFO factory.dashboard sign-in awaiting approval: mallory
+2026-12-14T21:01:20.485Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.523Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.561Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.598Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.656Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.701Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.744Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.746Z WARNING factory.dashboard dashboard: step step-1 records a transcript outside its run's directory; not served
+2026-12-14T21:01:20.787Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.831Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.876Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.919Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:20.961Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.005Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.013Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.050Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.087Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.123Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.162Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.201Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.241Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.249Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.284Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.321Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:21.358Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.017Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.056Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.096Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.135Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.177Z INFO factory.dashboard sign-in: bob (member)
+2026-12-14T21:01:22.232Z INFO factory.dashboard sign-in: bob (member)
+2026-12-14T21:01:22.275Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.332Z INFO factory.dashboard sign-in awaiting approval: mallory
+2026-12-14T21:01:22.373Z INFO factory.dashboard sign-in awaiting approval: mallory
+2026-12-14T21:01:22.413Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.452Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.491Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.527Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.565Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.599Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.635Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.682Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.730Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.770Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.810Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:01:22.852Z INFO factory.dashboard sign-in: ada (owner)
+ [32m✓[39m test/dashboard.test.ts [2m([22m[2m84 tests[22m[2m)[22m[33m 3922[2mms[22m[39m
+     [33m[2m✓[22m[39m sends the browser to GitHub with the App's client id, the public callback URL and a fresh state [33m 400[2mms[22m[39m
+[90mstderr[2m | test/reattach-edge-cases.test.ts
+[22m[39mthe re-attach tests: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/reattach-edge-cases.test.ts [2m([22m[2m34 tests[22m[2m | [22m[33m34 skipped[39m[2m)[22m
+ [32m✓[39m test/adapters.test.ts [2m([22m[2m89 tests[22m[2m)[22m[32m 165[2mms[22m[39m
+[90mstderr[2m | test/automation-triggers.test.ts
+[22m[39mautomation-triggers.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/automation-triggers.test.ts [2m([22m[2m39 tests[22m[2m | [22m[33m22 skipped[39m[2m)[22m[33m 546[2mms[22m[39m
+ [32m✓[39m test/setup.test.ts [2m([22m[2m59 tests[22m[2m)[22m[33m 2160[2mms[22m[39m
+     [33m[2m✓[22m[39m a second redirect while the code is being exchanged gets 409, and the code is exchanged once [33m 329[2mms[22m[39m
+2026-12-14T21:01:29.568Z WARNING factory.sandbox delete sandbox boom: HTTP 500
+2026-12-14T21:01:29.569Z WARNING factory.sandbox delete sandbox x: TypeError
+2026-12-14T21:01:29.598Z WARNING factory.sandbox delete snapshot boom: HTTP 500
+2026-12-14T21:01:29.598Z WARNING factory.sandbox delete snapshot x: TypeError
+2026-12-14T21:01:29.638Z WARNING factory.sandbox delete snapshot boom: HTTP 500
+2026-12-14T21:01:29.638Z WARNING factory.sandbox delete snapshot x: TypeError
+ [32m✓[39m test/opensandbox.test.ts [2m([22m[2m38 tests[22m[2m)[22m[33m 1645[2mms[22m[39m
+     [33m[2m✓[22m[39m create waits past the request timeout while the server pulls the image; other requests do not [33m 412[2mms[22m[39m
+[90mstderr[2m | test/run-controls.test.ts
+[22m[39mrun-controls.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/run-controls.test.ts [2m([22m[2m36 tests[22m[2m | [22m[33m34 skipped[39m[2m)[22m[33m 403[2mms[22m[39m
+[90mstderr[2m | test/stakes.test.ts
+[22m[39mstakes.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+2026-12-14T21:01:33.414Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:01:33.506Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:33.716Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:33.906Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:34.115Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:34.315Z INFO factory.steps step run-1-s5-t1 (implement) started
+2026-12-14T21:01:34.521Z INFO factory.steps step run-1-s5-t1 succeeded
+2026-12-14T21:01:34.699Z INFO factory.steps step run-1-s5-t1 (implement) started
+2026-12-14T21:01:34.913Z INFO factory.steps step run-1-s5-t1 succeeded
+2026-12-14T21:01:35.081Z INFO factory.steps step run-1-s5-t1 (implement) started
+2026-12-14T21:01:35.294Z INFO factory.steps step run-1-s5-t1 succeeded
+2026-12-14T21:01:35.492Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:35.701Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:35.896Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:36.095Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:36.306Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:36.508Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:36.509Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:36.624Z WARNING factory.steps step run-1-s3-t1 failed: grade: result does not match its schema: grades/0: must have required property 'violation_count'; grades/0: must have required property 'cited_lines'; grades/0: must have required property 'reason'; grades/0/grade: must be equal to one of the allowed values
+2026-12-14T21:01:36.724Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:36.932Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:36.932Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:37.018Z WARNING factory.steps step run-1-s3-t1 failed: grade: result does not match its schema: grades/0: must match "else" schema; grades/0/violation_count: must be equal to constant
+2026-12-14T21:01:37.103Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:37.317Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:37.317Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:37.417Z WARNING factory.steps step run-1-s3-t1 failed: grade: result does not match its schema: grades/0/reason: must match pattern "^[^\r\n]+$"
+2026-12-14T21:01:37.513Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:37.726Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:37.727Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:37.812Z WARNING factory.steps step run-1-s3-t1 failed: grade: expected one result each for docs, no-any; got docs
+2026-12-14T21:01:37.891Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:38.104Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:38.104Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:38.195Z WARNING factory.steps step run-1-s3-t1 failed: grade: expected one result each for docs, no-any; got docs, other
+2026-12-14T21:01:38.274Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:38.471Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:38.472Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:38.559Z WARNING factory.steps step run-1-s3-t1 failed: grade: expected one result each for docs, no-any; got docs, docs, no-any
+2026-12-14T21:01:38.637Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:38.830Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:38.830Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:38.916Z WARNING factory.steps step run-1-s3-t1 failed: grade: docs: a criterion violation needs cited lines
+2026-12-14T21:01:38.989Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:39.190Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:39.190Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:39.299Z WARNING factory.steps step run-1-s3-t1 failed: grade: no result file (claude exit 0;  ; stderr: )
+2026-12-14T21:01:39.376Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:39.569Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:39.569Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:39.673Z WARNING factory.steps step run-1-s3-t1 failed: grade: no-any: the command check passed, so its grade cannot be again
+2026-12-14T21:01:39.748Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:39.934Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:39.935Z INFO factory.steps step run-1-s3-t1 (GRADE) started
+2026-12-14T21:01:40.118Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:40.326Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:40.359Z INFO factory.steps step learn-2-s2-t1 (implement) started
+2026-12-14T21:01:40.562Z INFO factory.steps step learn-2-s2-t1 succeeded
+2026-12-14T21:01:40.587Z INFO factory.steps step rev-1-early-s2-t1 (implement) started
+2026-12-14T21:01:40.780Z INFO factory.steps step rev-1-early-s2-t1 succeeded
+2026-12-14T21:01:40.780Z INFO factory.steps step rev-1-s2-t1 (implement) started
+2026-12-14T21:01:40.967Z INFO factory.steps step rev-1-s2-t1 succeeded
+2026-12-14T21:01:41.089Z INFO factory.steps step rev-2-early-s2-t1 (implement) started
+2026-12-14T21:01:41.286Z INFO factory.steps step rev-2-early-s2-t1 succeeded
+2026-12-14T21:01:41.287Z INFO factory.steps step rev-2-s2-t1 (implement) started
+2026-12-14T21:01:41.473Z INFO factory.steps step rev-2-s2-t1 succeeded
+2026-12-14T21:01:41.585Z INFO factory.steps step rev-3-early-s2-t1 (implement) started
+2026-12-14T21:01:41.789Z INFO factory.steps step rev-3-early-s2-t1 succeeded
+2026-12-14T21:01:41.790Z INFO factory.steps step rev-3-s2-t1 (implement) started
+2026-12-14T21:01:42.002Z INFO factory.steps step rev-3-s2-t1 succeeded
+2026-12-14T21:01:42.120Z INFO factory.steps step rev-4-early-s2-t1 (implement) started
+2026-12-14T21:01:42.328Z INFO factory.steps step rev-4-early-s2-t1 succeeded
+2026-12-14T21:01:42.329Z INFO factory.steps step rev-4-s2-t1 (implement) started
+2026-12-14T21:01:42.539Z INFO factory.steps step rev-4-s2-t1 succeeded
+2026-12-14T21:01:42.686Z INFO factory.steps step rev-5-early-s2-t1 (implement) started
+2026-12-14T21:01:42.910Z INFO factory.steps step rev-5-early-s2-t1 succeeded
+2026-12-14T21:01:42.910Z INFO factory.steps step rev-5-s2-t1 (implement) started
+2026-12-14T21:01:43.112Z INFO factory.steps step rev-5-s2-t1 succeeded
+2026-12-14T21:01:43.240Z INFO factory.steps step rev-6-lapse-early-s2-t1 (implement) started
+2026-12-14T21:01:43.456Z INFO factory.steps step rev-6-lapse-early-s2-t1 succeeded
+2026-12-14T21:01:43.457Z INFO factory.steps step rev-6-lapse-s2-t1 (implement) started
+2026-12-14T21:01:43.673Z INFO factory.steps step rev-6-lapse-s2-t1 succeeded
+2026-12-14T21:01:43.799Z INFO factory.steps step relearn-after-ready-s2-t1 (implement) started
+2026-12-14T21:01:44.021Z INFO factory.steps step relearn-after-ready-s2-t1 succeeded
+2026-12-14T21:01:44.120Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:44.308Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:44.328Z INFO factory.steps step hit-60-early-s2-t1 (implement) started
+2026-12-14T21:01:44.505Z INFO factory.steps step hit-60-early-s2-t1 succeeded
+2026-12-14T21:01:44.506Z INFO factory.steps step hit-60-s2-t1 (implement) started
+2026-12-14T21:01:44.688Z INFO factory.steps step hit-60-s2-t1 succeeded
+2026-12-14T21:01:44.867Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:45.051Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:45.145Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:45.337Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:45.459Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:45.681Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:45.700Z INFO factory.steps step l-lapse-1-s2-t1 (implement) started
+2026-12-14T21:01:45.906Z INFO factory.steps step l-lapse-1-s2-t1 succeeded
+2026-12-14T21:01:46.013Z INFO factory.steps step l-relearn-1-s2-t1 (implement) started
+2026-12-14T21:01:46.216Z INFO factory.steps step l-relearn-1-s2-t1 succeeded
+2026-12-14T21:01:46.236Z INFO factory.steps step l-lapse-2-s2-t1 (implement) started
+2026-12-14T21:01:46.452Z INFO factory.steps step l-lapse-2-s2-t1 succeeded
+2026-12-14T21:01:46.711Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:46.906Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:46.923Z INFO factory.steps step rev-1-s2-t1 (implement) started
+2026-12-14T21:01:47.109Z INFO factory.steps step rev-1-s2-t1 succeeded
+2026-12-14T21:01:47.218Z INFO factory.steps step rev-2-s2-t1 (implement) started
+2026-12-14T21:01:47.441Z INFO factory.steps step rev-2-s2-t1 succeeded
+2026-12-14T21:01:47.576Z INFO factory.steps step esc-docs-s2-t1 (implement) started
+2026-12-14T21:01:47.806Z INFO factory.steps step esc-docs-s2-t1 succeeded
+2026-12-14T21:01:47.920Z INFO factory.steps step after-delete-s2-t1 (implement) started
+2026-12-14T21:01:48.125Z INFO factory.steps step after-delete-s2-t1 succeeded
+2026-12-14T21:01:48.212Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:48.445Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:48.483Z INFO factory.steps step edit-learn-early-s2-t1 (implement) started
+2026-12-14T21:01:48.691Z INFO factory.steps step edit-learn-early-s2-t1 succeeded
+2026-12-14T21:01:48.692Z INFO factory.steps step edit-learn-step-1-s2-t1 (implement) started
+2026-12-14T21:01:48.898Z INFO factory.steps step edit-learn-step-1-s2-t1 succeeded
+2026-12-14T21:01:48.936Z INFO factory.steps step edit-rev-early-s2-t1 (implement) started
+2026-12-14T21:01:49.130Z INFO factory.steps step edit-rev-early-s2-t1 succeeded
+2026-12-14T21:01:49.130Z INFO factory.steps step edit-rev-due-s2-t1 (implement) started
+2026-12-14T21:01:49.334Z INFO factory.steps step edit-rev-due-s2-t1 succeeded
+2026-12-14T21:01:49.526Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:01:49.728Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:01:49.748Z INFO factory.steps step learn-1-s2-t1 (implement) started
+2026-12-14T21:01:49.950Z INFO factory.steps step learn-1-s2-t1 succeeded
+2026-12-14T21:01:49.969Z INFO factory.steps step old-good-early-s2-t1 (implement) started
+2026-12-14T21:01:50.164Z INFO factory.steps step old-good-early-s2-t1 succeeded
+2026-12-14T21:01:50.164Z INFO factory.steps step old-good-s2-t1 (implement) started
+2026-12-14T21:01:50.352Z INFO factory.steps step old-good-s2-t1 succeeded
+2026-12-14T21:01:50.460Z INFO factory.steps step old-lapse-early-s2-t1 (implement) started
+2026-12-14T21:01:50.652Z INFO factory.steps step old-lapse-early-s2-t1 succeeded
+2026-12-14T21:01:50.652Z INFO factory.steps step old-lapse-s2-t1 (implement) started
+2026-12-14T21:01:50.872Z INFO factory.steps step old-lapse-s2-t1 succeeded
+2026-12-14T21:01:51.008Z INFO factory.steps step renamed-learn-0-s2-t1 (implement) started
+2026-12-14T21:01:51.227Z INFO factory.steps step renamed-learn-0-s2-t1 succeeded
+2026-12-14T21:01:51.247Z INFO factory.steps step renamed-learn-1-s2-t1 (implement) started
+2026-12-14T21:01:51.456Z INFO factory.steps step renamed-learn-1-s2-t1 succeeded
+2026-12-14T21:01:51.477Z INFO factory.steps step new-recall-s2-t1 (implement) started
+2026-12-14T21:01:51.695Z INFO factory.steps step new-recall-s2-t1 succeeded
+ [32m✓[39m test/stakes.test.ts [2m([22m[2m54 tests[22m[2m | [22m[33m27 skipped[39m[2m)[22m[33m 20879[2mms[22m[39m
+     [33m[2m✓[22m[39m TRIAGE, PLAN and VERIFY prompts do not [33m 737[2mms[22m[39m
+     [33m[2m✓[22m[39m the grader gets the change, the redacted IMPLEMENT transcript and the rule; its grade is stored with the attachment [33m 403[2mms[22m[39m
+     [33m[2m✓[22m[39m a failing command check runs at the head commit before the grader, is Again whatever the grader answers, and its output is stored redacted [33m 412[2mms[22m[39m
+       [33m[2m✓[22m[39m a Stage the operator's reply resumed gives every coder turn of the attempt that made the head: the turns before the wait and after it, not an earlier attempt [33m 384[2mms[22m[39m
+       [33m[2m✓[22m[39m a Stage that asked and then ran again by a move that was no reply (rerun from implement by operator) leaves the abandoned turns out [33m 385[2mms[22m[39m
+       [33m[2m✓[22m[39m a Stage that asked and then ran again by a move that was no reply (resumed by operator) leaves the abandoned turns out [33m 396[2mms[22m[39m
+     [33m[2m✓[22m[39m a passing command check keeps the grader's effort grade [33m 417[2mms[22m[39m
+     [33m[2m✓[22m[39m a command check that changes the checkout affects neither the next check nor the grader [33m 411[2mms[22m[39m
+       [33m[2m✓[22m[39m a result that breaks the schema fails the step and stores no grade [33m 400[2mms[22m[39m
+       [33m[2m✓[22m[39m a passed grade with a violation fails the step and stores no grade [33m 393[2mms[22m[39m
+       [33m[2m✓[22m[39m a reason on two lines fails the step and stores no grade [33m 399[2mms[22m[39m
+       [33m[2m✓[22m[39m a missing attachment fails the step and stores no grade [33m 395[2mms[22m[39m
+       [33m[2m✓[22m[39m a stake the run does not carry fails the step and stores no grade [33m 382[2mms[22m[39m
+       [33m[2m✓[22m[39m two results for one attachment fails the step and stores no grade [33m 365[2mms[22m[39m
+       [33m[2m✓[22m[39m a criterion violation without cited lines fails the step and stores no grade [33m 357[2mms[22m[39m
+       [33m[2m✓[22m[39m no result file fails the step, even when a command check planted one [33m 384[2mms[22m[39m
+       [33m[2m✓[22m[39m a passing command check graded Again fails the step [33m 374[2mms[22m[39m
+       [33m[2m✓[22m[39m a run that left GRADE while the grader worked stores no grade [33m 337[2mms[22m[39m
+     [33m[2m✓[22m[39m a stake shows as ready_to_throw_out once its gap reaches 60 days (the default maximum), and leaves that state if it lapses [33m 4034[2mms[22m[39m
+     [33m[2m✓[22m[39m exact boundary at max_gap_days: 59 days is review, 60 days is ready_to_throw_out, and custom max_gap_days is respected [33m 1316[2mms[22m[39m
+     [33m[2m✓[22m[39m derived state distinguishes stuck, pending stuck reset on file edit, and suspended [33m 1267[2mms[22m[39m
+     [33m[2m✓[22m[39m deleting a stake file stops its scheduling and keeps its grade history [33m 1501[2mms[22m[39m
+     [33m[2m✓[22m[39m editing rule text keeps the schedule in learning and in review while delivering the updated text on future runs [33m 1318[2mms[22m[39m
+     [33m[2m✓[22m[39m renaming a stake file starts a new schedule under the new name while old history stays under the old name [33m 2379[2mms[22m[39m
+[90mstderr[2m | test/reattach.test.ts
+[22m[39mthe re-attach tests: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/reattach.test.ts [2m([22m[2m27 tests[22m[2m | [22m[33m27 skipped[39m[2m)[22m
+ [32m✓[39m test/ofs-automations.test.ts [2m([22m[2m68 tests[22m[2m)[22m[33m 1322[2mms[22m[39m
+ [32m✓[39m test/ofs-conformance.test.ts [2m([22m[2m76 tests[22m[2m)[22m[33m 1005[2mms[22m[39m
+ [32m✓[39m test/ofs-loader.test.ts [2m([22m[2m84 tests[22m[2m)[22m[33m 1199[2mms[22m[39m
+2026-12-14T21:02:00.363Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.365Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.365Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+2026-12-14T21:02:00.368Z WARNING factory.engine could not look for runs without a thread: this.db.runsWithoutThread is not a function
+2026-12-14T21:02:00.440Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.441Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.441Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+2026-12-14T21:02:00.533Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.557Z INFO factory factory second sha256:b7e213778e772e75 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.557Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.557Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+2026-12-14T21:02:00.631Z WARNING factory.engine could not look for runs without a thread: this.db.runsWithoutThread is not a function
+2026-12-14T21:02:00.631Z WARNING factory.engine could not look for runs without a thread: this.db.runsWithoutThread is not a function
+2026-12-14T21:02:00.651Z ERROR factory ANTHROPIC_API_KEY is set; the factory runs Claude only on the subscription token. Refusing to start.
+2026-12-14T21:02:00.712Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.712Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.770Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.771Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.828Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.828Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.828Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+2026-12-14T21:02:00.894Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.894Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.894Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+2026-12-14T21:02:00.894Z WARNING factory.engine could not look for runs without a thread: this.db.runsWithoutThread is not a function
+2026-12-14T21:02:00.957Z INFO factory factory factory-test sha256:0d393de0df9edfa0 for prumod/factory-test (automations: issue-assigned issue_assigned labels [factory:Prumod])
+2026-12-14T21:02:00.958Z WARNING factory repository registry off: FACTORY_DEFINITIONS_PATH is not set
+2026-12-14T21:02:00.958Z WARNING factory dashboard off: missing FACTORY_PUBLIC_URL
+ [32m✓[39m test/cli.test.ts [2m([22m[2m22 tests[22m[2m)[22m[33m 1103[2mms[22m[39m
+     [33m[2m✓[22m[39m migrates, serves the health check, recovers, then loops until stopped [33m 382[2mms[22m[39m
+ [32m✓[39m test/gitops.test.ts [2m([22m[2m36 tests[22m[2m)[22m[33m 4557[2mms[22m[39m
+     [33m[2m✓[22m[39m the push broker refuses protected paths, renames and deletes included; the remote keeps its state [33m 727[2mms[22m[39m
+     [33m[2m✓[22m[39m evidence goes to an orphan <branch>-evidence commit by the configured author; none when empty [33m 517[2mms[22m[39m
+     [33m[2m✓[22m[39m revert resets the factory/ branch to a baseline commit or the base sha and records the new head [33m 499[2mms[22m[39m
+     [33m[2m✓[22m[39m revert refuses a target commit that touches protected paths and leaves the remote branch unchanged [33m 345[2mms[22m[39m
+     [33m[2m✓[22m[39m a refused revert leaves the local factory/ branch at its old sha, not at the refused target [33m 344[2mms[22m[39m
+2026-12-14T21:02:07.519Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:07.972Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:08.507Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:09.058Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:09.537Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:09.948Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:10.328Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:10.691Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:11.092Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:11.501Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:12.014Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:12.451Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:12.892Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:13.334Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:13.761Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:02:14.184Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+ [32m✓[39m test/open-pr.test.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 8222[2mms[22m[39m
+     [33m[2m✓[22m[39m a shutdown is not held by CI: the push hold ends once the PR is recorded, while the checks are still pending [33m 595[2mms[22m[39m
+     [33m[2m✓[22m[39m the factory never merges: no request to GitHub merges the PR, whatever the run did [33m 503[2mms[22m[39m
+     [33m[2m✓[22m[39m opens the PR once, labels it, links it on the issue once and mirrors it; a repeat updates instead [33m 598[2mms[22m[39m
+     [33m[2m✓[22m[39m a PR on the branch that was closed without merging is left alone: the run opens a new PR and records that one [33m 489[2mms[22m[39m
+     [33m[2m✓[22m[39m a merged PR on the branch is reused, not replaced [33m 419[2mms[22m[39m
+     [33m[2m✓[22m[39m a verdict that no longer matches the branch head is invalidated: no PR [33m 387[2mms[22m[39m
+     [33m[2m✓[22m[39m ensure_current: a run that left OPEN_PR opens nothing and pushes no evidence [33m 356[2mms[22m[39m
+     [33m[2m✓[22m[39m CI failure is reported with each failing workflow run [33m 410[2mms[22m[39m
+     [33m[2m✓[22m[39m a failed CI job's log reaches the fix feedback, so the coder can see the failing assertion [33m 400[2mms[22m[39m
+     [33m[2m✓[22m[39m the fix attempt after a CI failure reads the failing job's log in feedback.json [33m 490[2mms[22m[39m
+     [33m[2m✓[22m[39m only the last 200 lines of a failed job's log reach the feedback [33m 432[2mms[22m[39m
+     [33m[2m✓[22m[39m a log GitHub will not give does not stop the fix attempt: the run is still a CI failure, and the feedback says so [33m 436[2mms[22m[39m
+     [33m[2m✓[22m[39m a failed job past the first 100 jobs of the run still reaches the feedback [33m 448[2mms[22m[39m
+     [33m[2m✓[22m[39m a timed-out job's log reaches the feedback [33m 441[2mms[22m[39m
+     [33m[2m✓[22m[39m a CI log is redacted before it reaches the feedback [33m 420[2mms[22m[39m
+     [33m[2m✓[22m[39m wait_for_ci_checks false skips the wait [33m 421[2mms[22m[39m
+ [32m✓[39m test/tamper.test.ts [2m([22m[2m52 tests[22m[2m)[22m[32m 54[2mms[22m[39m
+2026-12-14T21:02:16.679Z INFO factory.engine run r1 finished: PR u, CI success
+2026-12-14T21:02:17.088Z INFO factory.engine run r1: triage step retry s2 (after interruption)
+2026-12-14T21:02:17.163Z INFO factory.engine run r1: triage step retry s2 (counted)
+ [32m✓[39m test/engine-dispatch.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 1369[2mms[22m[39m
+2026-12-14T21:02:18.542Z INFO factory.registry acme/api is now acme/api-v2; the registration follows it
+2026-12-14T21:02:18.641Z INFO factory.registry acme/api is now acme/api-v2; the registration follows it
+2026-12-14T21:02:18.731Z INFO factory.registry acme/api is now acme/api-v2; the registration follows it
+2026-12-14T21:02:19.787Z WARNING factory.registry acme/api: commit 19310c22a5d7b34313ae83bc031f14b9bb6ddd57 of its factory folder is invalid (.prumod-factory/factory.yaml: /: 'name' must have required property 'name'; /: 'repositories' must have required property 'repositories'; /: 'workerDefaults' must have required property 'workerDefaults' [OFS factory.schema.json]); starting its last good commit b3f78ca3d32322695728be9745ff3775b942c4ef
+ [32m✓[39m test/registry-poller.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 2806[2mms[22m[39m
+     [33m[2m✓[22m[39m a pushed folder that breaks shows invalid configuration with the first reason, and the factory is not restarted [33m 345[2mms[22m[39m
+     [33m[2m✓[22m[39m a restart follows the branch's creation and its deletion, and stable heads cause none [33m 887[2mms[22m[39m
+ [32m✓[39m test/definition.test.ts [2m([22m[2m43 tests[22m[2m)[22m[33m 1113[2mms[22m[39m
+[90mstderr[2m | test/serve-shutdown.test.ts
+[22m[39mserve-shutdown.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/serve-shutdown.test.ts [2m([22m[2m5 tests[22m[2m | [22m[33m5 skipped[39m[2m)[22m
+2026-12-14T21:02:24.339Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.443Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.536Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.648Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.701Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.771Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.820Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.870Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.919Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:24.969Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.017Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.065Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.144Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.189Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.230Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.275Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.313Z INFO factory.dashboard sign-in: ada (owner)
+2026-12-14T21:02:25.363Z INFO factory.dashboard sign-in: ada (owner)
+ [32m✓[39m test/dashboard-actions.test.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 1410[2mms[22m[39m
+     [33m[2m✓[22m[39m an engine refusal of kind not_found answers 404 with the engine's reason [33m 379[2mms[22m[39m
+ [32m✓[39m test/redact.test.ts [2m([22m[2m55 tests[22m[2m)[22m[32m 86[2mms[22m[39m
+[90mstderr[2m | test/stakes-gap.test.ts
+[22m[39mstakes.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+2026-12-14T21:02:27.118Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:27.402Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:27.428Z INFO factory.steps step run-2-s2-t1 (implement) started
+2026-12-14T21:02:27.645Z INFO factory.steps step run-2-s2-t1 succeeded
+2026-12-14T21:02:27.646Z INFO factory.steps step run-3-s2-t1 (implement) started
+2026-12-14T21:02:27.834Z INFO factory.steps step run-3-s2-t1 succeeded
+2026-12-14T21:02:27.854Z INFO factory.steps step run-4-s2-t1 (implement) started
+2026-12-14T21:02:28.061Z INFO factory.steps step run-4-s2-t1 succeeded
+2026-12-14T21:02:28.062Z INFO factory.steps step run-5-s2-t1 (implement) started
+2026-12-14T21:02:28.252Z INFO factory.steps step run-5-s2-t1 succeeded
+2026-12-14T21:02:28.337Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:28.520Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:28.538Z INFO factory.steps step rev-1-early-s2-t1 (implement) started
+2026-12-14T21:02:28.716Z INFO factory.steps step rev-1-early-s2-t1 succeeded
+2026-12-14T21:02:28.717Z INFO factory.steps step rev-1-s2-t1 (implement) started
+2026-12-14T21:02:28.907Z INFO factory.steps step rev-1-s2-t1 succeeded
+2026-12-14T21:02:29.022Z INFO factory.steps step rev-2-early-s2-t1 (implement) started
+2026-12-14T21:02:29.219Z INFO factory.steps step rev-2-early-s2-t1 succeeded
+2026-12-14T21:02:29.220Z INFO factory.steps step rev-2-s2-t1 (implement) started
+2026-12-14T21:02:29.401Z INFO factory.steps step rev-2-s2-t1 succeeded
+2026-12-14T21:02:29.504Z INFO factory.steps step rev-3-early-s2-t1 (implement) started
+2026-12-14T21:02:29.696Z INFO factory.steps step rev-3-early-s2-t1 succeeded
+2026-12-14T21:02:29.696Z INFO factory.steps step rev-3-s2-t1 (implement) started
+2026-12-14T21:02:30.191Z INFO factory.steps step rev-3-s2-t1 succeeded
+2026-12-14T21:02:30.340Z INFO factory.steps step rev-4-early-s2-t1 (implement) started
+2026-12-14T21:02:30.570Z INFO factory.steps step rev-4-early-s2-t1 succeeded
+2026-12-14T21:02:30.571Z INFO factory.steps step rev-4-s2-t1 (implement) started
+2026-12-14T21:02:30.772Z INFO factory.steps step rev-4-s2-t1 succeeded
+2026-12-14T21:02:30.891Z INFO factory.steps step rev-5-early-s2-t1 (implement) started
+2026-12-14T21:02:31.097Z INFO factory.steps step rev-5-early-s2-t1 succeeded
+2026-12-14T21:02:31.098Z INFO factory.steps step rev-5-s2-t1 (implement) started
+2026-12-14T21:02:31.294Z INFO factory.steps step rev-5-s2-t1 succeeded
+2026-12-14T21:02:31.506Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:31.714Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:31.733Z INFO factory.steps step hard-1-early-s2-t1 (implement) started
+2026-12-14T21:02:31.939Z INFO factory.steps step hard-1-early-s2-t1 succeeded
+2026-12-14T21:02:31.940Z INFO factory.steps step hard-1-s2-t1 (implement) started
+2026-12-14T21:02:32.129Z INFO factory.steps step hard-1-s2-t1 succeeded
+2026-12-14T21:02:32.245Z INFO factory.steps step hard-2-early-s2-t1 (implement) started
+2026-12-14T21:02:32.457Z INFO factory.steps step hard-2-early-s2-t1 succeeded
+2026-12-14T21:02:32.458Z INFO factory.steps step hard-2-s2-t1 (implement) started
+2026-12-14T21:02:32.661Z INFO factory.steps step hard-2-s2-t1 succeeded
+2026-12-14T21:02:32.862Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:33.048Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:33.065Z INFO factory.steps step easy-1-early-s2-t1 (implement) started
+2026-12-14T21:02:33.242Z INFO factory.steps step easy-1-early-s2-t1 succeeded
+2026-12-14T21:02:33.242Z INFO factory.steps step easy-1-s2-t1 (implement) started
+2026-12-14T21:02:33.420Z INFO factory.steps step easy-1-s2-t1 succeeded
+2026-12-14T21:02:33.533Z INFO factory.steps step easy-2-early-s2-t1 (implement) started
+2026-12-14T21:02:33.748Z INFO factory.steps step easy-2-early-s2-t1 succeeded
+2026-12-14T21:02:33.749Z INFO factory.steps step easy-2-s2-t1 (implement) started
+2026-12-14T21:02:33.946Z INFO factory.steps step easy-2-s2-t1 succeeded
+2026-12-14T21:02:34.049Z INFO factory.steps step easy-3-early-s2-t1 (implement) started
+2026-12-14T21:02:34.237Z INFO factory.steps step easy-3-early-s2-t1 succeeded
+2026-12-14T21:02:34.237Z INFO factory.steps step easy-3-s2-t1 (implement) started
+2026-12-14T21:02:34.418Z INFO factory.steps step easy-3-s2-t1 succeeded
+2026-12-14T21:02:34.519Z INFO factory.steps step easy-4-early-s2-t1 (implement) started
+2026-12-14T21:02:34.732Z INFO factory.steps step easy-4-early-s2-t1 succeeded
+2026-12-14T21:02:34.732Z INFO factory.steps step easy-4-s2-t1 (implement) started
+2026-12-14T21:02:34.919Z INFO factory.steps step easy-4-s2-t1 succeeded
+2026-12-14T21:02:35.102Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:35.283Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:35.301Z INFO factory.steps step floor-1-early-s2-t1 (implement) started
+2026-12-14T21:02:35.507Z INFO factory.steps step floor-1-early-s2-t1 succeeded
+2026-12-14T21:02:35.508Z INFO factory.steps step floor-1-s2-t1 (implement) started
+2026-12-14T21:02:35.711Z INFO factory.steps step floor-1-s2-t1 succeeded
+2026-12-14T21:02:35.828Z INFO factory.steps step floor-2-early-s2-t1 (implement) started
+2026-12-14T21:02:36.050Z INFO factory.steps step floor-2-early-s2-t1 succeeded
+2026-12-14T21:02:36.050Z INFO factory.steps step floor-2-s2-t1 (implement) started
+2026-12-14T21:02:36.232Z INFO factory.steps step floor-2-s2-t1 succeeded
+2026-12-14T21:02:36.336Z INFO factory.steps step floor-3-early-s2-t1 (implement) started
+2026-12-14T21:02:36.529Z INFO factory.steps step floor-3-early-s2-t1 succeeded
+2026-12-14T21:02:36.530Z INFO factory.steps step floor-3-s2-t1 (implement) started
+2026-12-14T21:02:36.709Z INFO factory.steps step floor-3-s2-t1 succeeded
+2026-12-14T21:02:36.815Z INFO factory.steps step floor-4-early-s2-t1 (implement) started
+2026-12-14T21:02:37.010Z INFO factory.steps step floor-4-early-s2-t1 succeeded
+2026-12-14T21:02:37.010Z INFO factory.steps step floor-4-s2-t1 (implement) started
+2026-12-14T21:02:37.226Z INFO factory.steps step floor-4-s2-t1 succeeded
+2026-12-14T21:02:37.407Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:37.595Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:37.613Z INFO factory.steps step overdue-s2-t1 (implement) started
+2026-12-14T21:02:37.818Z INFO factory.steps step overdue-s2-t1 succeeded
+2026-12-14T21:02:37.951Z INFO factory.steps step p-1-s2-t1 (implement) started
+2026-12-14T21:02:38.163Z INFO factory.steps step p-1-s2-t1 succeeded
+2026-12-14T21:02:38.164Z INFO factory.steps step p-2-s2-t1 (implement) started
+2026-12-14T21:02:38.349Z INFO factory.steps step p-2-s2-t1 succeeded
+2026-12-14T21:02:38.350Z INFO factory.steps step p-3-s2-t1 (implement) started
+2026-12-14T21:02:38.533Z INFO factory.steps step p-3-s2-t1 succeeded
+2026-12-14T21:02:38.534Z INFO factory.steps step p-4-s2-t1 (implement) started
+2026-12-14T21:02:38.719Z INFO factory.steps step p-4-s2-t1 succeeded
+2026-12-14T21:02:38.720Z INFO factory.steps step p-5-s2-t1 (implement) started
+2026-12-14T21:02:38.932Z INFO factory.steps step p-5-s2-t1 succeeded
+2026-12-14T21:02:38.932Z INFO factory.steps step p-6-s2-t1 (implement) started
+2026-12-14T21:02:39.119Z INFO factory.steps step p-6-s2-t1 succeeded
+2026-12-14T21:02:39.201Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:39.391Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:39.409Z INFO factory.steps step rev-s2-t1 (implement) started
+2026-12-14T21:02:39.585Z INFO factory.steps step rev-s2-t1 succeeded
+2026-12-14T21:02:39.689Z INFO factory.steps step m-1-s2-t1 (implement) started
+2026-12-14T21:02:39.876Z INFO factory.steps step m-1-s2-t1 succeeded
+2026-12-14T21:02:39.876Z INFO factory.steps step m-2-s2-t1 (implement) started
+2026-12-14T21:02:40.083Z INFO factory.steps step m-2-s2-t1 succeeded
+2026-12-14T21:02:40.083Z INFO factory.steps step m-3-s2-t1 (implement) started
+2026-12-14T21:02:40.275Z INFO factory.steps step m-3-s2-t1 succeeded
+2026-12-14T21:02:40.276Z INFO factory.steps step m-4-s2-t1 (implement) started
+2026-12-14T21:02:40.459Z INFO factory.steps step m-4-s2-t1 succeeded
+2026-12-14T21:02:40.460Z INFO factory.steps step m-5-s2-t1 (implement) started
+2026-12-14T21:02:40.650Z INFO factory.steps step m-5-s2-t1 succeeded
+2026-12-14T21:02:40.651Z INFO factory.steps step m-6-s2-t1 (implement) started
+2026-12-14T21:02:40.836Z INFO factory.steps step m-6-s2-t1 succeeded
+2026-12-14T21:02:40.913Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:41.103Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:41.119Z INFO factory.steps step rev-s2-t1 (implement) started
+2026-12-14T21:02:41.297Z INFO factory.steps step rev-s2-t1 succeeded
+2026-12-14T21:02:41.396Z INFO factory.steps step h-1-s2-t1 (implement) started
+2026-12-14T21:02:41.584Z INFO factory.steps step h-1-s2-t1 succeeded
+2026-12-14T21:02:41.584Z INFO factory.steps step h-2-s2-t1 (implement) started
+2026-12-14T21:02:41.769Z INFO factory.steps step h-2-s2-t1 succeeded
+2026-12-14T21:02:41.769Z INFO factory.steps step h-3-s2-t1 (implement) started
+2026-12-14T21:02:41.953Z INFO factory.steps step h-3-s2-t1 succeeded
+2026-12-14T21:02:41.954Z INFO factory.steps step h-4-s2-t1 (implement) started
+2026-12-14T21:02:42.135Z INFO factory.steps step h-4-s2-t1 succeeded
+2026-12-14T21:02:42.213Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:42.405Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:42.422Z INFO factory.steps step learn-1-s2-t1 (implement) started
+2026-12-14T21:02:42.596Z INFO factory.steps step learn-1-s2-t1 succeeded
+2026-12-14T21:02:42.629Z INFO factory.steps step mixed-s2-t1 (implement) started
+2026-12-14T21:02:42.820Z INFO factory.steps step mixed-s2-t1 succeeded
+2026-12-14T21:02:42.927Z INFO factory.steps step p-1-s2-t1 (implement) started
+2026-12-14T21:02:43.143Z INFO factory.steps step p-1-s2-t1 succeeded
+2026-12-14T21:02:43.143Z INFO factory.steps step p-2-s2-t1 (implement) started
+2026-12-14T21:02:43.329Z INFO factory.steps step p-2-s2-t1 succeeded
+2026-12-14T21:02:43.329Z INFO factory.steps step p-3-s2-t1 (implement) started
+2026-12-14T21:02:43.510Z INFO factory.steps step p-3-s2-t1 succeeded
+2026-12-14T21:02:43.511Z INFO factory.steps step p-4-s2-t1 (implement) started
+2026-12-14T21:02:43.694Z INFO factory.steps step p-4-s2-t1 succeeded
+2026-12-14T21:02:43.767Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:43.966Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:43.985Z INFO factory.steps step esc-s2-t1 (implement) started
+2026-12-14T21:02:44.194Z INFO factory.steps step esc-s2-t1 succeeded
+2026-12-14T21:02:44.280Z INFO factory.steps step after-esc-s2-t1 (implement) started
+2026-12-14T21:02:44.471Z INFO factory.steps step after-esc-s2-t1 succeeded
+2026-12-14T21:02:44.553Z INFO factory.steps step after-rej-s2-t1 (implement) started
+2026-12-14T21:02:44.761Z INFO factory.steps step after-rej-s2-t1 succeeded
+2026-12-14T21:02:44.859Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:45.068Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:45.086Z INFO factory.steps step ci-run-s2-t1 (implement) started
+2026-12-14T21:02:45.262Z INFO factory.steps step ci-run-s2-t1 succeeded
+2026-12-14T21:02:45.370Z INFO factory.steps step ci-run-s5-t1 (implement) started
+2026-12-14T21:02:45.535Z INFO factory.steps step ci-run-s5-t1 succeeded
+2026-12-14T21:02:45.640Z INFO factory.steps step after-ci-early-s2-t1 (implement) started
+2026-12-14T21:02:45.836Z INFO factory.steps step after-ci-early-s2-t1 succeeded
+2026-12-14T21:02:45.837Z INFO factory.steps step after-ci-s2-t1 (implement) started
+2026-12-14T21:02:46.024Z INFO factory.steps step after-ci-s2-t1 succeeded
+2026-12-14T21:02:46.231Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:46.452Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:46.452Z INFO factory.steps step concurrent-s2-t1 (implement) started
+2026-12-14T21:02:46.635Z INFO factory.steps step concurrent-s2-t1 succeeded
+2026-12-14T21:02:46.694Z INFO factory.steps step after-s2-t1 (implement) started
+2026-12-14T21:02:46.884Z INFO factory.steps step after-s2-t1 succeeded
+2026-12-14T21:02:46.967Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:02:47.161Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:47.180Z INFO factory.steps step after-s2-t1 (implement) started
+2026-12-14T21:02:47.362Z INFO factory.steps step after-s2-t1 succeeded
+ [32m✓[39m test/stakes-gap.test.ts [2m([22m[2m24 tests[22m[2m | [22m[33m12 skipped[39m[2m)[22m[33m 22025[2mms[22m[39m
+     [33m[2m✓[22m[39m a new stake stays enforced through its learning steps, then waits out the graduating interval and comes back unaided [33m 1299[2mms[22m[39m
+     [33m[2m✓[22m[39m Good and Hard grow the gap and Hard lowers ease by 15 points [33m 3163[2mms[22m[39m
+     [33m[2m✓[22m[39m Hard at 1 day floors at 2 days, and Easy grows by the easy bonus and raises ease by 15 points [33m 3610[2mms[22m[39m
+     [33m[2m✓[22m[39m ease stops dropping at the 130% floor [33m 2305[2mms[22m[39m
+     [33m[2m✓[22m[39m an idle factory waits for the next run, and overdue reviews widen Good and Easy (not Hard) by Anki's arithmetic [33m 1789[2mms[22m[39m
+     [33m[2m✓[22m[39m scheduler settings (hard interval, easy bonus, interval modifier) govern the gaps [33m 1716[2mms[22m[39m
+     [33m[2m✓[22m[39m hard_interval_percent below 100 shrinks the Hard gap while Good still floors at current + 1 [33m 1299[2mms[22m[39m
+     [33m[2m✓[22m[39m one run carries enforced and unaided stakes at once, prompts only the enforced rule, and advances both at OPEN_PR [33m 1559[2mms[22m[39m
+     [33m[2m✓[22m[39m an escalated or rejected run does not move the schedule, even after GRADE [33m 1067[2mms[22m[39m
+     [33m[2m✓[22m[39m CI failure on OPEN_PR does not move the schedule; a fix attempt's new grade moves it when CI passes [33m 1370[2mms[22m[39m
+     [33m[2m✓[22m[39m retrying OPEN_PR and concurrent runs do not double-advance a stake's schedule [33m 752[2mms[22m[39m
+     [33m[2m✓[22m[39m a run that leaves OPEN_PR while waiting for CI throws Superseded and does not move the schedule [33m 478[2mms[22m[39m
+ [32m✓[39m test/core-templates.test.tsx [2m([22m[2m45 tests[22m[2m)[22m[33m 628[2mms[22m[39m
+2026-12-14T21:02:51.393Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:51.567Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:51.628Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:51.730Z WARNING factory.steps step run-1-s2-t1 failed: triage: no result file (claude exit 1;  ; stderr: )
+2026-12-14T21:02:51.792Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:51.887Z WARNING factory.steps step run-1-s2-t1 failed: triage: the agent's turn ended without an exit code
+2026-12-14T21:02:51.946Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:52.079Z WARNING factory.steps step run-1-s2-t1 failed: triage: timed out waiting for the agent
+2026-12-14T21:02:52.138Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:52.249Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:02:52.309Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:52.633Z WARNING factory.steps step run-1-s2-t1 failed: execd endpoint for sb-1: HTTP 404: no sandbox
+2026-12-14T21:02:52.688Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:52.782Z WARNING factory.steps step run-1-s2-t1 failed: execd endpoint for sb-1 unreachable: fetch failed
+2026-12-14T21:02:52.845Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:52.953Z WARNING factory.steps step run-1-s2-t1 failed: triage: the agent's start call dropped before its command id was known
+2026-12-14T21:02:53.013Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:53.184Z WARNING factory.steps step run-1-s2-t1 failed: triage: timed out waiting for the agent
+2026-12-14T21:02:53.320Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:02:53.456Z INFO factory.steps step run-1-s2-t1 succeeded
+ [32m✓[39m test/agent-run-protocol.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 3216[2mms[22m[39m
+     [33m[2m✓[22m[39m a status read that finds its sandbox gone (HTTP 404) stops at once and fails the step [33m 383[2mms[22m[39m
+ [32m✓[39m test/open-factory-spec.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 318[2mms[22m[39m
+ [32m✓[39m test/ofs-unsupported.test.ts [2m([22m[2m57 tests[22m[2m)[22m[33m 855[2mms[22m[39m
+2026-12-14T21:02:56.747Z ERROR factory definitions acme/definitions@main commit bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rejected, still running commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:
+INVALID /tmp/factory-data-hXjWrd/definitions/778e08df7d8c4738/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/factory.yaml: /: 'schemaVersion' must have required property 'schemaVersion'; /: 'repositories' must have required property 'repositories'; /: 'workerDefaults' must have required property 'workerDefaults' [OFS factory.schema.json]
+2026-12-14T21:02:56.999Z ERROR factory definitions acme/definitions@main commit cccccccccccccccccccccccccccccccccccccccc rejected, still running commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:
+no engine for this factory
+ [32m✓[39m test/definition-source.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 652[2mms[22m[39m
+     [33m[2m✓[22m[39m a new commit that fails validation is not recorded or downloaded again, and the next valid commit is applied [33m 380[2mms[22m[39m
+[90mstderr[2m | test/restart-takeover.test.ts
+[22m[39mrestart-takeover.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/restart-takeover.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+[90mstderr[2m | test/stakes-stuck.test.ts
+[22m[39mstakes.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+2026-12-14T21:03:01.970Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:02.170Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:02.381Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:02.582Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:02.775Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:02.974Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:03.159Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:03.367Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:03.555Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:03.737Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:03.826Z INFO factory.steps step run-1-s5-t1 (implement) started
+2026-12-14T21:03:03.992Z INFO factory.steps step run-1-s5-t1 succeeded
+2026-12-14T21:03:04.150Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:04.338Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:04.358Z INFO factory.steps step l-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:04.536Z INFO factory.steps step l-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:04.632Z INFO factory.steps step l-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:04.817Z INFO factory.steps step l-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:04.837Z INFO factory.steps step l-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:05.020Z INFO factory.steps step l-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:05.124Z INFO factory.steps step l-relearn-2-s2-t1 (implement) started
+2026-12-14T21:03:05.314Z INFO factory.steps step l-relearn-2-s2-t1 succeeded
+2026-12-14T21:03:05.331Z INFO factory.steps step l-lapse-3-s2-t1 (implement) started
+2026-12-14T21:03:05.510Z INFO factory.steps step l-lapse-3-s2-t1 succeeded
+2026-12-14T21:03:05.612Z INFO factory.steps step l-relearn-3-s2-t1 (implement) started
+2026-12-14T21:03:05.802Z INFO factory.steps step l-relearn-3-s2-t1 succeeded
+2026-12-14T21:03:05.821Z INFO factory.steps step l-lapse-4-s2-t1 (implement) started
+2026-12-14T21:03:06.012Z INFO factory.steps step l-lapse-4-s2-t1 succeeded
+2026-12-14T21:03:06.117Z INFO factory.steps step l-relearn-4-s2-t1 (implement) started
+2026-12-14T21:03:06.312Z INFO factory.steps step l-relearn-4-s2-t1 succeeded
+2026-12-14T21:03:06.330Z INFO factory.steps step l-lapse-5-s2-t1 (implement) started
+2026-12-14T21:03:06.527Z INFO factory.steps step l-lapse-5-s2-t1 succeeded
+2026-12-14T21:03:06.635Z INFO factory.steps step l-relearn-5-s2-t1 (implement) started
+2026-12-14T21:03:06.840Z INFO factory.steps step l-relearn-5-s2-t1 succeeded
+2026-12-14T21:03:06.859Z INFO factory.steps step l-lapse-6-s2-t1 (implement) started
+2026-12-14T21:03:07.056Z INFO factory.steps step l-lapse-6-s2-t1 succeeded
+2026-12-14T21:03:07.164Z INFO factory.steps step l-relearn-6-s2-t1 (implement) started
+2026-12-14T21:03:07.375Z INFO factory.steps step l-relearn-6-s2-t1 succeeded
+2026-12-14T21:03:07.394Z INFO factory.steps step l-lapse-7-s2-t1 (implement) started
+2026-12-14T21:03:07.599Z INFO factory.steps step l-lapse-7-s2-t1 succeeded
+2026-12-14T21:03:07.708Z INFO factory.steps step l-relearn-7-s2-t1 (implement) started
+2026-12-14T21:03:07.923Z INFO factory.steps step l-relearn-7-s2-t1 succeeded
+2026-12-14T21:03:07.942Z INFO factory.steps step l-lapse-8-s2-t1 (implement) started
+2026-12-14T21:03:08.149Z INFO factory.steps step l-lapse-8-s2-t1 succeeded
+2026-12-14T21:03:08.263Z INFO factory.steps step stuck-relearn-s2-t1 (implement) started
+2026-12-14T21:03:08.495Z INFO factory.steps step stuck-relearn-s2-t1 succeeded
+2026-12-14T21:03:08.496Z INFO factory.steps step stuck-later-s2-t1 (implement) started
+2026-12-14T21:03:08.709Z INFO factory.steps step stuck-later-s2-t1 succeeded
+2026-12-14T21:03:08.809Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:09.032Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:09.049Z INFO factory.steps step learn-1-s2-t1 (implement) started
+2026-12-14T21:03:09.238Z INFO factory.steps step learn-1-s2-t1 succeeded
+2026-12-14T21:03:09.255Z INFO factory.steps step l-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:09.447Z INFO factory.steps step l-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:09.553Z INFO factory.steps step l-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:09.754Z INFO factory.steps step l-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:09.771Z INFO factory.steps step l-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:09.960Z INFO factory.steps step l-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:10.068Z INFO factory.steps step stuck-1-s2-t1 (implement) started
+2026-12-14T21:03:10.260Z INFO factory.steps step stuck-1-s2-t1 succeeded
+2026-12-14T21:03:10.276Z INFO factory.steps step susp-on-s2-t1 (implement) started
+2026-12-14T21:03:10.465Z INFO factory.steps step susp-on-s2-t1 succeeded
+2026-12-14T21:03:10.497Z INFO factory.steps step susp-off-s2-t1 (implement) started
+2026-12-14T21:03:10.698Z INFO factory.steps step susp-off-s2-t1 succeeded
+2026-12-14T21:03:10.715Z INFO factory.steps step restarted-1-s2-t1 (implement) started
+2026-12-14T21:03:10.925Z INFO factory.steps step restarted-1-s2-t1 succeeded
+2026-12-14T21:03:10.945Z INFO factory.steps step restarted-early-s2-t1 (implement) started
+2026-12-14T21:03:11.151Z INFO factory.steps step restarted-early-s2-t1 succeeded
+2026-12-14T21:03:11.151Z INFO factory.steps step restarted-2-s2-t1 (implement) started
+2026-12-14T21:03:11.356Z INFO factory.steps step restarted-2-s2-t1 succeeded
+2026-12-14T21:03:11.376Z INFO factory.steps step after-reset-1-early-s2-t1 (implement) started
+2026-12-14T21:03:11.575Z INFO factory.steps step after-reset-1-early-s2-t1 succeeded
+2026-12-14T21:03:11.575Z INFO factory.steps step after-reset-1-s2-t1 (implement) started
+2026-12-14T21:03:11.776Z INFO factory.steps step after-reset-1-s2-t1 succeeded
+2026-12-14T21:03:11.895Z INFO factory.steps step after-reset-lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:12.105Z INFO factory.steps step after-reset-lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:12.105Z INFO factory.steps step after-reset-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:12.316Z INFO factory.steps step after-reset-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:12.433Z INFO factory.steps step after-reset-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:12.652Z INFO factory.steps step after-reset-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:12.672Z INFO factory.steps step after-reset-lapse-2-early-s2-t1 (implement) started
+2026-12-14T21:03:12.885Z INFO factory.steps step after-reset-lapse-2-early-s2-t1 succeeded
+2026-12-14T21:03:12.886Z INFO factory.steps step after-reset-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:13.102Z INFO factory.steps step after-reset-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:13.241Z INFO factory.steps step stuck-again-s2-t1 (implement) started
+2026-12-14T21:03:13.484Z INFO factory.steps step stuck-again-s2-t1 succeeded
+2026-12-14T21:03:13.558Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:13.728Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:13.745Z INFO factory.steps step l-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:13.921Z INFO factory.steps step l-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:14.021Z INFO factory.steps step l-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:14.207Z INFO factory.steps step l-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:14.226Z INFO factory.steps step l-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:14.436Z INFO factory.steps step l-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:14.538Z INFO factory.steps step crit-stuck-s2-t1 (implement) started
+2026-12-14T21:03:14.727Z INFO factory.steps step crit-stuck-s2-t1 succeeded
+2026-12-14T21:03:14.743Z INFO factory.steps step crit-reset-s2-t1 (implement) started
+2026-12-14T21:03:14.926Z INFO factory.steps step crit-reset-s2-t1 succeeded
+2026-12-14T21:03:15.006Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:15.205Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:15.225Z INFO factory.steps step cmd-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:15.427Z INFO factory.steps step cmd-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:15.543Z INFO factory.steps step cmd-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:15.728Z INFO factory.steps step cmd-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:15.746Z INFO factory.steps step cmd-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:15.937Z INFO factory.steps step cmd-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:16.072Z INFO factory.steps step cmd-stuck-s2-t1 (implement) started
+2026-12-14T21:03:16.275Z INFO factory.steps step cmd-stuck-s2-t1 succeeded
+2026-12-14T21:03:16.294Z INFO factory.steps step cmd-reset-s2-t1 (implement) started
+2026-12-14T21:03:16.487Z INFO factory.steps step cmd-reset-s2-t1 succeeded
+2026-12-14T21:03:16.583Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:16.789Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:16.806Z INFO factory.steps step ns-lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:16.994Z INFO factory.steps step ns-lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:16.994Z INFO factory.steps step ns-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:17.176Z INFO factory.steps step ns-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:17.279Z INFO factory.steps step ns-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:17.467Z INFO factory.steps step ns-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:17.485Z INFO factory.steps step ns-good-1-early-s2-t1 (implement) started
+2026-12-14T21:03:17.662Z INFO factory.steps step ns-good-1-early-s2-t1 succeeded
+2026-12-14T21:03:17.663Z INFO factory.steps step ns-good-1-s2-t1 (implement) started
+2026-12-14T21:03:17.843Z INFO factory.steps step ns-good-1-s2-t1 succeeded
+2026-12-14T21:03:17.975Z INFO factory.steps step ns-good-2-early-s2-t1 (implement) started
+2026-12-14T21:03:18.178Z INFO factory.steps step ns-good-2-early-s2-t1 succeeded
+2026-12-14T21:03:18.179Z INFO factory.steps step ns-good-2-s2-t1 (implement) started
+2026-12-14T21:03:18.382Z INFO factory.steps step ns-good-2-s2-t1 succeeded
+2026-12-14T21:03:18.499Z INFO factory.steps step ns-lapse-2-early-s2-t1 (implement) started
+2026-12-14T21:03:18.699Z INFO factory.steps step ns-lapse-2-early-s2-t1 succeeded
+2026-12-14T21:03:18.699Z INFO factory.steps step ns-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:18.900Z INFO factory.steps step ns-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:19.037Z INFO factory.steps step ns-stuck-s2-t1 (implement) started
+2026-12-14T21:03:19.270Z INFO factory.steps step ns-stuck-s2-t1 succeeded
+ [32m✓[39m test/stakes-stuck.test.ts [2m([22m[2m30 tests[22m[2m | [22m[33m15 skipped[39m[2m)[22m[33m 22299[2mms[22m[39m
+     [33m[2m✓[22m[39m a new stake gets one enforced attachment: its rule is in the IMPLEMENT prompt and the run record holds it [33m 416[2mms[22m[39m
+     [33m[2m✓[22m[39m a fix attempt and a retry reuse the attachments: an edited rule and a new stake wait for the next run [33m 824[2mms[22m[39m
+     [33m[2m✓[22m[39m a run that took no stakes takes none on its fix attempt [33m 454[2mms[22m[39m
+     [33m[2m✓[22m[39m a new stake stays enforced on every run while it is learning [33m 898[2mms[22m[39m
+     [33m[2m✓[22m[39m the PR body lists each lapse with its reason, and the PR still opens [33m 406[2mms[22m[39m
+     [33m[2m✓[22m[39m a run without a lapse has no lapse section [33m 396[2mms[22m[39m
+     [33m[2m✓[22m[39m a run that ends ESCALATED keeps no grades, even after it reached the PR [33m 370[2mms[22m[39m
+     [33m[2m✓[22m[39m a run that ends REJECTED keeps no grades, even after it reached the PR [33m 416[2mms[22m[39m
+     [33m[2m✓[22m[39m a fix attempt drops the old commit's grades, and the new commit is graded [33m 597[2mms[22m[39m
+     [33m[2m✓[22m[39m after 8 lapses (the default stuck threshold), a stake stops attaching [33m 4634[2mms[22m[39m
+     [33m[2m✓[22m[39m toggling suspended alone does not restart a stuck stake, while editing its rule text restarts it at learning with ease and lapses cleared [33m 4774[2mms[22m[39m
+     [33m[2m✓[22m[39m editing a stuck stake's check (criterion or command) restarts it at learning [33m 3003[2mms[22m[39m
+     [33m[2m✓[22m[39m editing the rule text or check of a non-stuck stake keeps its schedule and still lets it become stuck at the threshold [33m 2783[2mms[22m[39m
+[90mstderr[2m | test/stakes-lapses.test.ts
+[22m[39mstakes.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+2026-12-14T21:03:21.879Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:22.334Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:22.360Z INFO factory.steps step lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:22.553Z INFO factory.steps step lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:22.554Z INFO factory.steps step lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:22.749Z INFO factory.steps step lapse-1-s2-t1 succeeded
+2026-12-14T21:03:22.867Z INFO factory.steps step relearn-early-s2-t1 (implement) started
+2026-12-14T21:03:23.055Z INFO factory.steps step relearn-early-s2-t1 succeeded
+2026-12-14T21:03:23.056Z INFO factory.steps step relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:23.243Z INFO factory.steps step relearn-1-s2-t1 succeeded
+2026-12-14T21:03:23.266Z INFO factory.steps step rev-1-early-s2-t1 (implement) started
+2026-12-14T21:03:23.493Z INFO factory.steps step rev-1-early-s2-t1 succeeded
+2026-12-14T21:03:23.494Z INFO factory.steps step rev-1-s2-t1 (implement) started
+2026-12-14T21:03:23.716Z INFO factory.steps step rev-1-s2-t1 succeeded
+2026-12-14T21:03:23.835Z INFO factory.steps step rev-2-early-s2-t1 (implement) started
+2026-12-14T21:03:24.035Z INFO factory.steps step rev-2-early-s2-t1 succeeded
+2026-12-14T21:03:24.036Z INFO factory.steps step rev-2-s2-t1 (implement) started
+2026-12-14T21:03:24.245Z INFO factory.steps step rev-2-s2-t1 succeeded
+2026-12-14T21:03:24.370Z INFO factory.steps step rev-3-early-s2-t1 (implement) started
+2026-12-14T21:03:24.576Z INFO factory.steps step rev-3-early-s2-t1 succeeded
+2026-12-14T21:03:24.577Z INFO factory.steps step rev-3-s2-t1 (implement) started
+2026-12-14T21:03:24.779Z INFO factory.steps step rev-3-s2-t1 succeeded
+2026-12-14T21:03:25.025Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:25.220Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:25.236Z INFO factory.steps step lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:25.417Z INFO factory.steps step lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:25.417Z INFO factory.steps step lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:25.598Z INFO factory.steps step lapse-1-s2-t1 succeeded
+2026-12-14T21:03:25.701Z INFO factory.steps step r1-early-s2-t1 (implement) started
+2026-12-14T21:03:25.884Z INFO factory.steps step r1-early-s2-t1 succeeded
+2026-12-14T21:03:25.885Z INFO factory.steps step r1-s2-t1 (implement) started
+2026-12-14T21:03:26.075Z INFO factory.steps step r1-s2-t1 succeeded
+2026-12-14T21:03:26.097Z INFO factory.steps step r2-early-s2-t1 (implement) started
+2026-12-14T21:03:26.309Z INFO factory.steps step r2-early-s2-t1 succeeded
+2026-12-14T21:03:26.310Z INFO factory.steps step r2-s2-t1 (implement) started
+2026-12-14T21:03:26.502Z INFO factory.steps step r2-s2-t1 succeeded
+2026-12-14T21:03:26.521Z INFO factory.steps step rev-after-early-s2-t1 (implement) started
+2026-12-14T21:03:26.710Z INFO factory.steps step rev-after-early-s2-t1 succeeded
+2026-12-14T21:03:26.710Z INFO factory.steps step rev-after-s2-t1 (implement) started
+2026-12-14T21:03:26.904Z INFO factory.steps step rev-after-s2-t1 succeeded
+2026-12-14T21:03:27.122Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:27.312Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:27.329Z INFO factory.steps step lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:27.504Z INFO factory.steps step lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:27.505Z INFO factory.steps step lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:27.682Z INFO factory.steps step lapse-1-s2-t1 succeeded
+2026-12-14T21:03:27.784Z INFO factory.steps step relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:27.964Z INFO factory.steps step relearn-1-s2-t1 succeeded
+2026-12-14T21:03:27.983Z INFO factory.steps step lapse-2-early-s2-t1 (implement) started
+2026-12-14T21:03:28.187Z INFO factory.steps step lapse-2-early-s2-t1 succeeded
+2026-12-14T21:03:28.188Z INFO factory.steps step lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:28.395Z INFO factory.steps step lapse-2-s2-t1 succeeded
+2026-12-14T21:03:28.507Z INFO factory.steps step relearn-2-s2-t1 (implement) started
+2026-12-14T21:03:28.712Z INFO factory.steps step relearn-2-s2-t1 succeeded
+2026-12-14T21:03:28.730Z INFO factory.steps step lapse-3-early-s2-t1 (implement) started
+2026-12-14T21:03:28.921Z INFO factory.steps step lapse-3-early-s2-t1 succeeded
+2026-12-14T21:03:28.921Z INFO factory.steps step lapse-3-s2-t1 (implement) started
+2026-12-14T21:03:29.115Z INFO factory.steps step lapse-3-s2-t1 succeeded
+2026-12-14T21:03:29.220Z INFO factory.steps step relearn-3-s2-t1 (implement) started
+2026-12-14T21:03:29.415Z INFO factory.steps step relearn-3-s2-t1 succeeded
+2026-12-14T21:03:29.434Z INFO factory.steps step lapse-4-early-s2-t1 (implement) started
+2026-12-14T21:03:29.622Z INFO factory.steps step lapse-4-early-s2-t1 succeeded
+2026-12-14T21:03:29.622Z INFO factory.steps step lapse-4-s2-t1 (implement) started
+2026-12-14T21:03:29.806Z INFO factory.steps step lapse-4-s2-t1 succeeded
+2026-12-14T21:03:29.912Z INFO factory.steps step relearn-4-s2-t1 (implement) started
+2026-12-14T21:03:30.122Z INFO factory.steps step relearn-4-s2-t1 succeeded
+2026-12-14T21:03:30.143Z INFO factory.steps step after-floor-early-s2-t1 (implement) started
+2026-12-14T21:03:30.367Z INFO factory.steps step after-floor-early-s2-t1 succeeded
+2026-12-14T21:03:30.367Z INFO factory.steps step after-floor-s2-t1 (implement) started
+2026-12-14T21:03:30.562Z INFO factory.steps step after-floor-s2-t1 succeeded
+2026-12-14T21:03:30.753Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:30.937Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:30.955Z INFO factory.steps step ef-lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:31.147Z INFO factory.steps step ef-lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:31.147Z INFO factory.steps step ef-lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:31.363Z INFO factory.steps step ef-lapse-1-s2-t1 succeeded
+2026-12-14T21:03:31.490Z INFO factory.steps step ef-relearn-1-s2-t1 (implement) started
+2026-12-14T21:03:31.699Z INFO factory.steps step ef-relearn-1-s2-t1 succeeded
+2026-12-14T21:03:31.719Z INFO factory.steps step ef-lapse-2-early-s2-t1 (implement) started
+2026-12-14T21:03:31.923Z INFO factory.steps step ef-lapse-2-early-s2-t1 succeeded
+2026-12-14T21:03:31.923Z INFO factory.steps step ef-lapse-2-s2-t1 (implement) started
+2026-12-14T21:03:32.130Z INFO factory.steps step ef-lapse-2-s2-t1 succeeded
+2026-12-14T21:03:32.657Z INFO factory.steps step ef-relearn-2-s2-t1 (implement) started
+2026-12-14T21:03:32.892Z INFO factory.steps step ef-relearn-2-s2-t1 succeeded
+2026-12-14T21:03:32.910Z INFO factory.steps step ef-good-1-early-s2-t1 (implement) started
+2026-12-14T21:03:33.097Z INFO factory.steps step ef-good-1-early-s2-t1 succeeded
+2026-12-14T21:03:33.098Z INFO factory.steps step ef-good-1-s2-t1 (implement) started
+2026-12-14T21:03:33.290Z INFO factory.steps step ef-good-1-s2-t1 succeeded
+2026-12-14T21:03:33.404Z INFO factory.steps step ef-good-2-early-s2-t1 (implement) started
+2026-12-14T21:03:33.613Z INFO factory.steps step ef-good-2-early-s2-t1 succeeded
+2026-12-14T21:03:33.614Z INFO factory.steps step ef-good-2-s2-t1 (implement) started
+2026-12-14T21:03:33.807Z INFO factory.steps step ef-good-2-s2-t1 succeeded
+2026-12-14T21:03:33.996Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:34.176Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:34.192Z INFO factory.steps step lapse-empty-early-s2-t1 (implement) started
+2026-12-14T21:03:34.360Z INFO factory.steps step lapse-empty-early-s2-t1 succeeded
+2026-12-14T21:03:34.361Z INFO factory.steps step lapse-empty-s2-t1 (implement) started
+2026-12-14T21:03:34.533Z INFO factory.steps step lapse-empty-s2-t1 succeeded
+2026-12-14T21:03:34.638Z INFO factory.steps step rev-empty-early-s2-t1 (implement) started
+2026-12-14T21:03:34.824Z INFO factory.steps step rev-empty-early-s2-t1 succeeded
+2026-12-14T21:03:34.825Z INFO factory.steps step rev-empty-s2-t1 (implement) started
+2026-12-14T21:03:35.005Z INFO factory.steps step rev-empty-s2-t1 succeeded
+2026-12-14T21:03:35.199Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:35.399Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:35.458Z INFO factory.steps step while-suspended-s2-t1 (implement) started
+2026-12-14T21:03:35.643Z INFO factory.steps step while-suspended-s2-t1 succeeded
+2026-12-14T21:03:35.674Z INFO factory.steps step resumed-early-s2-t1 (implement) started
+2026-12-14T21:03:35.864Z INFO factory.steps step resumed-early-s2-t1 succeeded
+2026-12-14T21:03:35.864Z INFO factory.steps step resumed-step-1-s2-t1 (implement) started
+2026-12-14T21:03:36.045Z INFO factory.steps step resumed-step-1-s2-t1 succeeded
+2026-12-14T21:03:36.153Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:36.334Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:36.371Z INFO factory.steps step past-due-suspended-s2-t1 (implement) started
+2026-12-14T21:03:36.570Z INFO factory.steps step past-due-suspended-s2-t1 succeeded
+2026-12-14T21:03:36.591Z INFO factory.steps step past-due-resumed-s2-t1 (implement) started
+2026-12-14T21:03:36.775Z INFO factory.steps step past-due-resumed-s2-t1 succeeded
+2026-12-14T21:03:36.876Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:37.062Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:37.079Z INFO factory.steps step rev-hard-early-s2-t1 (implement) started
+2026-12-14T21:03:37.291Z INFO factory.steps step rev-hard-early-s2-t1 succeeded
+2026-12-14T21:03:37.292Z INFO factory.steps step rev-hard-s2-t1 (implement) started
+2026-12-14T21:03:37.498Z INFO factory.steps step rev-hard-s2-t1 succeeded
+2026-12-14T21:03:37.633Z INFO factory.steps step rev-susp-1-s2-t1 (implement) started
+2026-12-14T21:03:37.822Z INFO factory.steps step rev-susp-1-s2-t1 succeeded
+2026-12-14T21:03:37.847Z INFO factory.steps step rev-good-early-s2-t1 (implement) started
+2026-12-14T21:03:38.054Z INFO factory.steps step rev-good-early-s2-t1 succeeded
+2026-12-14T21:03:38.055Z INFO factory.steps step rev-good-s2-t1 (implement) started
+2026-12-14T21:03:38.247Z INFO factory.steps step rev-good-s2-t1 succeeded
+2026-12-14T21:03:38.399Z INFO factory.steps step rev-susp-due-s2-t1 (implement) started
+2026-12-14T21:03:38.609Z INFO factory.steps step rev-susp-due-s2-t1 succeeded
+2026-12-14T21:03:38.609Z INFO factory.steps step rev-susp-overdue-s2-t1 (implement) started
+2026-12-14T21:03:38.802Z INFO factory.steps step rev-susp-overdue-s2-t1 succeeded
+2026-12-14T21:03:38.834Z INFO factory.steps step rev-resumed-overdue-s2-t1 (implement) started
+2026-12-14T21:03:39.036Z INFO factory.steps step rev-resumed-overdue-s2-t1 succeeded
+2026-12-14T21:03:39.143Z INFO factory.steps step rev-after-overdue-early-s2-t1 (implement) started
+2026-12-14T21:03:39.327Z INFO factory.steps step rev-after-overdue-early-s2-t1 succeeded
+2026-12-14T21:03:39.327Z INFO factory.steps step rev-after-overdue-s2-t1 (implement) started
+2026-12-14T21:03:39.515Z INFO factory.steps step rev-after-overdue-s2-t1 succeeded
+2026-12-14T21:03:39.746Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:39.942Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:39.959Z INFO factory.steps step lapse-1-early-s2-t1 (implement) started
+2026-12-14T21:03:40.140Z INFO factory.steps step lapse-1-early-s2-t1 succeeded
+2026-12-14T21:03:40.140Z INFO factory.steps step lapse-1-s2-t1 (implement) started
+2026-12-14T21:03:40.328Z INFO factory.steps step lapse-1-s2-t1 succeeded
+2026-12-14T21:03:40.462Z INFO factory.steps step relearn-susp-s2-t1 (implement) started
+2026-12-14T21:03:40.651Z INFO factory.steps step relearn-susp-s2-t1 succeeded
+2026-12-14T21:03:40.674Z INFO factory.steps step relearn-resumed-s2-t1 (implement) started
+2026-12-14T21:03:40.863Z INFO factory.steps step relearn-resumed-s2-t1 succeeded
+2026-12-14T21:03:40.889Z INFO factory.steps step review-after-relearn-resume-early-s2-t1 (implement) started
+2026-12-14T21:03:41.100Z INFO factory.steps step review-after-relearn-resume-early-s2-t1 succeeded
+2026-12-14T21:03:41.101Z INFO factory.steps step review-after-relearn-resume-s2-t1 (implement) started
+2026-12-14T21:03:41.283Z INFO factory.steps step review-after-relearn-resume-s2-t1 succeeded
+2026-12-14T21:03:41.465Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:41.652Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:41.674Z INFO factory.steps step run-2-s2-t1 (implement) started
+2026-12-14T21:03:41.872Z INFO factory.steps step run-2-s2-t1 succeeded
+ [32m✓[39m test/stakes-lapses.test.ts [2m([22m[2m16 tests[22m[2m | [22m[33m8 skipped[39m[2m)[22m[33m 21862[2mms[22m[39m
+     [33m[2m✓[22m[39m Again sends a stake to relearning as enforced, then returns it to review with a 1-day gap and 20 points less ease [33m 3222[2mms[22m[39m
+     [33m[2m✓[22m[39m multiple relearning steps each attach as enforced before returning to review [33m 2096[2mms[22m[39m
+     [33m[2m✓[22m[39m new_interval_percent scales the old gap with a floor at minimum_interval_days, and ease floors at 130% [33m 6899[2mms[22m[39m
+     [33m[2m✓[22m[39m empty relearning_steps_minutes returns a lapsed stake straight to review after its new gap [33m 1187[2mms[22m[39m
+     [33m[2m✓[22m[39m suspending in learning keeps the learning step and due time; resuming continues where it stopped [33m 1690[2mms[22m[39m
+     [33m[2m✓[22m[39m suspending in review keeps gap, ease, and due time; resuming respects not-due and overdue timing [33m 2856[2mms[22m[39m
+     [33m[2m✓[22m[39m suspending in relearning pauses relearning and resumes with the preserved post-lapse gap, ease, and lapses [33m 1736[2mms[22m[39m
+     [33m[2m✓[22m[39m a stake created suspended stays suspended until resumed, then starts learning [33m 506[2mms[22m[39m
+[90mstderr[2m | test/events-outbox.test.ts
+[22m[39mevents-outbox.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/events-outbox.test.ts [2m([22m[2m15 tests[22m[2m | [22m[33m15 skipped[39m[2m)[22m
+2026-12-14T21:03:45.325Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+ [32m✓[39m test/ocr-review.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1913[2mms[22m[39m
+     [33m[2m✓[22m[39m shadow mode skips cleanly when auth file is missing and never affects primary verdict [33m 660[2mms[22m[39m
+     [33m[2m✓[22m[39m shadow mode runs ocr + agy, cleans up auth token, and leaves primary verdict passing on shadow fail [33m 418[2mms[22m[39m
+     [33m[2m✓[22m[39m enforce mode fails VERIFY when shadow review reports a failing check [33m 441[2mms[22m[39m
+ [32m✓[39m test/validate.test.ts [2m([22m[2m61 tests[22m[2m)[22m[33m 1761[2mms[22m[39m
+     [33m[2m✓[22m[39m test_repo_definition_is_valid [33m 324[2mms[22m[39m
+2026-12-14T21:03:50.690Z INFO factory.steps step run-1-s2-t1 (triage) started
+2026-12-14T21:03:50.797Z INFO factory.steps step run-1-s2-t1 succeeded
+2026-12-14T21:03:50.799Z INFO factory.steps step run-1-s2-t2 (triage) started
+2026-12-14T21:03:50.901Z WARNING factory.steps step run-1-s2-t2 failed: triage: no result file (claude exit 0;  ; stderr: leaked [REDACTED])
+2026-12-14T21:03:50.901Z INFO factory.steps step run-1-s2-t3 (triage) started
+2026-12-14T21:03:50.938Z WARNING factory.sandbox-runner could not restore Worker session snapshot snap-sb-1-1: TypeError: socket hang up [REDACTED]
+2026-12-14T21:03:50.940Z WARNING factory.steps step run-1-s2-t3 crashed: TypeError: socket hang up [REDACTED]
+2026-12-14T21:03:51.065Z INFO factory.steps step run-1-s2-t1 (RECEIVED) started
+2026-12-14T21:03:51.066Z WARNING factory.steps step run-1-s2-t1 crashed: Error: blueprint has no leaf stage RECEIVED
+ [32m✓[39m test/agent-sandbox.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 2940[2mms[22m[39m
+     [33m[2m✓[22m[39m records the outcome redacted, or the failure redacted, and never throws [33m 305[2mms[22m[39m
+     [33m[2m✓[22m[39m doVerify short-circuits on a Worker wait request before evidence collection [33m 412[2mms[22m[39m
+[90mstderr[2m | test/ofs-automations-engine.test.ts
+[22m[39mofs-automations-engine.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/ofs-automations-engine.test.ts [2m([22m[2m12 tests[22m[2m | [22m[33m12 skipped[39m[2m)[22m
+2026-12-14T21:03:55.676Z INFO factory.steps step run-1-s2-t1 (implement) started
+2026-12-14T21:03:56.029Z INFO factory.steps step run-1-s3-t1 (implement) started
+2026-12-14T21:03:56.236Z WARNING factory.steps step run-1-s3-t1 failed: git push failed (1): To /tmp/factory-remote-PA9eaN/remote.git
+ ! [rejected]        190fecc1a92a2154d628a6dd2cf45ecce4474841 -> factory/issue-7-add-subtraction-1 (stale info)
+error: failed to push some refs to '/tmp/factory-remote-PA9eaN/remote.git'
+ [32m✓[39m test/implement.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 4538[2mms[22m[39m
+     [33m[2m✓[22m[39m the agent's commit comes back as a bundle and is pushed to the run branch with the factory's git author [33m 463[2mms[22m[39m
+     [33m[2m✓[22m[39m a fix attempt continues the run branch and gets the feedback [33m 411[2mms[22m[39m
+     [33m[2m✓[22m[39m a commit a person pushes to the work branch during the run is not overwritten; the step fails [33m 480[2mms[22m[39m
+     [33m[2m✓[22m[39m a Worker wait request short-circuits doImplement before commit/bundle/push, snapshots once, and resumes with --continue from the snapshot [33m 332[2mms[22m[39m
+ [32m✓[39m test/components.test.tsx [2m([22m[2m37 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m test/sandbox-runner.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 1607[2mms[22m[39m
+ [32m✓[39m test/github-app.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 114[2mms[22m[39m
+ [32m✓[39m test/cron.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 118[2mms[22m[39m
+[90mstderr[2m | test/question-waits.test.ts
+[22m[39mquestion-waits.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/question-waits.test.ts [2m([22m[2m8 tests[22m[2m | [22m[33m8 skipped[39m[2m)[22m
+ [32m✓[39m test/safety.test.tsx [2m([22m[2m273 tests[22m[2m)[22m[32m 81[2mms[22m[39m
+[90mstderr[2m | test/dropped-call-run.test.ts
+[22m[39mdropped-call-run.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/dropped-call-run.test.ts [2m([22m[2m5 tests[22m[2m | [22m[33m5 skipped[39m[2m)[22m
+[90mstderr[2m | test/wait-lifecycle.test.ts
+[22m[39mwait-lifecycle.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/wait-lifecycle.test.ts [2m([22m[2m8 tests[22m[2m | [22m[33m8 skipped[39m[2m)[22m
+2026-12-14T21:04:06.893Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:04:07.011Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+ [32m✓[39m test/goal-loop.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 2908[2mms[22m[39m
+     [33m[2m✓[22m[39m a failing check gets a --continue round with its output; the step is ok once it passes [33m 421[2mms[22m[39m
+     [33m[2m✓[22m[39m VERIFY runs the check too: a failing check fails the verdict whatever the reviewer says [33m 526[2mms[22m[39m
+ [32m✓[39m test/prompts.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+[90mstderr[2m | test/ofs-corpus-run.test.ts
+[22m[39mofs-corpus-run.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/ofs-corpus-run.test.ts [2m([22m[2m13 tests[22m[2m | [22m[33m12 skipped[39m[2m)[22m[32m 288[2mms[22m[39m
+ [32m✓[39m test/check-core.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 4927[2mms[22m[39m
+     [33m[2m✓[22m[39m passes on the real core [33m 426[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on an organization name planted in src/ [33m 314[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on an organization name planted in apps/browser/src/planted.ts [33m 304[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on an organization name planted in packages/api/src/planted.ts [33m 379[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list in apps/browser/src/env.ts [33m 401[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list in packages/api/src/env.ts [33m 320[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list: process.env.FACTORY_LOG_LEVEL [33m 482[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list: process.env[...] [33m 306[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list: env.FACTORY_* [33m 312[2mms[22m[39m
+     [33m[2m✓[22m[39m fails on a read of a variable outside the allowed list: env(...) [33m 381[2mms[22m[39m
+     [33m[2m✓[22m[39m allows the deployment variables [33m 318[2mms[22m[39m
+     [33m[2m✓[22m[39m reads the 0.1 fields: worker, automation and scorer models, and { in, not_in } filters [33m 380[2mms[22m[39m
+ [32m✓[39m test/records.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 289[2mms[22m[39m
+ [32m✓[39m test/deployment-secrets.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m test/guardrails.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+[90mstderr[2m | test/board-adapter.test.ts
+[22m[39mstrict mode: use allowUnionTypes to allow union type keyword at "ticket.schema.json#/properties/comments/items/properties/id" (strictTypes)
+
+(node:38148) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m test/board-adapter.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 122[2mms[22m[39m
+ [32m✓[39m test/agy.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1137[2mms[22m[39m
+       [33m[2m✓[22m[39m runs TRIAGE via agy, stages and cleans up the OAuth token, and records models_used [33m 323[2mms[22m[39m
+2026-12-14T21:04:18.625Z WARNING factory could not look up the account of installation 4242: GitHub is down
+ [32m✓[39m test/connect-flow.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m test/ofs-corpus.test.ts [2m([22m[2m39 tests[22m[2m)[22m[33m 871[2mms[22m[39m
+ [32m✓[39m test/engine-states.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 313[2mms[22m[39m
+ [32m✓[39m test/claude-runner.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+2026-12-14T21:04:22.467Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:04:22.847Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:04:23.203Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+2026-12-14T21:04:23.572Z WARNING factory.ocr-review ocr-review skipped: agy OAuth token file not found (set FACTORY_AGY_AUTH_FILE)
+ [32m✓[39m test/verify.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 1970[2mms[22m[39m
+     [33m[2m✓[22m[39m a passing verdict, with the factory's test command, evidence stored and redacted, and the facts it adds [33m 475[2mms[22m[39m
+     [33m[2m✓[22m[39m a deleted assertion is a factory tamper finding: suspicious and failed whatever the agent says [33m 373[2mms[22m[39m
+     [33m[2m✓[22m[39m a failing test command and a verdict on another commit both fail it; the factory names the real head [33m 356[2mms[22m[39m
+     [33m[2m✓[22m[39m without a test command nothing extra runs [33m 370[2mms[22m[39m
+[90mstderr[2m | test/registry-store.test.ts
+[22m[39mregistry-store.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/registry-store.test.ts [2m([22m[2m14 tests[22m[2m | [22m[33m7 skipped[39m[2m)[22m[32m 294[2mms[22m[39m
+[90mstderr[2m | test/sandbox-snapshot.test.ts
+[22m[39msandbox-snapshot.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/sandbox-snapshot.test.ts [2m([22m[2m3 tests[22m[2m | [22m[33m1 skipped[39m[2m)[22m[33m 612[2mms[22m[39m
+ [32m✓[39m test/run-views-stages.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 402[2mms[22m[39m
+ [32m✓[39m test/triage.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 1180[2mms[22m[39m
+     [33m[2m✓[22m[39m runs the foreman in a fresh sandbox with the runner's spec and the base checkout, then deletes it [33m 317[2mms[22m[39m
+ [32m✓[39m test/core-split.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 14208[2mms[22m[39m
+     [33m[2m✓[22m[39m target repo [33m 1077[2mms[22m[39m
+     [33m[2m✓[22m[39m owner [33m 1092[2mms[22m[39m
+     [33m[2m✓[22m[39m label [33m 1023[2mms[22m[39m
+     [33m[2m✓[22m[39m login [33m 1004[2mms[22m[39m
+     [33m[2m✓[22m[39m model id [33m 1179[2mms[22m[39m
+     [33m[2m✓[22m[39m runner image [33m 1020[2mms[22m[39m
+     [33m[2m✓[22m[39m env target repo [33m 1081[2mms[22m[39m
+     [33m[2m✓[22m[39m env trigger label [33m 917[2mms[22m[39m
+     [33m[2m✓[22m[39m env other FACTORY_* [33m 1003[2mms[22m[39m
+     [33m[2m✓[22m[39m env FACTORY_LOG_LEVEL [33m 1078[2mms[22m[39m
+     [33m[2m✓[22m[39m env from an env object [33m 1012[2mms[22m[39m
+   [33m[2m✓[22m[39m shell env read fails [33m 507[2mms[22m[39m
+   [33m[2m✓[22m[39m literal list follows the definition [33m 880[2mms[22m[39m
+[90mstderr[2m | test/rework-limit.test.ts
+[22m[39mrework-limit.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/rework-limit.test.ts [2m([22m[2m6 tests[22m[2m | [22m[33m6 skipped[39m[2m)[22m
+ [32m✓[39m test/plan.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 307[2mms[22m[39m
+[90mstderr[2m | test/questions.test.ts
+[22m[39mquestions.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/questions.test.ts [2m([22m[2m5 tests[22m[2m | [22m[33m5 skipped[39m[2m)[22m
+ [32m✓[39m test/ofs-network-policy.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 1062[2mms[22m[39m
+ [32m✓[39m test/question-resume.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 1391[2mms[22m[39m
+     [33m[2m✓[22m[39m adopts the sandbox the engine restored, and its Worker continues its session with the answer [33m 359[2mms[22m[39m
+[90mstderr[2m | test/dashboard-worker-tries.test.ts
+[22m[39mstakes.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+[90mstderr[2m | test/dashboard-worker-tries.test.ts
+[22m[39mdashboard-worker-tries.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/dashboard-worker-tries.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+[90mstderr[2m | test/access-store.test.ts
+[22m[39maccess-store.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [32m✓[39m test/access-store.test.ts [2m([22m[2m6 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m[32m 280[2mms[22m[39m
+ [32m✓[39m test/dashboard-definition.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 465[2mms[22m[39m
+ [32m✓[39m test/ofs-corpus-normaliser.test.ts [2m([22m[2m28 tests[22m[2m)[22m[33m 426[2mms[22m[39m
+ [32m✓[39m test/registry.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m test/ofs-drift.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 663[2mms[22m[39m
+   [33m[2m✓[22m[39m matching schemas pass quietly [33m 440[2mms[22m[39m
+ [32m✓[39m test/push-broker.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 310[2mms[22m[39m
+ [32m✓[39m test/serve-signals.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 85[2mms[22m[39m
+ [32m✓[39m test/validate-schemas.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 146[2mms[22m[39m
+ [32m✓[39m test/run-milestones.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m test/template.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m test/event-id.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m test/api.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+ [32m✓[39m test/durable-sandboxes.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m test/reattach-decision.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m test/bundle-tools.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+[90mstderr[2m | test/drop-dashboard-chat.test.ts
+[22m[39mdrop-dashboard-chat.test.ts: FACTORY_TEST_DATABASE_URL is not set; the Postgres tests are skipped (run test/with-postgres.sh).
+
+ [2m[90m↓[39m[22m test/drop-dashboard-chat.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+ [32m✓[39m test/e2e-fixture-imports.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m test/deploy-compose.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m test/v1alpha2-validate.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m test/smoke.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 5[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m77 passed[39m[22m[2m | [22m[33m15 skipped[39m[90m (92)[39m
+[2m      Tests [22m [1m[32m1774 passed[39m[22m[2m | [22m[33m621 skipped[39m[90m (2395)[39m
+[2m   Start at [22m 21:01:14
+[2m   Duration [22m 224.99s[2m (transform 4.37s, setup 1.43s, import 32.94s, tests 173.94s, environment 15ms)[22m
+
+ok factory.yaml (Open Factory Spec 0.1)
+ok policies/agent-permissions.yaml (policy.schema.json)
+ok policies/redaction.yaml (policy.schema.json)
+ok skills/grade/SKILL.md (skill.schema.json)
+ok skills/implement/SKILL.md (skill.schema.json)
+ok skills/plan/SKILL.md (skill.schema.json)
+ok skills/triage/SKILL.md (skill.schema.json)
+ok skills/verify/SKILL.md (skill.schema.json)
+7 files checked, 0 problems
+check-core: no organization or person data in code (7 definition literals checked)
