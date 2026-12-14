@@ -10,6 +10,8 @@ T="${1:?usage: bundle-tools.sh /opt/factory-tools}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rm -rf "$T"
 mkdir -p "$T/bin" "$T/libexec" "$T/lib/node_modules" "$T/etc/ssl" "$T/etc/fonts" "$T/share"
+# The staging acceptance of incidents (docs/agents/verification/incidents.sh) checks for this empty file.
+: >"$T/share/incident-canary-p7"
 
 # Claude Code, Open Code Review (ocr), Antigravity CLI (agy), Node and Playwright with its headless Chromium.
 cp -L "$(readlink -f "$(command -v claude)")" "$T/libexec/claude"
