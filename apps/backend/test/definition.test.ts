@@ -314,6 +314,7 @@ describe("templates", () => {
         "pr-body",
         "pr-opened",
         "rejected",
+        "incident",
         "stage-prompt",
         "stage-gates-prompt",
         "transition-prompt",

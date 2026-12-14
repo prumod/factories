@@ -68,15 +68,34 @@ jobs:
           TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
+        # A deploy that fails to start or fails the health check rolls back to the image and checkout that ran before,
+        # then fails the job. deploy-reconcile does not retry a failed deploy, so the rollback stays in place.
+        # Not rolled back: database migrations the new image ran. The old image must tolerate the new schema.
         run: |
           set -euo pipefail
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           IMAGE="ghcr.io/${{ github.repository }}:sha-$TARGET_SHA"
           docker pull "$IMAGE"
-          docker tag "$IMAGE" factory:local
           cd /home/tiago/Desktop/repos/factory
+          previous_image="$(docker inspect factory-factory-1 --format '{{.Image}}' 2>/dev/null || true)"
+          previous_checkout="$(git rev-parse HEAD)"
+          start() {
+            docker compose -f deploy/docker-compose.yml up -d --no-build --wait --remove-orphans &&
+              curl -fsS -o /dev/null --retry 10 --retry-delay 3 --retry-all-errors http://127.0.0.1:8780/
+          }
+          docker tag "$IMAGE" factory:local
           git fetch origin main
           git checkout main
           git reset --hard "$TARGET_SHA"
-          docker compose -f deploy/docker-compose.yml up -d --no-build --wait --remove-orphans
-          curl -fsS -o /dev/null http://127.0.0.1:8780/
+          if start; then
+            exit 0
+          fi
+          if [ -z "$previous_image" ]; then
+            echo "::error::Deploy of $TARGET_SHA failed and no previous container exists to roll back to."
+            exit 1
+          fi
+          echo "::error::Deploy of $TARGET_SHA failed. Rolling back to image $previous_image, checkout $previous_checkout."
+          docker tag "$previous_image" factory:local
+          git reset --hard "$previous_checkout"
+          start || echo "::error::Rollback failed too. Production needs a hand."
+          exit 1

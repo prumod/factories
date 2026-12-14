@@ -2,6 +2,7 @@
 import { CommentRejectedError, footerKey, marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
+import type { IncidentTracker } from "../ctx.js";
 import type { TokenSource } from "../github-app.js";
 import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
@@ -631,5 +632,31 @@ export class GitHubIntake implements IntakeAdapter {
         throw refusedForGood(error) ? new CommentRejectedError(error.message, { cause: error }) : error;
       });
     return c.html_url;
+  }
+}
+
+/**
+ * Incident issues on GitHub. An issue is the factory's for a key when a Bot opened it and its body ends with the key's
+ * footer, so a redelivered incident finds the issue it opened and opens no second one.
+ */
+export class GitHubIncidents implements IncidentTracker {
+  constructor(private readonly gh: GitHubApi) {}
+
+  async file(repository: string, key: string, title: string, body: string, since: Date): Promise<string> {
+    const path = `/repos/${repository}/issues`;
+    const ours = (issues: Array<any>) => issues.find((i) => i.user?.type === "Bot" && footerKey(i.body) === key);
+    // An issue opened for the key is no older than its first attempt; the margin covers GitHub's clock.
+    const changed = { state: "all", since: new Date(since.getTime() - CLOCK_MARGIN_MS).toISOString() };
+    const listed = () => this.gh.paged(path, changed, Number.POSITIVE_INFINITY);
+    const existing = ours(await listed());
+    if (existing) return existing.html_url;
+    const issue = await this.gh.json("POST", path, {
+      json: { title, body: boundedComment(body, marker(key)) },
+      landed: async () => {
+        const found = ours(await listed());
+        return found && { status: 201, text: JSON.stringify(found) };
+      },
+    });
+    return issue.html_url;
   }
 }

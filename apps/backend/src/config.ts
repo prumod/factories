@@ -606,6 +606,12 @@ export class Config {
     return req(req(this.raw, "notify"), "events");
   }
 
+  /** The repository that receives incident issues (`incidents.repository`), or null when the factory files none. */
+  get incidentRepository(): string | null {
+    const incidents = this.raw.incidents as Dict | undefined;
+    return typeof incidents?.repository === "string" ? incidents.repository : null;
+  }
+
   get notifyAdapter(): string {
     return String(req(req(this.raw, "notify"), "adapter"));
   }

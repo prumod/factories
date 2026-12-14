@@ -271,6 +271,9 @@ CREATE TABLE IF NOT EXISTS access_requests (
   decided_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS access_requests_login ON access_requests (lower(login));
+-- The events kinds follow EVENT_KINDS: a database created with fewer kinds gets the current list.
+ALTER TABLE events DROP CONSTRAINT IF EXISTS events_kind_check;
+ALTER TABLE events ADD CONSTRAINT events_kind_check CHECK (kind IN (${EVENT_KINDS.map((kind) => `'${kind}'`).join(", ")}));
 -- Enforce the allowed step statuses on databases created before steps_status_check existed.
 DO $$
 BEGIN
