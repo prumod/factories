@@ -52,6 +52,8 @@ jobs:
           file: Dockerfile
           push: true
           tags: ghcr.io/${{ github.repository }}:staging-${{ steps.meta.outputs.sha }}
+          # A run waiting for its incident's fix continues once this commit contains it.
+          build-args: FACTORY_REVISION=${{ steps.meta.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

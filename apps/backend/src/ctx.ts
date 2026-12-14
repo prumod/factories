@@ -43,13 +43,29 @@ export interface IncidentIssue {
   labels: ReadonlyArray<string>;
 }
 
-/** Files incidents (`incidents.repository`) where a person or an agent picks them up. */
+/** An incident issue the tracker opened. */
+export interface FiledIssue {
+  url: string;
+  number: number;
+}
+
+/**
+ * Where an incident issue stands: open; fixed, closed by a merged pull request or a commit (`commit`: the merge commit or
+ * that commit); or closed any other way (not planned, or by hand), which leaves the run to a person.
+ */
+export type IncidentResolution = { state: "open" } | { state: "fixed"; commit: string } | { state: "closed" };
+
+/** Files incidents (`incidents.repository`) where a person or an agent picks them up, and reads how they end. */
 export interface IncidentTracker {
   /**
-   * Open the issue once per `key` and return its URL. `since` is no later than the first attempt for the key: an issue
-   * a lost answer hid is found among those changed since. A second call with the key returns that issue.
+   * Open the issue once per `key` and return it. `since` is no later than the first attempt for the key: an issue a
+   * lost answer hid is found among those changed since. A second call with the key returns that issue.
    */
-  file(issue: IncidentIssue, since: Date): Promise<string>;
+  file(issue: IncidentIssue, since: Date): Promise<FiledIssue>;
+  /** How issue `number` of `repository` stands now. */
+  resolution(repository: string, number: number): Promise<IncidentResolution>;
+  /** Whether `revision` contains `commit` in `repository`: false when either is not a commit there. */
+  contains(repository: string, commit: string, revision: string): Promise<boolean>;
 }
 
 /** The shared context of the engine and the step handlers (steps.Ctx, plus the store). */
@@ -60,6 +76,11 @@ export interface Ctx {
   notifier: Notifier;
   /** Files incident issues; the incident events of a factory without one stay pending. */
   incidents?: IncidentTracker;
+  /**
+   * The commit of the core this process runs (FACTORY_REVISION, set by the image build). A run that escalated with an
+   * incident continues once this commit contains the incident's fix; without it, none continues by itself.
+   */
+  revision?: string | undefined;
   /** The public dashboard origin (FACTORY_PUBLIC_URL), when configured. */
   publicUrl?: string | undefined;
   threadSync?: ThreadSyncAdapter;

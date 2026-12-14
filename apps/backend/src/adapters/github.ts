@@ -2,7 +2,7 @@
 import { CommentRejectedError, footerKey, marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
-import type { IncidentIssue, IncidentTracker } from "../ctx.js";
+import type { FiledIssue, IncidentIssue, IncidentResolution, IncidentTracker } from "../ctx.js";
 import type { TokenSource } from "../github-app.js";
 import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
@@ -655,14 +655,14 @@ export class GitHubIntake implements IntakeAdapter {
 export class GitHubIncidents implements IncidentTracker {
   constructor(private readonly gh: GitHubApi) {}
 
-  async file({ repository, key, title, body, labels }: IncidentIssue, since: Date): Promise<string> {
+  async file({ repository, key, title, body, labels }: IncidentIssue, since: Date): Promise<FiledIssue> {
     const path = `/repos/${repository}/issues`;
     const ours = (issues: Array<any>) => issues.find((i) => i.user?.type === "Bot" && footerKey(i.body) === key);
     // An issue opened for the key is no older than its first attempt; the margin covers GitHub's clock.
     const changed = { state: "all", since: new Date(since.getTime() - CLOCK_MARGIN_MS).toISOString() };
     const listed = () => this.gh.paged(path, changed, Number.POSITIVE_INFINITY);
     const existing = ours(await listed());
-    if (existing) return existing.html_url;
+    if (existing) return { url: existing.html_url, number: existing.number };
     const issue = await this.gh.json("POST", path, {
       json: { title, body: boundedComment(body, marker(key)), labels },
       landed: async () => {
@@ -670,6 +670,43 @@ export class GitHubIncidents implements IncidentTracker {
         return found && { status: 201, text: JSON.stringify(found) };
       },
     });
-    return issue.html_url;
+    return { url: issue.html_url, number: issue.number };
+  }
+
+  /** REST shows no closer on a `closed` event; GraphQL's ClosedEvent names the pull request or commit that closed it. */
+  async resolution(repository: string, number: number): Promise<IncidentResolution> {
+    const [owner, name] = repository.split("/");
+    const answer = await this.gh.json("POST", "/graphql", {
+      json: { query: CLOSER_QUERY, variables: { owner, name, number } },
+    });
+    if (answer?.errors?.length) throw new Error(`GraphQL: ${answer.errors.map((e: any) => e.message).join("; ")}`);
+    const issue = answer?.data?.repository?.issue;
+    if (!issue) throw new Error(`no issue ${repository}#${number}`);
+    if (issue.state === "OPEN") return { state: "open" };
+    const closer = issue.timelineItems?.nodes?.[0]?.closer;
+    const commit = closer?.__typename === "PullRequest" ? closer.mergeCommit?.oid : closer?.oid;
+    return issue.stateReason === "COMPLETED" && typeof commit === "string"
+      ? { state: "fixed", commit }
+      : { state: "closed" };
+  }
+
+  async contains(repository: string, commit: string, revision: string): Promise<boolean> {
+    const path = `/repos/${repository}/compare/${encodeURIComponent(commit)}...${encodeURIComponent(revision)}`;
+    const compared = await this.gh.json("GET", path, { ok: [200, 404] });
+    // `ahead`: the revision has the commit and more; `identical`: it is the commit.
+    return compared?.status === "ahead" || compared?.status === "identical";
   }
 }
+
+/** An issue's state and what closed it last: a merged pull request (its merge commit) or a commit. */
+const CLOSER_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      state
+      stateReason
+      timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
+        nodes { ... on ClosedEvent { closer { __typename ... on PullRequest { mergeCommit { oid } } ... on Commit { oid } } } }
+      }
+    }
+  }
+}`;

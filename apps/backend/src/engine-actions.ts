@@ -75,6 +75,12 @@ export interface OperatorRunActions {
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
 }
 
+/** The actions of one engine: the operator's, and the Continue the engine takes itself when an incident's fix is deployed. */
+export interface EngineRunActions extends OperatorRunActions {
+  /** Continue as an operator would, at `stateSeq`, with `reason` on the move. */
+  continueFixed(runId: string, stateSeq: number, reason: string): Promise<RunActionOutcome>;
+}
+
 export interface RunActions extends OperatorRunActions {
   createOperatorRun(factory: string, author: string, request: NewRunRequest): Promise<RunActionOutcome>;
   sendFollowUp(runId: string, author: string, text: string): Promise<RunActionOutcome>;
@@ -168,7 +174,7 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
 }
 
 /** Build the operator action implementations bound to one factory Engine. */
-export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): OperatorRunActions {
+export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): EngineRunActions {
   const { ctx } = host;
   const db = ctx.db;
 
@@ -267,6 +273,35 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it never reached ${step}`);
     }
     return { run, states, target: step };
+  }
+
+  /** Continue: move a resumable run back to its recorded resume target, fenced at `stateSeq` when given. */
+  async function resume(runId: string, stateSeq: number | undefined, reason: string): Promise<RunActionOutcome> {
+    const run = await loadRun(runId);
+    if (!isResumableState(run.state)) {
+      throw new RunActionError(
+        "wrong_state",
+        `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`,
+      );
+    }
+    assertStateSeq(run, "continue", stateSeq);
+    if (!run.resume_state) {
+      throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
+    }
+    if (
+      run.resume_state !== QUEUED_STATE &&
+      !isStepState(ctx.cfg, run.resume_state) &&
+      !isWaitState(run.resume_state)
+    ) {
+      throw new RunActionError(
+        "wrong_state",
+        `cannot continue run ${runId}: ${run.resume_state} is no longer available`,
+      );
+    }
+    const resumed = await moveForOperator(run, "continue", await gradedBeforePr(run, run.resume_state), reason, null, {
+      resume_state: null,
+    });
+    return { run: resumed };
   }
 
   /**
@@ -405,38 +440,9 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Oper
       return { run: stopped };
     },
 
-    async continueRun(runId, stateSeq) {
-      const run = await loadRun(runId);
-      if (!isResumableState(run.state)) {
-        throw new RunActionError(
-          "wrong_state",
-          `cannot continue run ${runId}: it is in ${run.state}, not ${RESUMABLE_STATES.join(" or ")}`,
-        );
-      }
-      assertStateSeq(run, "continue", stateSeq);
-      if (!run.resume_state) {
-        throw new RunActionError("wrong_state", `cannot continue run ${runId}: no resume state recorded`);
-      }
-      if (
-        run.resume_state !== QUEUED_STATE &&
-        !isStepState(ctx.cfg, run.resume_state) &&
-        !isWaitState(run.resume_state)
-      ) {
-        throw new RunActionError(
-          "wrong_state",
-          `cannot continue run ${runId}: ${run.resume_state} is no longer available`,
-        );
-      }
-      const resumed = await moveForOperator(
-        run,
-        "continue",
-        await gradedBeforePr(run, run.resume_state),
-        "resumed by operator",
-        null,
-        { resume_state: null },
-      );
-      return { run: resumed };
-    },
+    continueRun: (runId, stateSeq) => resume(runId, stateSeq, "resumed by operator"),
+
+    continueFixed: (runId, stateSeq, reason) => resume(runId, stateSeq, reason),
 
     async cancelRun(runId, stateSeq) {
       // The one action on an unfinished run stored without a definition format: the operator's way to clear it.

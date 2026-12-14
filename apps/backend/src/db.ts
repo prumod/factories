@@ -125,6 +125,17 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_pending ON events (created_at) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS events_run ON events (run_id, created_at);
+-- The incident issues the factory filed, one per run and escalation (key). state_seq is the run's after that
+-- escalation: while the run is still there, it waits for the incident's fix.
+CREATE TABLE IF NOT EXISTS incidents (
+  key TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  state_seq INTEGER NOT NULL,
+  repository TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  filed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS automation TEXT;
 -- The Harness that wrote a step's transcript: it picks how the transcript is read.
 ALTER TABLE steps ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
@@ -604,6 +615,16 @@ export type DecideAccessOutcome =
   | { kind: "already_decided"; request: AccessRequestRow };
 
 /** Every database operation the engine and the step handlers use; one method per db.py function. */
+/** An incident issue filed for a run's escalation (`key`), and the state_seq that escalation gave the run. */
+export interface Incident {
+  key: string;
+  run_id: string;
+  state_seq: number;
+  repository: string;
+  number: number;
+  url: string;
+}
+
 export interface Db {
   /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
   q<T = Dict>(sql: string, ...args: Array<unknown>): Promise<Array<T>>;
@@ -751,6 +772,10 @@ export interface Db {
   markEventDelivered(id: string, at: Date): Promise<void>;
   /** Count a failed delivery of a pending event and keep its error. */
   markEventFailed(id: string, error: string): Promise<void>;
+  /** Record an incident issue the tracker filed; recording the key again changes nothing. */
+  recordIncident(incident: Incident): Promise<void>;
+  /** The factory's incidents whose run is still ESCALATED at the state_seq it escalated to: they wait for a fix. */
+  awaitingIncidents(factory: string): Promise<Array<Incident>>;
   /**
    * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
    * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
@@ -1658,6 +1683,27 @@ export class PgDb implements Db {
 
   async markEventDelivered(id: string, at: Date): Promise<void> {
     await this.q("UPDATE events SET delivered_at = $2 WHERE id = $1 AND delivered_at IS NULL", id, at);
+  }
+
+  async recordIncident({ key, run_id: runId, state_seq: stateSeq, repository, number, url }: Incident): Promise<void> {
+    await this.q(
+      `INSERT INTO incidents (key, run_id, state_seq, repository, number, url) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (key) DO NOTHING`,
+      key,
+      runId,
+      stateSeq,
+      repository,
+      number,
+      url,
+    );
+  }
+
+  awaitingIncidents(factory: string): Promise<Array<Incident>> {
+    return this.q<Incident>(
+      `SELECT i.key, i.run_id, i.state_seq, i.repository, i.number, i.url FROM incidents i JOIN runs r ON r.id = i.run_id
+       WHERE r.factory = $1 AND r.state = 'ESCALATED' AND r.state_seq = i.state_seq ORDER BY i.filed_at, i.key`,
+      factory,
+    );
   }
 
   async markEventFailed(id: string, error: string): Promise<void> {
