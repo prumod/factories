@@ -66,6 +66,11 @@ COPY deploy/init.sh /app/deploy/init.sh
 # The image holds no factory definition: each registered repository's factory folder
 # (FACTORY_DEFINITIONS_PATH) brings one (docs/running.md "Registering a repository"). The process runs one engine per factory.
 
+# The commit this image is built from (deploy.yml, deploy-staging.yml): a run waiting for its incident's fix
+# continues once this commit contains the fix. Last, so a new commit rebuilds only this layer.
+ARG FACTORY_REVISION=""
+ENV FACTORY_REVISION=${FACTORY_REVISION}
+
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/backend/dist/src/cli.js", "serve"]

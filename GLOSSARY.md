@@ -174,5 +174,5 @@ An explicit, opt-in toggle (off by default) on Rewind and Rerun that resets the 
 _Avoid_: Reset (alone), force-push (for the dashboard toggle), rollback
 
 **Incident**:
-A run that escalated because one of its Steps kept failing (the sandbox, the Harness or the agent's result broke, not the task's outcome), filed as one issue in the definition's `incidents.repository`. A run that escalates on its own outcome, such as the Rework limit, is no Incident.
+A run that escalated because one of its Steps kept failing (the sandbox, the Harness or the agent's result broke, not the task's outcome), filed as one issue in the definition's `incidents.repository`. The run waits for the Incident's fix and continues by itself once the pull request that closed the issue is merged and deployed. A run that escalates on its own outcome, such as the Rework limit, is no Incident.
 _Avoid_: Bug report, alert, outage

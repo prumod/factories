@@ -16,7 +16,7 @@ import type { IntakeAdapter, Ticket } from "./intake.js";
 
 const log = getLogger("schedule");
 
-const PREFIX = "schedule:";
+export const PREFIX = "schedule:";
 const REF = /^schedule:([A-Za-z0-9._-]+):(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})Z$/;
 
 /** How late a firing may still start its run, unless the factory sets another window. */

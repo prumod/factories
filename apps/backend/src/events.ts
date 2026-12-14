@@ -100,7 +100,15 @@ export function notificationEvent(
  */
 export function incidentEvent(
   key: string,
-  payload: { repository: string; labels: Array<string>; title: string; body: string; issue_ref: string },
+  payload: {
+    repository: string;
+    labels: Array<string>;
+    title: string;
+    body: string;
+    issue_ref: string;
+    /** The state_seq the escalation's move gives the run. */
+    state_seq: number;
+  },
 ): NewEvent {
   return { kind: "incident", subject: key, payload: { key, ...payload } };
 }
