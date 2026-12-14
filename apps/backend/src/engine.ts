@@ -1672,13 +1672,14 @@ export class Engine<C extends Ctx = Ctx> {
    * The issue's text is rendered and redacted now, so the event holds what is filed.
    */
   private incident(run: Run, error: string, tries: number): Array<NewEvent> {
-    const repository = this.ctx.cfg.incidentRepository;
-    if (repository === null) return [];
+    const incidents = this.ctx.cfg.incidents;
+    if (incidents === null) return [];
     const redacted = this.ctx.redactor.text(error);
     const firstLine = redacted.split("\n", 1)[0]!.trim();
     return [
       incidentEvent(`${run.id}:incident:${run.state_seq}`, {
-        repository,
+        repository: incidents.repository,
+        labels: incidents.labels,
         title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
         body: this.ctx.redactor.text(this.ctx.cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
         issue_ref: run.issue_ref,

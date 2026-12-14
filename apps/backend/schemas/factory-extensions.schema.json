@@ -149,6 +149,15 @@
           "description": "The GitHub repository, OWNER/NAME, that receives one issue per incident. The factory's GitHub App must be able to open issues there.",
           "type": "string",
           "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "labels": {
+          "description": "Labels each incident issue opens with, such as the routing label of the factory that fixes incidents. Outside production each label L becomes L@<environment>, as automation labels do.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
         }
       }
     },

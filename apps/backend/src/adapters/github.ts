@@ -2,7 +2,7 @@
 import { CommentRejectedError, footerKey, marker, markerKey } from "./intake.js";
 import type { IntakeAdapter, RepositoryIdentity, Ticket } from "./intake.js";
 
-import type { IncidentTracker } from "../ctx.js";
+import type { IncidentIssue, IncidentTracker } from "../ctx.js";
 import type { TokenSource } from "../github-app.js";
 import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
@@ -229,6 +229,8 @@ export interface EventMatch {
   labels: ReadonlySet<string>;
   authors: ReadonlySet<string>;
   exclude: { assignees: ReadonlySet<string>; labels: ReadonlySet<string>; authors: ReadonlySet<string> };
+  /** A bot's assignment or labeling matches too (`skip_bots: none`). Absent: only a person's does. */
+  bots?: boolean;
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -255,7 +257,12 @@ export function lastAssignment(events: ReadonlyArray<TimelineEvent>, match: Even
     } else if (kind === "assigned") {
       // An assignment triggers a run only when the assignee is targeted and a human in `authors` performed it.
       const assignee = ev.assignee?.login;
-      if (assignee !== null && assignee !== undefined && assigneeAllowed(match, assignee) && byPerson(ev, match)) {
+      if (
+        assignee !== null &&
+        assignee !== undefined &&
+        assigneeAllowed(match, assignee) &&
+        byAllowedActor(ev, match)
+      ) {
         standing.set(loginOf(assignee), ev.created_at ?? "");
       }
     }
@@ -271,11 +278,14 @@ function assigneeAllowed(match: EventMatch, assignee: string): boolean {
   return listed && !match.exclude.assignees.has(login);
 }
 
-/** The event was made by a person (not a bot), by one of `authors` when that is not empty, and by none of the excluded. */
-function byPerson(ev: TimelineEvent, match: EventMatch): boolean {
+/**
+ * The event was made by a person (or by any actor, when the trigger accepts bots), by one of `authors` when that is not
+ * empty, and by none of the excluded.
+ */
+function byAllowedActor(ev: TimelineEvent, match: EventMatch): boolean {
   const login = loginOf(ev.actor?.login);
   return (
-    ev.actor?.type !== "Bot" &&
+    (match.bots === true || ev.actor?.type !== "Bot") &&
     (match.authors.size === 0 || match.authors.has(login)) &&
     !match.exclude.authors.has(login)
   );
@@ -293,7 +303,7 @@ export function lastLabeling(events: ReadonlyArray<TimelineEvent>, match: EventM
     if (!name) continue;
     const wanted = match.labels.size === 0 ? !match.exclude.labels.has(name) : match.labels.has(name);
     if (!wanted) continue;
-    if (ev.event === "labeled" && byPerson(ev, match)) at.set(name, ev.created_at ?? "");
+    if (ev.event === "labeled" && byAllowedActor(ev, match)) at.set(name, ev.created_at ?? "");
     else if (ev.event === "unlabeled") at.delete(name);
   }
   return [...at.values()].sort().at(-1) ?? null;
@@ -314,6 +324,8 @@ export interface EventTrigger {
   labels: ReadonlyArray<string>;
   authors: ReadonlyArray<string>;
   exclude?: TriggerExclusions;
+  /** Warp's `skip_bots`: `all` (the default) ignores what bots did; `none` lets a bot's assignment or labeling match. */
+  skipBots?: "all" | "none";
 }
 
 export interface GitHubIntakeOptions {
@@ -351,6 +363,7 @@ function filtersOf(t: EventTrigger): Filters {
       labels: new Set(t.exclude?.labels),
       authors: logins(t.exclude?.authors),
     },
+    bots: t.skipBots === "none",
   };
 }
 
@@ -642,7 +655,7 @@ export class GitHubIntake implements IntakeAdapter {
 export class GitHubIncidents implements IncidentTracker {
   constructor(private readonly gh: GitHubApi) {}
 
-  async file(repository: string, key: string, title: string, body: string, since: Date): Promise<string> {
+  async file({ repository, key, title, body, labels }: IncidentIssue, since: Date): Promise<string> {
     const path = `/repos/${repository}/issues`;
     const ours = (issues: Array<any>) => issues.find((i) => i.user?.type === "Bot" && footerKey(i.body) === key);
     // An issue opened for the key is no older than its first attempt; the margin covers GitHub's clock.
@@ -651,7 +664,7 @@ export class GitHubIncidents implements IncidentTracker {
     const existing = ours(await listed());
     if (existing) return existing.html_url;
     const issue = await this.gh.json("POST", path, {
-      json: { title, body: boundedComment(body, marker(key)) },
+      json: { title, body: boundedComment(body, marker(key)), labels },
       landed: async () => {
         const found = ours(await listed());
         return found && { status: 201, text: JSON.stringify(found) };

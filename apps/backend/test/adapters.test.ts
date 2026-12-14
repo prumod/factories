@@ -11,6 +11,7 @@ import {
   splitRef,
 } from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
+import type { IncidentIssue } from "../src/ctx.js";
 import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
 import { cutSlackText, NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
@@ -693,11 +694,20 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     number: number;
     title: string;
     body: string;
+    labels?: Array<{ name: string }>;
     html_url: string;
     user: { type: string };
     updated_at: string;
   };
   const SINCE = new Date("2026-06-01T12:00:00Z");
+  const incident = (over: Partial<IncidentIssue> = {}): IncidentIssue => ({
+    repository: "acme/factory",
+    key: "run-1:incident:3",
+    title: "t",
+    body: "Body",
+    labels: [],
+    ...over,
+  });
 
   /** The repository's issues behind GitHub's REST paths: `state=all` and `since` on the update time. `lose` drops the first POST's answer after storing it. */
   function repository(opts: { seed?: Array<Stored>; lose?: boolean } = {}) {
@@ -712,12 +722,17 @@ describe("an incident filed through the GitHub client opens one issue", () => {
         const visible = stored.filter((i) => since === null || i.updated_at >= since);
         return new Response(JSON.stringify(page === 1 ? visible : []), { status: 200 });
       }
-      const { title, body } = JSON.parse(String(init.body)) as { title: string; body: string };
+      const { title, body, labels } = JSON.parse(String(init.body)) as {
+        title: string;
+        body: string;
+        labels: Array<string>;
+      };
       const number = stored.length + 1;
       const issue = {
         number,
         title,
         body,
+        labels: labels.map((name) => ({ name })),
         html_url: `https://github.example.test/acme/factory/issues/${number}`,
         user: { type: "Bot" },
         updated_at: SINCE.toISOString(),
@@ -736,7 +751,7 @@ describe("an incident filed through the GitHub client opens one issue", () => {
   test("opens an issue in the incidents repository with the key as its footer", async () => {
     const { stored, incidents } = repository();
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "triage step failed", "Body", SINCE);
+    const url = await incidents.file(incident({ title: "triage step failed" }), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/1");
     expect(stored.map(({ title, body }) => [title, body])).toEqual([
@@ -744,11 +759,19 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     ]);
   });
 
+  test("opens the issue with the incident's labels", async () => {
+    const { stored, incidents } = repository();
+
+    await incidents.file(incident({ labels: ["factory:Factory@staging"] }), SINCE);
+
+    expect(stored.map(({ labels }) => labels)).toEqual([[{ name: "factory:Factory@staging" }]]);
+  });
+
   test("a second delivery of the incident finds the issue and opens none", async () => {
     const { stored, incidents } = repository();
 
-    const first = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
-    const second = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const first = await incidents.file(incident(), SINCE);
+    const second = await incidents.file(incident(), SINCE);
 
     expect(second).toBe(first);
     expect(stored).toHaveLength(1);
@@ -757,7 +780,7 @@ describe("an incident filed through the GitHub client opens one issue", () => {
   test("a POST whose answer was lost after GitHub stored it opens no second issue", async () => {
     const { stored, requests, incidents } = repository({ lose: true });
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const url = await incidents.file(incident(), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/1");
     expect(stored).toHaveLength(1);
@@ -775,7 +798,7 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     };
     const { stored, incidents } = repository({ seed: [quoted] });
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const url = await incidents.file(incident(), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/2");
     expect(stored).toHaveLength(2);

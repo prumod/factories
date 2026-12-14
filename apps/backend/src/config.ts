@@ -238,6 +238,8 @@ export interface GitHubTrigger {
   labels: Array<string>;
   authors: Array<string>;
   exclude: GitHubExclusions;
+  /** Warp's `skip_bots`: `none` lets a bot's assignment or labeling start a run; `all` (the default) does not. */
+  skipBots: "all" | "none";
   /** A 0.1 trigger: logins compare without case, absent filters are wildcards, and only declared filters apply. */
 }
 
@@ -457,6 +459,7 @@ export class Config {
         labels: withEnvironment(labels!.notIn),
         authors: [...authors!.notIn],
       },
+      skipBots: t.filter?.skip_bots === "none" ? "none" : "all",
     };
   }
 
@@ -606,10 +609,17 @@ export class Config {
     return req(req(this.raw, "notify"), "events");
   }
 
-  /** The repository that receives incident issues (`incidents.repository`), or null when the factory files none. */
-  get incidentRepository(): string | null {
+  /**
+   * Where incident issues go (`incidents`), or null when the factory files none: the repository, and the labels each
+   * issue carries, with the deployment's environment suffix (as automation labels have) so the factory of the same
+   * environment picks the issue up.
+   */
+  get incidents(): { repository: string; labels: Array<string> } | null {
     const incidents = this.raw.incidents as Dict | undefined;
-    return typeof incidents?.repository === "string" ? incidents.repository : null;
+    if (typeof incidents?.repository !== "string") return null;
+    const labels: Array<string> = incidents.labels ?? [];
+    const env = this.environment;
+    return { repository: incidents.repository, labels: env === null ? labels : labels.map((l) => `${l}@${env}`) };
   }
 
   get notifyAdapter(): string {

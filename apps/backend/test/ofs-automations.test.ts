@@ -145,6 +145,55 @@ describe("filters accept a plain list, in and not_in", () => {
   });
 });
 
+describe("skip_bots: none lets a bot's assignment or labeling start a run", () => {
+  const app = { type: "Bot", login: "factory-app[bot]" };
+  const byBot = (name: string) => ({
+    event: "labeled",
+    label: { name },
+    actor: app,
+    created_at: "2026-11-25T10:00:00Z",
+  });
+
+  test("issue_labeled: a label the bot added starts a run, and authors still narrows it to that bot", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: [byBot("go")] });
+    gh.issue(2, {
+      labels: ["go"],
+      events: [{ ...byBot("go"), actor: { type: "Bot", login: "other-app[bot]" } }],
+    });
+    const root = definition({
+      auto: github(
+        "issue_labeled",
+        '{repos: [example/api], labels: [go], authors: ["factory-app[bot]"], skip_bots: none}',
+      ),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("issue_assigned: an assignment the bot made starts a run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, {
+      labels: ["go"],
+      assignees: ["dev"],
+      events: [
+        byBot("go"),
+        { event: "assigned", assignee: { login: "dev" }, actor: app, created_at: "2026-11-25T10:01:00Z" },
+      ],
+    });
+    const root = definition({
+      auto: github("issue_assigned", "{repos: [example/api], labels: [go], assignees: [dev], skip_bots: none}"),
+    });
+    expect(await started(root, gh)).toEqual([["auto", 1]]);
+  });
+
+  test("without it, the same bot's label starts no run", async () => {
+    const gh = new FakeGitHub(REPO);
+    gh.issue(1, { labels: ["go"], events: [byBot("go")] });
+    const root = definition({ auto: github("issue_labeled", "{repos: [example/api], labels: [go], skip_bots: all}") });
+    expect(await started(root, gh)).toEqual([]);
+  });
+});
+
 describe("Warp's documented examples load and start runs (B1)", () => {
   test("issue_assigned with repos and labels and no assignee filter starts a run for any person's assignment", async () => {
     const gh = new FakeGitHub(REPO);
