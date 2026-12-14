@@ -514,7 +514,6 @@ export class Engine<C extends Ctx = Ctx> {
       this.lastSandboxSweep = Date.now() / 1000;
       await this.sweepSandboxes();
     }
-    await this.continueFixedRuns();
     const runs = await this.db.openRuns(this.ctx.cfg.name);
     runs.push(...(await this.db.pendingFollowUpRuns(this.ctx.cfg.name)));
     for (const run of runs) {
@@ -525,10 +524,14 @@ export class Engine<C extends Ctx = Ctx> {
         else log.exception(`advancing run ${run.id} failed`, error);
       }
     }
+    // After the open runs, so a slow GitHub delays no active run.
+    await this.continueFixedRuns();
   }
 
   /** When each waiting incident's issue was last read in this process, in seconds, by key. */
   private readonly incidentChecks = new Map<string, number>();
+  /** Fix commits the core this process runs does not contain, as `repository@commit`: its revision cannot change. */
+  private readonly undeployedFixes = new Set<string>();
 
   /**
    * Continue each run that escalated with an incident once the incident's fix is deployed: its issue was closed as
@@ -549,7 +552,12 @@ export class Engine<C extends Ctx = Ctx> {
       try {
         const resolution = await tracker.resolution(incident.repository, incident.number);
         if (resolution.state !== "fixed") continue;
-        if (!(await tracker.contains(incident.repository, resolution.commit, revision))) continue;
+        const fix = `${incident.repository}@${resolution.commit}`;
+        if (this.undeployedFixes.has(fix)) continue;
+        if (!(await tracker.contains(incident.repository, resolution.commit, revision))) {
+          this.undeployedFixes.add(fix);
+          continue;
+        }
         const reason = `resumed: the fix of ${incident.url} (${resolution.commit.slice(0, 12)}) is deployed`;
         await this.actions.continueFixed(incident.run_id, incident.state_seq, reason);
         log.info(`run ${incident.run_id}: ${reason}`);

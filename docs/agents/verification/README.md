@@ -17,7 +17,9 @@ Forces a step of a `prumod/factory-test` run to keep failing on staging, then ch
 3. `incidents.sh filed ISSUE` waits for the run to escalate and fails unless exactly one issue that a Bot opened in
    `prumod/factories` names the run.
 4. When the fix is merged and deployed, `incidents.sh continued ISSUE` waits for the run to leave `ESCALATED` and for
-   a step to succeed after the escalation.
+   a step to succeed after the escalation. Staging deploys pull request heads, not `main`: after the merge, run the
+   `deploy-staging` workflow on `main` (`gh workflow run deploy-staging.yml -R prumod/factories -f ref=main`) so the
+   staging core contains the merge commit.
 5. `incidents.sh cleanup` deletes the branch, so staging runs `prumod/factory-test` from `main` again. Close the test
    and incident issues.
 

@@ -692,7 +692,8 @@ export class GitHubIncidents implements IncidentTracker {
 
   async contains(repository: string, commit: string, revision: string): Promise<boolean> {
     const path = `/repos/${repository}/compare/${encodeURIComponent(commit)}...${encodeURIComponent(revision)}`;
-    const compared = await this.gh.json("GET", path, { ok: [200, 404] });
+    // Page 2 of one commit per page carries the status without the commits and file diffs, which run to megabytes.
+    const compared = await this.gh.json("GET", path, { params: { per_page: 1, page: 2 }, ok: [200, 404] });
     // `ahead`: the revision has the commit and more; `identical`: it is the commit.
     return compared?.status === "ahead" || compared?.status === "identical";
   }

@@ -15,7 +15,7 @@ import { load } from "../src/config.js";
 import type { EngineCtx, IncidentResolution, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA } from "../src/db.js";
 import type { RevertPending, Run, Step } from "../src/db.js";
-import { Engine } from "../src/engine.js";
+import { Engine, INCIDENT_CHECK_INTERVAL_S } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { eventId } from "../src/event-id.js";
 import { createPushBroker } from "../src/push-broker.js";
@@ -128,6 +128,8 @@ class DbTestWorld {
   revisions = new Map<string, Array<string>>();
   /** The incident issues read for their resolution, in order. */
   resolutionReads: Array<number> = [];
+  /** The fix commits compared with a core revision, in order. */
+  containsReads: Array<string> = [];
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
   sandboxes: Array<SandboxInfo> = [];
   deletedSandboxes: Array<string> = [];
@@ -213,7 +215,10 @@ class DbTestWorld {
           w.resolutionReads.push(number);
           return w.resolutions.get(number) ?? { state: "open" };
         },
-        contains: async (_repository, commit, revision) => (w.revisions.get(revision) ?? []).includes(commit),
+        contains: async (_repository, commit, revision) => {
+          w.containsReads.push(commit);
+          return (w.revisions.get(revision) ?? []).includes(commit);
+        },
       },
       sandboxes: {
         list: async () => w.sandboxes,
@@ -878,7 +883,9 @@ describe("engine on Postgres", () => {
     await cycle(new Engine(ctx), w);
     const waiting = (await db.getRun(run.id))!;
     // A deploy starts a process on a core that contains it: the run continues where it failed.
+    // It moves back to triage at the end of one tick, runs the step on the next, and moves on after that.
     const deployed = new Engine({ ...ctx, revision: "rev-with-fix" });
+    await cycle(deployed, w);
     await cycle(deployed, w);
     await cycle(deployed, w);
     const after = await db.states(run.id);
@@ -899,6 +906,39 @@ describe("engine on Postgres", () => {
 
     expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
     expect(w.resolutionReads).toEqual([incident.number, incident.number]);
+  });
+
+  dbTest("a merged fix the running core does not contain is compared once per process", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    const eng = new Engine(ctx);
+
+    await cycle(eng, w);
+    // The next read after the interval, without waiting for it.
+    vi.setSystemTime(Date.now() + INCIDENT_CHECK_INTERVAL_S * 1000);
+    try {
+      await cycle(eng, w);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(w.resolutionReads).toEqual([incident.number, incident.number]);
+    expect(w.containsReads).toEqual(["fix-commit"]);
+  });
+
+  dbTest("a run that a newer run of its issue replaced no longer waits for the incident's fix", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    w.revisions.set("rev", ["fix-commit"]);
+    const eng = new Engine(ctx);
+    const retried = await eng.retryRun(run.id);
+
+    await cycle(eng, w);
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(retried.run.id).not.toBe(run.id);
+    expect(w.resolutionReads).toEqual([]);
   });
 
   dbTest("a run an operator moved after its escalation no longer waits for the incident's fix", async () => {

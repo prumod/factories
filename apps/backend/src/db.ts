@@ -8,7 +8,7 @@ import { isTerminalState, TERMINAL_STATES } from "@factory/api/run-states";
 
 import type { Harness, SchedulerSettings } from "./config.js";
 import type { RepositoryIdentity } from "./adapters/intake.js";
-import { isScheduleRef } from "./adapters/schedule.js";
+import { isScheduleRef, PREFIX as SCHEDULE_PREFIX } from "./adapters/schedule.js";
 import { eventId } from "./event-id.js";
 import { effectAsEvent, EVENT_KINDS } from "./events.js";
 import type { EffectRow, EventKind, EventRow, NewEvent } from "./events.js";
@@ -774,7 +774,10 @@ export interface Db {
   markEventFailed(id: string, error: string): Promise<void>;
   /** Record an incident issue the tracker filed; recording the key again changes nothing. */
   recordIncident(incident: Incident): Promise<void>;
-  /** The factory's incidents whose run is still ESCALATED at the state_seq it escalated to: they wait for a fix. */
+  /**
+   * The factory's incidents whose run is still ESCALATED at the state_seq it escalated to and is still its ref's latest
+   * run (see scopeOf): they wait for a fix. A run that a newer run of its issue replaced (a retry, a new run) waits no more.
+   */
   awaitingIncidents(factory: string): Promise<Array<Incident>>;
   /**
    * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
@@ -1701,8 +1704,13 @@ export class PgDb implements Db {
   awaitingIncidents(factory: string): Promise<Array<Incident>> {
     return this.q<Incident>(
       `SELECT i.key, i.run_id, i.state_seq, i.repository, i.number, i.url FROM incidents i JOIN runs r ON r.id = i.run_id
-       WHERE r.factory = $1 AND r.state = 'ESCALATED' AND r.state_seq = i.state_seq ORDER BY i.filed_at, i.key`,
+       WHERE r.factory = $1 AND r.state = 'ESCALATED' AND r.state_seq = i.state_seq
+         AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.issue_ref = r.issue_ref
+                           AND (n.factory = r.factory OR r.issue_ref NOT LIKE $2)
+                           AND (n.created_at, n.arrival_at) > (r.created_at, r.arrival_at))
+       ORDER BY i.filed_at, i.key`,
       factory,
+      `${SCHEDULE_PREFIX}%`,
     );
   }
 
