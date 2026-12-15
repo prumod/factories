@@ -1,0 +1,70 @@
+{
+  "paths": {
+    "default": "high",
+    "low": [
+      "docs/**",
+      "**/*.md",
+      "apps/browser/src/**",
+      "apps/browser/e2e/**",
+      "features/**",
+      "research_notes/**",
+      "reports/**",
+      ".github/projections/**"
+    ],
+    "medium": [
+      "apps/backend/src/**",
+      "apps/backend/test/**",
+      "apps/backend/defaults/**",
+      "apps/backend/schemas/**",
+      "apps/browser/*",
+      "packages/**",
+      "scripts/**",
+      "package.json",
+      "bun.lock",
+      "AGENTS.md",
+      "CODING_STANDARDS.md",
+      "docs/testing.md"
+    ],
+    "high": [
+      ".github/workflows/**",
+      ".github/CODEOWNERS",
+      ".prumod-factory/**",
+      ".pr-risk.json",
+      ".gitleaks.toml",
+      "deploy/**",
+      "docker/**",
+      "Dockerfile",
+      "lefthook.yml",
+      "oxlint.config.ts",
+      "oxlint.baseline.ts",
+      ".dependency-cruiser.cjs",
+      "scripts/oxlint/**",
+      "scripts/{check-core,check-tests,check-no-js-sources,secret-scan,lint-workflows}.sh",
+      "**/vitest.config.ts",
+      "**/playwright.config.ts",
+      "apps/backend/test/require-db-in-ci.ts",
+      "apps/backend/src/{redact,gitops,push-broker,github-app,deployment-secrets,secrets-compare,opensandbox,connections,guardrails,tamper,setup,dashboard}.ts",
+      "apps/backend/src/migrations/**",
+      "apps/backend/schemas/policy.schema.json",
+      "apps/backend/defaults/policies/**"
+    ]
+  },
+  "oneWay": [
+    {
+      "paths": ["apps/backend/src/db.ts"],
+      "added": "\\bDROP\\s+(?:TABLE|COLUMN|SCHEMA)\\b|\\bTRUNCATE\\b|\\bRENAME\\s+(?:COLUMN|TO)\\b|ALTER\\s+COLUMN\\s+\\S+\\s+(?:SET\\s+DATA\\s+)?TYPE",
+      "because": "a destructive schema change: a deploy rollback does not undo it"
+    },
+    {
+      "paths": ["apps/backend/src/migrations/**", "**/*.sql"],
+      "added": "\\b(?:DROP|TRUNCATE|RENAME|DELETE\\s+FROM)\\b",
+      "because": "a destructive schema or data change: a deploy rollback does not undo it"
+    }
+  ],
+  "tests": {
+    "paths": ["**/*.test.*", "**/*.spec.*", "**/test/**", "**/e2e/**"],
+    "declaration": "\\b(?:it|test|describe|dbTest|storeTest)(?:\\.each\\b[^(]*)?\\s*\\(",
+    "skip": "\\.(?:skip|only|todo)\\s*\\(|\\b(?:xit|xtest|xdescribe)\\s*\\("
+  },
+  "agentClears": "low"
+}
