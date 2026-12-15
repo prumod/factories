@@ -3,7 +3,7 @@
 - Work items: https://github.com/prumod/factories/issues (see `docs/agents/issue-tracker.md`).
 - Read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/` first (`docs/agents/domain.md`).
 - Docs: run/setup `docs/running.md`, code rules `CODING_STANDARDS.md`, tests `docs/testing.md`, repo map `docs/layout.md` (read it before changing definition files, the template event system or the core).
-- Merge risk: `.pr-risk.json` classifies this repo's paths for the [pr-risk](https://github.com/TiagoJacinto/pr-risk) skill. pr-risk reads it from the base branch, so change it in a pull request of its own.
+- Merge risk: `.pr-risk.json` classifies this repo's paths for the [pr-risk](https://github.com/TiagoJacinto/risk-skills/tree/main/skills/pr-risk) skill. pr-risk reads it from the base branch, so change it in a pull request of its own.
 
 ## Landmines
 
