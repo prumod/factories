@@ -280,6 +280,8 @@ function checkUnavailable(raw: Dict, keys: ReadonlyArray<string>, source: string
 
 function readRunner(coreDir: string, file: string): Dict {
   const runner = checkOfsSchema(coreDir, "runner.schema.json", file, parseYaml(readFileSync(file, "utf8"), file));
+  if ("x-workspace-tools" in runner && typeof runner["x-workspace-tools"] !== "boolean")
+    throw new Error(`${file}: x-workspace-tools must be a boolean`);
   const os = runner.platform?.os ?? "linux";
   if (os !== "linux") throw new Error(`${file}: runner platform '${os}' is not supported yet`);
   if (runner.capabilities?.computerUse === true) throw new Error(`${file}: runner computerUse is not supported yet`);

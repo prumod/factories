@@ -10,6 +10,8 @@ Read this before adding or changing a test, or before choosing how to verify a c
 | Backend database tests (same files; `dbTest` blocks) | `bun run test` | every PR | the above plus a throwaway Postgres | the same unmanaged services |
 | Dashboard E2E (Playwright, `apps/browser/e2e/`) | `bun run e2e` | every PR | Chromium, the built dashboard, `cmdServe`, Postgres | GitHub (`startGitHubFake`), the Harness |
 
+In this repository's factory, the Runner installs Bun and `factory-test-initdb` (a link to PostgreSQL 16's `initdb`) outside the checkout. Both `bun run test` and direct `bun run --cwd apps/backend test <file>` commands run with a throwaway database. The latter reuses a supplied `FACTORY_TEST_DATABASE_URL`. CI still fails if the tests start without a database.
+
 ## Rules
 
 - **Replace only what the factory does not own.** GitHub, OpenSandbox, Claude (and `agy`) and Slack are fake in the PR suites. Postgres, `git` and the filesystem are real in any test that proves their behavior (advisory locks, `state_seq`, transactions, pushed refs).

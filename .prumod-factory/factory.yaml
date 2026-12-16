@@ -95,9 +95,7 @@ protected_paths:
   # The factory's own definition: a run must not change the rules that run it.
   - ".prumod-factory/**"
 # The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
-# The runner's setup puts bun in /workspace/.tools; the core, the scripts and the
-# backend's vitest suite run here. Postgres tests skip without a database.
-test_command: "export PATH=/workspace/.tools/node_modules/.bin:$PATH && bun run build && bun run typecheck:built && bun run --cwd apps/backend test && scripts/validate.sh .prumod-factory && scripts/check-core.sh"
+test_command: "bun run build && bun run typecheck:built && bun run test && scripts/validate.sh .prumod-factory && scripts/check-core.sh"
 # Seconds between polls of the GitHub automation triggers.
 poll_interval_seconds: 20
 

@@ -5,6 +5,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { assignmentFor } from "../src/blueprint.js";
 import * as config from "../src/config.js";
+import { SANDBOX_PATH } from "../src/opensandbox.js";
+import { sandboxStart } from "../src/sandbox-runner.js";
 import { runBranch } from "../src/gitops.js";
 import { registerCoreTemplates } from "../src/core-templates.js";
 import { EVENTS } from "../src/templates.js";
@@ -68,10 +70,18 @@ describe("definition", () => {
     expect(p).not.toContain("agentType");
   });
 
+  test("only opted-in runners append workspace tools after the image and bundled tools", () => {
+    const start = (dir: string) => sandboxStart(config.load(dir), { id: "run" }, { id: "step", state: "implement" });
+    expect(start(ENGINE_DEF).env).toEqual({});
+    expect(start(SHIPPED_DEF).env).toEqual({ PATH: `${SANDBOX_PATH}:/workspace/.tools/bin` });
+  });
+
   test("test_runner_maps_to_a_sandbox_spec", () => {
     const cfg = config.load(ENGINE_DEF);
     const spec = cfg.runner(assignmentFor(cfg, "implement").runner);
-    expect(new Set(Object.keys(spec))).toEqual(new Set(["image", "cpu", "memory", "setup", "egress"]));
+    expect(new Set(Object.keys(spec))).toEqual(
+      new Set(["image", "cpu", "memory", "setup", "workspaceTools", "egress"]),
+    );
     expect(spec.memory.endsWith("Gi")).toBe(true);
   });
 
