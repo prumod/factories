@@ -262,6 +262,7 @@ export interface SandboxSpec {
   cpu: string;
   memory: string;
   setup: Array<string>;
+  workspaceTools: boolean;
   egress: Array<string>;
 }
 
@@ -680,6 +681,7 @@ export class Config {
       image: r.platform.linux.dockerImage,
       cpu: String(shape.vcpus),
       memory: `${shape.memoryGb}Gi`,
+      workspaceTools: r["x-workspace-tools"] === true,
       setup: (r.setupCommands ?? []).filter((line: string | null) => line !== null),
       egress: this.ofsEgress(workerName),
     };

@@ -25,26 +25,21 @@ export const FACTORY = "factory-test";
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The definition for the wait scenarios: built once per test file that imports this module. */
-let definitionDir: string | undefined;
-export function waitsDefinition(): string {
-  if (definitionDir) return definitionDir;
-  definitionDir = variant((factory) => {
-    const plan = stageOf(factory, "plan");
-    delete factory.blueprint.stages.plan;
-    factory.blueprint.stages.spec = {
-      ...plan,
-      rework_limit: 1,
-      to: [
-        { stage: "spec", when: "The plan needs rework" },
-        { stage: "implement", when: "The plan is ready" },
-      ],
-    };
-    stageOf(factory, "triage").to = "spec";
-    factory.timeouts_minutes.spec = factory.timeouts_minutes.plan;
-    delete factory.timeouts_minutes.plan;
-  });
-  return definitionDir;
-}
+const definitionDir = variant((factory) => {
+  const plan = stageOf(factory, "plan");
+  delete factory.blueprint.stages.plan;
+  factory.blueprint.stages.spec = {
+    ...plan,
+    rework_limit: 1,
+    to: [
+      { stage: "spec", when: "The plan needs rework" },
+      { stage: "implement", when: "The plan is ready" },
+    ],
+  };
+  stageOf(factory, "triage").to = "spec";
+  factory.timeouts_minutes.spec = factory.timeouts_minutes.plan;
+  delete factory.timeouts_minutes.plan;
+});
 
 export function makeTicket(): Ticket {
   return {
@@ -134,7 +129,7 @@ export class Waits {
 
 /** A fresh run in `stage`, with its Worker in a sandbox and the engine that runs it. */
 export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
-  const cfg = load(waitsDefinition());
+  const cfg = load(definitionDir);
   const { remote } = makeRemote();
   const dataDir = tmp("factory-data-");
   const sb = new LocalSandboxes(() => undefined);

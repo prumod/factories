@@ -1,12 +1,20 @@
 # Copied from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt.
 description: >-
-  Runs prumod/factory's Bun workspace. The node:22-bookworm-slim image
-  provides Node 22 for the core, vitest and scripts/validate.sh. Setup
-  installs bun 1.4.4 (pinned in the root package.json) into /workspace/.tools,
-  outside the repository, then installs the workspace dependencies.
+  Node 22 runs the core and Vitest. Install Bun and a local Postgres server
+  outside the checkout so each test command can start its own database.
+x-workspace-tools: true
 setupCommands:
-  - npm install --prefix /workspace/.tools bun@1.4.4
-  - /workspace/.tools/node_modules/.bin/bun install --frozen-lockfile
+  - npm install --prefix /workspace/.tools bun@1.4.4 @embedded-postgres/linux-x64@16.16.0-beta.19
+  - >-
+    mkdir -p /workspace/.tools/bin &&
+    ln -sf /workspace/.tools/node_modules/.bin/bun /workspace/.tools/bin/bun &&
+    ln -sf /workspace/.tools/node_modules/@embedded-postgres/linux-x64/native/bin/initdb /workspace/.tools/bin/factory-test-initdb
+  # Debian login shells reset PATH. Keep the same tools as non-login done checks.
+  - printf 'export PATH="%s"\n' "$PATH" > "$HOME/.profile"
+  - bun install --frozen-lockfile
+  # The spec examples run corepack enable. It writes shims beside the command
+  # found on PATH, so give Bun scripts a user-writable location for them.
+  - ln -sf "$(command -v corepack)" node_modules/.bin/corepack
 instanceShape:
   vcpus: 2
   memoryGb: 4

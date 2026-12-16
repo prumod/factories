@@ -10,6 +10,8 @@ Read this before adding or changing a test, or before choosing how to verify a c
 | Backend database tests (same files; `dbTest` blocks) | `bun run test` | every PR | the above plus a throwaway Postgres | the same unmanaged services |
 | Dashboard E2E (Playwright, `apps/browser/e2e/`) | `bun run e2e` | every PR | Chromium, the built dashboard, `cmdServe`, Postgres | GitHub (`startGitHubFake`), the Harness |
 
+In this repository's factory, the Runner installs Bun and `factory-test-initdb` (a link to PostgreSQL 16's `initdb`) outside the checkout. Both `bun run test` and direct `bun run --cwd apps/backend test <file>` commands run with a throwaway database. The latter reuses a supplied `FACTORY_TEST_DATABASE_URL`. CI still fails if the tests start without a database.
+
 ## Rules
 
 - **Replace only what the factory does not own.** GitHub, OpenSandbox, Claude (and `agy`) and Slack are fake in the PR suites. Postgres, `git` and the filesystem are real in any test that proves their behavior (advisory locks, `state_seq`, transactions, pushed refs).
@@ -27,6 +29,7 @@ Read this before adding or changing a test, or before choosing how to verify a c
 ## Gates
 
 - **Pull request** (`.github/workflows/validate.yml`): two parallel jobs. `typescript` runs `bun run check` (build, typecheck, `bun run test`, `scripts/validate.sh`, `scripts/check-core.sh`); `e2e` runs `bun run e2e`. `bun run ci` runs both in order on your machine, building once.
+- **Shared hosts** — Backend Vitest runs one worker per available CPU, up to six by default. For three simultaneous worktrees on the same host, run `VITEST_MAX_WORKERS=2 bun run check` in each. Vitest reads the positive integer directly. This setting only affects the tests. Each test releases its temporary directories and databases during teardown. Shared fixtures are deleted at the end of the file.
 - **Speed:** `bun run check` runs typecheck, the tests and the definition checks in parallel after one build (`scripts/parallel.sh`). `bun run e2e` runs the Playwright suite once with one server and one database per worker (`apps/browser/playwright.config.ts`; `apps/browser/e2e/world.ts`). The seeded specs write to their worker's database, so they run in parallel across workers. Workers default to `min(8, max(4, CPU cores))`; `E2E_WORKERS` sets them. Every run starts one server per worker, even for one spec: for a quick run, set `E2E_WORKERS=2`. One spec: the command in `AGENTS.md`.
 - **Pre-push** (`lefthook.yml`, installed by `bun install`): `bun run typecheck`, then `scripts/validate.sh` and `scripts/check-core.sh`. It takes about 30 seconds and does not run the tests, which CI runs.
 - **A CI test run without `FACTORY_TEST_DATABASE_URL` fails** (`apps/backend/test/require-db-in-ci.ts`), so the database tests cannot be skipped there.

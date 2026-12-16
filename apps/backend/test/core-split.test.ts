@@ -16,7 +16,7 @@ function run(cwd: string): SpawnSyncReturns<string> {
   return spawnSync(join(cwd, "scripts", "check-core.sh"), [], {
     cwd,
     encoding: "utf8",
-    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
   });
 }
 

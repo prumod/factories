@@ -98,6 +98,11 @@ const INVALID: Array<Case> = [
     stderr: "linux-small",
   },
   {
+    name: "runner workspace tools require a boolean",
+    mutate: (d) => edit(join(d, "runners/linux-small.yaml"), "platform:", 'x-workspace-tools: "false"\nplatform:'),
+    stderr: "x-workspace-tools",
+  },
+  {
     name: "test_runner_without_image_fails",
     mutate: (d) => edit(join(d, "runners/linux-small.yaml"), "dockerImage:", "image:"),
   },

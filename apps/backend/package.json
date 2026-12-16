@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && bun build --target=node --minify src/factory-read-server.ts --outfile dist/factory-read-server.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache vitest run"
+    "test": "NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache test/with-postgres.sh --backend vitest run"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.11.0",
