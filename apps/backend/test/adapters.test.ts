@@ -11,6 +11,7 @@ import {
   splitRef,
 } from "../src/adapters/github.js";
 import type { GitHubApi, Params, RequestOptions, TimelineEvent } from "../src/adapters/github.js";
+import type { IncidentIssue } from "../src/ctx.js";
 import { CommentRejectedError, marker, markerKey } from "../src/adapters/intake.js";
 import { cutSlackText, NullNotifier, SlackNotifier } from "../src/adapters/notify.js";
 
@@ -693,11 +694,20 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     number: number;
     title: string;
     body: string;
+    labels?: Array<{ name: string }>;
     html_url: string;
     user: { type: string };
     updated_at: string;
   };
   const SINCE = new Date("2026-06-01T12:00:00Z");
+  const incident = (over: Partial<IncidentIssue> = {}): IncidentIssue => ({
+    repository: "acme/factory",
+    key: "run-1:incident:3",
+    title: "t",
+    body: "Body",
+    labels: [],
+    ...over,
+  });
 
   /** The repository's issues behind GitHub's REST paths: `state=all` and `since` on the update time. `lose` drops the first POST's answer after storing it. */
   function repository(opts: { seed?: Array<Stored>; lose?: boolean } = {}) {
@@ -712,12 +722,17 @@ describe("an incident filed through the GitHub client opens one issue", () => {
         const visible = stored.filter((i) => since === null || i.updated_at >= since);
         return new Response(JSON.stringify(page === 1 ? visible : []), { status: 200 });
       }
-      const { title, body } = JSON.parse(String(init.body)) as { title: string; body: string };
+      const { title, body, labels } = JSON.parse(String(init.body)) as {
+        title: string;
+        body: string;
+        labels: Array<string>;
+      };
       const number = stored.length + 1;
       const issue = {
         number,
         title,
         body,
+        labels: labels.map((name) => ({ name })),
         html_url: `https://github.example.test/acme/factory/issues/${number}`,
         user: { type: "Bot" },
         updated_at: SINCE.toISOString(),
@@ -736,7 +751,7 @@ describe("an incident filed through the GitHub client opens one issue", () => {
   test("opens an issue in the incidents repository with the key as its footer", async () => {
     const { stored, incidents } = repository();
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "triage step failed", "Body", SINCE);
+    const { url } = await incidents.file(incident({ title: "triage step failed" }), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/1");
     expect(stored.map(({ title, body }) => [title, body])).toEqual([
@@ -744,20 +759,28 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     ]);
   });
 
+  test("opens the issue with the incident's labels", async () => {
+    const { stored, incidents } = repository();
+
+    await incidents.file(incident({ labels: ["factory:Factory@staging"] }), SINCE);
+
+    expect(stored.map(({ labels }) => labels)).toEqual([[{ name: "factory:Factory@staging" }]]);
+  });
+
   test("a second delivery of the incident finds the issue and opens none", async () => {
     const { stored, incidents } = repository();
 
-    const first = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
-    const second = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const first = await incidents.file(incident(), SINCE);
+    const second = await incidents.file(incident(), SINCE);
 
-    expect(second).toBe(first);
+    expect(second).toEqual(first);
     expect(stored).toHaveLength(1);
   });
 
   test("a POST whose answer was lost after GitHub stored it opens no second issue", async () => {
     const { stored, requests, incidents } = repository({ lose: true });
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const { url } = await incidents.file(incident(), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/1");
     expect(stored).toHaveLength(1);
@@ -775,10 +798,77 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     };
     const { stored, incidents } = repository({ seed: [quoted] });
 
-    const url = await incidents.file("acme/factory", "run-1:incident:3", "t", "Body", SINCE);
+    const { url } = await incidents.file(incident(), SINCE);
 
     expect(url).toBe("https://github.example.test/acme/factory/issues/2");
     expect(stored).toHaveLength(2);
+  });
+});
+
+describe("how an incident's issue ends, and whether the running core holds its fix", () => {
+  /** GitHub answering the GraphQL issue query with `issue` and the compare API with `compare` (status by path). */
+  function github(issue: unknown, compare: Record<string, number | string> = {}) {
+    const asked: Array<unknown> = [];
+    const fetchFake = (async (url: URL, init: RequestInit) => {
+      if (url.pathname === "/graphql") {
+        asked.push(JSON.parse(String(init.body)).variables);
+        return new Response(JSON.stringify({ data: { repository: { issue } } }), { status: 200 });
+      }
+      const answer = compare[url.pathname];
+      if (typeof answer === "string") return new Response(JSON.stringify({ status: answer }), { status: 200 });
+      return new Response(JSON.stringify({ message: "Not Found" }), { status: answer ?? 404 });
+    }) as unknown as typeof fetch;
+    const gh = new GitHub(async () => "tok", { fetch: fetchFake, sleep: async () => undefined });
+    return { asked, incidents: new GitHubIncidents(gh) };
+  }
+  const closedBy = (stateReason: string, closer: unknown) => ({
+    state: "CLOSED",
+    stateReason,
+    timelineItems: { nodes: [{ closer }] },
+  });
+
+  test.each([
+    ["an open issue", { state: "OPEN", stateReason: null, timelineItems: { nodes: [] } }, { state: "open" }],
+    [
+      "an issue a merged pull request closed: its merge commit",
+      closedBy("COMPLETED", { __typename: "PullRequest", mergeCommit: { oid: "m1" } }),
+      { state: "fixed", commit: "m1" },
+    ],
+    [
+      "an issue a commit closed: that commit",
+      closedBy("COMPLETED", { __typename: "Commit", oid: "c1" }),
+      { state: "fixed", commit: "c1" },
+    ],
+    ["an issue a person closed as completed", closedBy("COMPLETED", null), { state: "closed" }],
+    [
+      "an issue closed as not planned",
+      closedBy("NOT_PLANNED", { __typename: "PullRequest", mergeCommit: { oid: "m1" } }),
+      { state: "closed" },
+    ],
+  ])("%s", async (_case, issue, resolution) => {
+    const { asked, incidents } = github(issue);
+
+    const read = await incidents.resolution("acme/factory", 7);
+
+    expect(read).toEqual(resolution);
+    expect(asked).toEqual([{ owner: "acme", name: "factory", number: 7 }]);
+  });
+
+  test("the core holds the fix when its revision is the fix commit or ahead of it, and not when behind or unknown", async () => {
+    const { incidents } = github(null, {
+      "/repos/acme/factory/compare/fix...ahead": "ahead",
+      "/repos/acme/factory/compare/fix...fix": "identical",
+      "/repos/acme/factory/compare/fix...behind": "behind",
+      "/repos/acme/factory/compare/fix...diverged": "diverged",
+    });
+
+    const held = await Promise.all(
+      ["ahead", "fix", "behind", "diverged", "unknown"].map((revision) =>
+        incidents.contains("acme/factory", "fix", revision),
+      ),
+    );
+
+    expect(held).toEqual([true, true, false, false, false]);
   });
 });
 

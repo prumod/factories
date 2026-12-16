@@ -95,12 +95,20 @@ export function notificationEvent(
 }
 
 /**
- * An incident: the run escalated because a step kept failing. The subscriber files `body` as an issue in `repository`,
- * once per `key` (the run and the state sequence it escalated from).
+ * An incident: the run escalated because a step kept failing. The subscriber files `body` as an issue in `repository`
+ * with `labels`, once per `key` (the run and the state sequence it escalated from).
  */
 export function incidentEvent(
   key: string,
-  payload: { repository: string; title: string; body: string; issue_ref: string },
+  payload: {
+    repository: string;
+    labels: Array<string>;
+    title: string;
+    body: string;
+    issue_ref: string;
+    /** The state_seq the escalation's move gives the run. */
+    state_seq: number;
+  },
 ): NewEvent {
   return { kind: "incident", subject: key, payload: { key, ...payload } };
 }

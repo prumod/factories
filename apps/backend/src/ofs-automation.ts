@@ -20,6 +20,9 @@ const GITHUB_EVENTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ["pull_request_commented", COMMENT_KEYS],
 ]);
 
+/** The events whose `skip_bots` may be `none`: an assignment or a labeling a bot made can start a run. */
+const BOT_EVENTS: ReadonlySet<string> = new Set(["issue_assigned", "issue_labeled"]);
+
 /** The filters whose values GitHub compares without regard to case: logins and `owner/repo` names. */
 const CASE_INSENSITIVE_KEYS = new Set(["repos", "assignees", "authors"]);
 
@@ -28,8 +31,9 @@ function checkGitHubFilter(file: string, event: string, keys: ReadonlyArray<stri
     if (!keys.includes(key)) throw new Error(`${file}: unknown filter key '${key}' for github/${event}`);
     if (key === "keywords") throw new Error(`${file}: filter key 'keywords' is not supported yet`);
     if (key === "skip_bots") {
-      // Bots' events never start a run, which is what `all` (Warp's default) asks for.
-      if (value !== undefined && value !== null && value !== "all")
+      // `all` (Warp's default) skips every bot's event; `none` lets a bot's assignment or labeling start a run.
+      const skipped = value === undefined || value === null || value === "all";
+      if (!skipped && !(value === "none" && BOT_EVENTS.has(event)))
         throw new Error(`${file}: filter key 'skip_bots' is not supported yet (skip_bots: ${String(value)})`);
       continue;
     }

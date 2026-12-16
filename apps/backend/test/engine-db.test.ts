@@ -12,10 +12,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { marker } from "../src/adapters/intake.js";
 import type { Ticket, TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
-import type { EngineCtx, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
+import type { EngineCtx, IncidentResolution, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA } from "../src/db.js";
 import type { RevertPending, Run, Step } from "../src/db.js";
-import { Engine } from "../src/engine.js";
+import { Engine, INCIDENT_CHECK_INTERVAL_S } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { eventId } from "../src/event-id.js";
 import { createPushBroker } from "../src/push-broker.js";
@@ -118,7 +118,18 @@ class DbTestWorld {
   lagging = false;
   notices: Array<[string, string, string]> = [];
   /** Incident issues filed, by key, as GitHubIncidents opens them: one per key. */
-  incidents = new Map<string, { repository: string; title: string; body: string }>();
+  incidents = new Map<
+    string,
+    { repository: string; title: string; body: string; labels: ReadonlyArray<string>; number: number }
+  >();
+  /** How each incident issue stands, by number: open until a test closes it. */
+  resolutions = new Map<number, IncidentResolution>();
+  /** The commits each core revision contains, as GitHub's compare answers. */
+  revisions = new Map<string, Array<string>>();
+  /** The incident issues read for their resolution, in order. */
+  resolutionReads: Array<number> = [];
+  /** The fix commits compared with a core revision, in order. */
+  containsReads: Array<string> = [];
   /** The sandboxes OpenSandbox lists: a delete removes one, unless `silentDeletes` makes the delete fail quietly. */
   sandboxes: Array<SandboxInfo> = [];
   deletedSandboxes: Array<string> = [];
@@ -194,9 +205,19 @@ class DbTestWorld {
       },
       notifier: { notify: async (event, runId, _ref, _url, message) => void w.notices.push([event, runId, message]) },
       incidents: {
-        file: async (repository, key, title, body) => {
-          if (!w.incidents.has(key)) w.incidents.set(key, { repository, title, body });
-          return `https://example.test/${repository}/issues/${key}`;
+        file: async ({ repository, key, title, body, labels }) => {
+          if (!w.incidents.has(key))
+            w.incidents.set(key, { repository, title, body, labels, number: w.incidents.size + 1 });
+          const { number } = w.incidents.get(key)!;
+          return { url: `https://example.test/${repository}/issues/${number}`, number };
+        },
+        resolution: async (_repository, number) => {
+          w.resolutionReads.push(number);
+          return w.resolutions.get(number) ?? { state: "open" };
+        },
+        contains: async (_repository, commit, revision) => {
+          w.containsReads.push(commit);
+          return (w.revisions.get(revision) ?? []).includes(commit);
         },
       },
       sandboxes: {
@@ -368,6 +389,7 @@ describe("store", () => {
       "factory_targets",
       "foreman_follow_ups",
       "heartbeat",
+      "incidents",
       "registrations",
       "run_states",
       "run_threads",
@@ -773,6 +795,46 @@ describe("engine on Postgres", () => {
     expect(filed!.body).not.toContain("tok-secret");
   });
 
+  dbTest("an incident opens with incidents.labels, suffixed with the deployment's environment", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory", labels: ["factory:Factory"] };
+    ctx.cfg.environment = "staging";
+    const eng = new Engine(ctx);
+    const t = w.open(makeTicket());
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([["factory:Factory@staging"]]);
+  });
+
+  dbTest("a run working on an incident issue files its own incident without the routing labels", async () => {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = w.ctx(db);
+    ctx.cfg.raw.incidents = { repository: "acme/factory", labels: ["factory:Factory"] };
+    const eng = new Engine(ctx);
+    const incidentIssue = makeTicket({ body: `The triage step failed.\n\n${marker("run-0:incident:4")}` });
+    const t = w.open(incidentIssue);
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+
+    await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+
+    expect([...w.incidents.values()].map(({ labels }) => labels)).toEqual([[]]);
+  });
+
   dbTest("a run that escalates on the task's own outcome files no incident", async () => {
     const { db } = await freshDb();
     const w = new DbTestWorld();
@@ -788,6 +850,118 @@ describe("engine on Postgres", () => {
     await eng.dispatchEvents();
 
     expect(w.incidents.size).toBe(0);
+  });
+
+  /** A run whose triage kept failing escalated with an incident, filed and recorded; its fix is not deployed yet. */
+  async function escalatedWithIncident(revision: string) {
+    const { db } = await freshDb();
+    const w = new DbTestWorld();
+    const ctx = { ...w.ctx(db), revision };
+    ctx.cfg.raw.incidents = { repository: "acme/factory" };
+    const t = w.open(makeTicket());
+    for (let i = 0; i <= ctx.cfg.limit("max_step_retries"); i++) {
+      w.plan("triage", async () => {
+        throw new Error("sandbox died");
+      });
+    }
+    const eng = new Engine(ctx);
+    const run = await runUntil(eng, w, db, t.ref, "ESCALATED");
+    await eng.dispatchEvents();
+    const awaiting = await db.awaitingIncidents(ctx.cfg.name);
+    if (awaiting.length !== 1 || awaiting[0]!.run_id !== run.id) throw new Error("Fixture failed: no incident awaits");
+    return { db, w, ctx, run, ref: t.ref, incident: awaiting[0]! };
+  }
+
+  dbTest("a run waiting for its incident's fix continues once the running core contains the fix", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev-before-fix");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    w.revisions.set("rev-before-fix", ["older"]);
+    w.revisions.set("rev-with-fix", ["older", "fix-commit"]);
+    w.plan("triage", { decision: "accept", summary: "ok", deliverable: "D", verification: "V" });
+
+    // The fix is merged, but this process runs a core without it: the run keeps waiting.
+    await cycle(new Engine(ctx), w);
+    const waiting = (await db.getRun(run.id))!;
+    // A deploy starts a process on a core that contains it: the run continues where it failed.
+    // It moves back to triage at the end of one tick, runs the step on the next, and moves on after that.
+    const deployed = new Engine({ ...ctx, revision: "rev-with-fix" });
+    await cycle(deployed, w);
+    await cycle(deployed, w);
+    await cycle(deployed, w);
+    const after = await db.states(run.id);
+
+    expect(waiting.state).toBe("ESCALATED");
+    expect(after.map((s) => s.state).slice(-3)).toEqual(["ESCALATED", "triage", "plan"]);
+    expect(after.at(-2)!.reason).toBe(`resumed: the fix of ${incident.url} (fix-commit) is deployed`);
+    expect(w.executed.at(-1)).toBe("triage#1");
+  });
+
+  dbTest("an incident closed without a fix, or still open, leaves its run escalated", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.revisions.set("rev", ["fix-commit"]);
+
+    await cycle(new Engine(ctx), w);
+    w.resolutions.set(incident.number, { state: "closed" });
+    await cycle(new Engine(ctx), w);
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(w.resolutionReads).toEqual([incident.number, incident.number]);
+  });
+
+  dbTest("a merged fix the running core does not contain is compared once per process", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    const eng = new Engine(ctx);
+
+    await cycle(eng, w);
+    // The next read after the interval, without waiting for it.
+    vi.setSystemTime(Date.now() + INCIDENT_CHECK_INTERVAL_S * 1000);
+    try {
+      await cycle(eng, w);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(w.resolutionReads).toEqual([incident.number, incident.number]);
+    expect(w.containsReads).toEqual(["fix-commit"]);
+  });
+
+  dbTest("a run that a newer run of its issue replaced no longer waits for the incident's fix", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    w.revisions.set("rev", ["fix-commit"]);
+    const eng = new Engine(ctx);
+    const retried = await eng.retryRun(run.id);
+
+    await cycle(eng, w);
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(retried.run.id).not.toBe(run.id);
+    expect(w.resolutionReads).toEqual([]);
+  });
+
+  dbTest("a run an operator moved after its escalation no longer waits for the incident's fix", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+    w.revisions.set("rev", ["fix-commit"]);
+    const eng = new Engine(ctx);
+    await eng.cancelRun(run.id, run.state_seq);
+
+    await cycle(eng, w);
+
+    expect((await db.getRun(run.id))!.state).toBe("CANCELLED");
+    expect(w.resolutionReads).toEqual([]);
+  });
+
+  dbTest("a process that does not know its core's revision continues no run by itself", async () => {
+    const { db, w, ctx, run, incident } = await escalatedWithIncident("rev");
+    w.resolutions.set(incident.number, { state: "fixed", commit: "fix-commit" });
+
+    await cycle(new Engine({ ...ctx, revision: undefined }), w);
+
+    expect((await db.getRun(run.id))!.state).toBe("ESCALATED");
+    expect(w.resolutionReads).toEqual([]);
   });
 
   dbTest("a factory without incidents.repository files no incident when a step keeps failing", async () => {

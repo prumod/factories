@@ -244,7 +244,7 @@ export interface Postgres {
 /**
  * Registers the file's Postgres hooks and returns `dbTest` (a `test` that is skipped without
  * FACTORY_TEST_DATABASE_URL, see test/with-postgres.sh), `freshDb` (a new, migrated database,
- * dropped after the file's tests) and `opened` (the connections closed after each test).
+ * dropped after each test) and `opened` (the connections closed after each test).
  */
 export function usePostgres(file: string): Postgres {
   const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
@@ -275,14 +275,15 @@ export function usePostgres(file: string): Postgres {
 
   afterEach(async () => {
     for (const db of opened.splice(0)) await db.close().catch(() => undefined);
-  });
 
-  afterAll(async () => {
     if (!ADMIN_URL || created.length === 0) return;
     const admin = new pg.Client({ connectionString: ADMIN_URL });
     await admin.connect();
-    for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await admin.end();
+    try {
+      for (const name of created.splice(0)) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    } finally {
+      await admin.end();
+    }
   });
 
   return { dbTest, freshDb, opened };

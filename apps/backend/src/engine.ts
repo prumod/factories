@@ -26,7 +26,7 @@ import {
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
-import { CommentRejectedError } from "./adapters/intake.js";
+import { CommentRejectedError, footerKey } from "./adapters/intake.js";
 import type { Ticket } from "./adapters/intake.js";
 import { redactTicket } from "./redact.js";
 import {
@@ -51,7 +51,7 @@ import { createEngineBus } from "./event-subscribers.js";
 import { dispatchPending, incidentEvent, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
-import type { OperatorRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
+import type { EngineRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
 import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
 import { ForemanThread, MAX_FOLLOW_UP_LENGTH } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
@@ -126,6 +126,8 @@ export const TICK_INTERVAL_MS = 5000;
 export const DOWNTIME_GAP_S = 120;
 /** How often a tick looks for orphaned sandboxes (sweepSandboxes). A sandbox nobody deletes costs money until it times out. */
 export const SANDBOX_SWEEP_INTERVAL_S = 60;
+/** How often the issue of an incident whose run waits for the fix is read again; a new process reads it at once. */
+export const INCIDENT_CHECK_INTERVAL_S = 300;
 /** How long recovery tries to list the sandboxes after an Orchestrator restart before it re-attaches nothing. */
 export const RECOVER_LIST_S = 60;
 const UNREADABLE_RUN_REASON = "the run was stored before the definition format was recorded";
@@ -200,7 +202,7 @@ export class Engine<C extends Ctx = Ctx> {
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
-  private readonly actions: OperatorRunActions;
+  private readonly actions: EngineRunActions;
   private readonly foreman: ForemanThread;
   /** The subscribers of this factory's events, wired once at startup. */
   private readonly bus: EventBus;
@@ -520,6 +522,49 @@ export class Engine<C extends Ctx = Ctx> {
       } catch (error) {
         if (error instanceof RunChangedError) log.info(error.message);
         else log.exception(`advancing run ${run.id} failed`, error);
+      }
+    }
+    // After the open runs, so a slow GitHub delays no active run.
+    await this.continueFixedRuns();
+  }
+
+  /** When each waiting incident's issue was last read in this process, in seconds, by key. */
+  private readonly incidentChecks = new Map<string, number>();
+  /** Fix commits the core this process runs does not contain, as `repository@commit`: its revision cannot change. */
+  private readonly undeployedFixes = new Set<string>();
+
+  /**
+   * Continue each run that escalated with an incident once the incident's fix is deployed: its issue was closed as
+   * completed by a merged pull request or a commit, and the core this process runs (`ctx.revision`) contains that
+   * commit. A deploy starts a new process, which reads every waiting incident on its first tick. A run that moved since
+   * its escalation waits no more; an issue closed any other way leaves the run to a person.
+   */
+  private async continueFixedRuns(): Promise<void> {
+    const { incidents: tracker, revision } = this.ctx;
+    if (!tracker || !revision) return;
+    const at = Date.now() / 1000;
+    const due = (await this.db.awaitingIncidents(this.ctx.cfg.name)).filter(
+      (incident) =>
+        at - (this.incidentChecks.get(incident.key) ?? Number.NEGATIVE_INFINITY) >= INCIDENT_CHECK_INTERVAL_S,
+    );
+    for (const incident of due) {
+      this.incidentChecks.set(incident.key, at);
+      try {
+        const resolution = await tracker.resolution(incident.repository, incident.number);
+        if (resolution.state !== "fixed") continue;
+        const fix = `${incident.repository}@${resolution.commit}`;
+        if (this.undeployedFixes.has(fix)) continue;
+        if (!(await tracker.contains(incident.repository, resolution.commit, revision))) {
+          this.undeployedFixes.add(fix);
+          continue;
+        }
+        const reason = `resumed: the fix of ${incident.url} (${resolution.commit.slice(0, 12)}) is deployed`;
+        await this.actions.continueFixed(incident.run_id, incident.state_seq, reason);
+        log.info(`run ${incident.run_id}: ${reason}`);
+      } catch (error) {
+        // A run an operator moved meanwhile is no longer waiting; anything else is read again after the interval.
+        if (error instanceof RunActionError) log.info(`run ${incident.run_id}: not continued: ${error.message}`);
+        else log.exception(`reading incident ${incident.url} of run ${incident.run_id} failed`, error);
       }
     }
   }
@@ -1669,16 +1714,21 @@ export class Engine<C extends Ctx = Ctx> {
   /**
    * The incident of a run whose step in its current state failed `tries` times in a row with `error` as the last
    * error: a factory failure, not an outcome of the task. None when the definition names no `incidents.repository`.
-   * The issue's text is rendered and redacted now, so the event holds what is filed.
+   * The issue's text is rendered and redacted now, so the event holds what is filed. A run working on an incident
+   * issue files its own without `incidents.labels`, for a person: a failure that also breaks the run fixing it would
+   * otherwise open incident after incident, each starting the next run.
    */
   private incident(run: Run, error: string, tries: number): Array<NewEvent> {
-    const repository = this.ctx.cfg.incidentRepository;
-    if (repository === null) return [];
+    const incidents = this.ctx.cfg.incidents;
+    if (incidents === null) return [];
     const redacted = this.ctx.redactor.text(error);
     const firstLine = redacted.split("\n", 1)[0]!.trim();
     return [
       incidentEvent(`${run.id}:incident:${run.state_seq}`, {
-        repository,
+        repository: incidents.repository,
+        labels: isIncidentIssue(run.ticket.body) ? [] : incidents.labels,
+        // The escalation's move adds one to state_seq (Db.move): the run waits for the fix at that sequence.
+        state_seq: run.state_seq + 1,
         title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
         body: this.ctx.redactor.text(this.ctx.cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
         issue_ref: run.issue_ref,
@@ -1754,4 +1804,9 @@ export class Engine<C extends Ctx = Ctx> {
   markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
+}
+
+/** The issue is an incident the factory filed: its body ends with an incident key's footer (`<run>:incident:<seq>`). */
+function isIncidentIssue(body: string | null | undefined): boolean {
+  return /:incident:\d+$/.test(footerKey(body) ?? "");
 }

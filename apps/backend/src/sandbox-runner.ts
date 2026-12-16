@@ -48,7 +48,7 @@ import type {
 import { runningSinceS } from "./db.js";
 import type { AgentCommand, Run, Step } from "./db.js";
 import type { Workspace } from "./gitops.js";
-import { SANDBOX_HOME, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
+import { SANDBOX_HOME, SANDBOX_PATH, SandboxTransportError, SandboxUnreachableError } from "./opensandbox.js";
 import { getLogger } from "./log.js";
 import { codepointCompare, isDir } from "./paths.js";
 import { TarWriter } from "./tar.js";
@@ -296,7 +296,7 @@ function writeOutput(path: string, bytes: Buffer, append: boolean): void {
 
 /**
  * Everything a step's sandbox starts with but the image: a fresh create adds the runner's image, a restore takes the
- * snapshot's. The create-time env is empty, so the agent's token travels only on the command and no snapshot holds it.
+ * snapshot's. Only PATH can be set here. The agent's token travels on the command so no snapshot holds it.
  */
 export function sandboxStart(
   cfg: StepCtx["cfg"],
@@ -307,7 +307,7 @@ export function sandboxStart(
   const spec = cfg.runner(runner, worker);
   const [uid, gid] = cfg.sandboxUser;
   return {
-    env: {},
+    env: spec.workspaceTools ? { PATH: `${SANDBOX_PATH}:/workspace/.tools/bin` } : {},
     uid,
     gid,
     home: SANDBOX_HOME,

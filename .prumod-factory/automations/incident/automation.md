@@ -21,7 +21,3 @@ file comes from the staging acceptance of incidents (docs/agents/verification/in
 it is the factory's to fix, on purpose. The fix is one line in docker/bundle-tools.sh that
 creates that empty file under "$T/share", with a test that the script holds that line. Do not
 add build arguments, flags or workflow changes: the empty file is harmless in production.
-In this sandbox bun is not on PATH (prumod/factories#427) and CI=1 makes the backend tests
-demand a database (prumod/factories#429): write every test command as
-`env -u CI /workspace/.tools/node_modules/.bin/bun run --cwd apps/backend test <file>`,
-with a test file that needs no database.

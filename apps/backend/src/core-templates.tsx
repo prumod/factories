@@ -148,8 +148,9 @@ export function registerCoreTemplates(on: On): void {
       </p>
       <h2>Done when</h2>
       <p>
-        A test reproduces the failure, the fix makes it pass, and the run continues from <code>{state}</code> (Continue
-        on the run&apos;s dashboard page).
+        A test reproduces the failure and the fix makes it pass. Close this issue with the fix&apos;s pull request: once
+        the merged fix is deployed, the run continues from <code>{state}</code> by itself. An issue closed any other way
+        leaves the run to Continue on its dashboard page.
       </p>
     </>
   ));
