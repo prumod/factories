@@ -12,6 +12,9 @@ setupCommands:
   # Debian login shells reset PATH. Keep the same tools as non-login done checks.
   - printf 'export PATH="%s"\n' "$PATH" > "$HOME/.profile"
   - bun install --frozen-lockfile
+  # The spec examples run corepack enable. It writes shims beside the command
+  # found on PATH, so give Bun scripts a user-writable location for them.
+  - ln -sf "$(command -v corepack)" node_modules/.bin/corepack
 instanceShape:
   vcpus: 2
   memoryGb: 4
