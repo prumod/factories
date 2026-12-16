@@ -1,9 +1,7 @@
-/**
- * Vitest runs this before each test file. It deletes the temp directories that file made with tmp().
- * Only Vitest loads it, so the vitest import stays out of fakes.ts.
- */
-import { afterAll } from "vitest";
+import { afterAll, aroundEach } from "vitest";
 
-import { removeTmpDirs } from "./tmp-dirs.js";
+import { removeFileTmpDirs, withTestTmpDirs } from "./tmp-dirs.js";
 
-afterAll(removeTmpDirs);
+aroundEach(withTestTmpDirs);
+// Module-level and beforeAll fixtures can be shared by every test in the file.
+afterAll(removeFileTmpDirs);

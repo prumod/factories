@@ -1,17 +1,29 @@
-/**
- * The temp directories the tests make with tmp() (fakes.ts). No vitest import here: the E2E server
- * (test/e2e/server.ts) runs under plain Node and loads fakes.ts.
- * remove-tmp-dirs.ts (a Vitest setup file) deletes them when each test file ends.
- */
+/** Plain Node also loads this module through the E2E server's fakes, so Vitest hooks live in remove-tmp-dirs.ts. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { rmSync } from "node:fs";
 
-const dirs: Array<string> = [];
+const fileDirs: Array<string> = [];
+const testDirs = new AsyncLocalStorage<Array<string>>();
 
 export function trackTmpDir(dir: string): string {
-  dirs.push(dir);
+  (testDirs.getStore() ?? fileDirs).push(dir);
   return dir;
 }
 
-export function removeTmpDirs(): void {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+function remove(dirs: Array<string>): void {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
+
+/** Keep concurrent tests independent and release each test's checkouts after its teardown. */
+export async function withTestTmpDirs(runTest: () => Promise<void>): Promise<void> {
+  const dirs: Array<string> = [];
+  try {
+    await testDirs.run(dirs, runTest);
+  } finally {
+    remove(dirs);
+  }
+}
+
+export function removeFileTmpDirs(): void {
+  remove(fileDirs.splice(0));
 }
