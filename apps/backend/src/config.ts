@@ -214,7 +214,10 @@ export interface FlatStage {
   routes: Array<BlueprintRoute>;
 }
 
+export type MergeRequirement = { ci: "pass" } | { verdict: "pass" } | { approvals: number };
+
 export interface Blueprint {
+  mergeActions?: ReadonlyMap<string, ReadonlyArray<MergeRequirement>>;
   worker: string;
   entry: string;
   startTransitions?: Array<BlueprintRoute>;
@@ -566,7 +569,8 @@ export class Config {
    * repository. A run must not change the rules that run it, so the core adds the folder whatever the definition lists.
    */
   get protectedPaths(): Array<string> {
-    return [...req(this.raw, "protected_paths"), ...this.ownDefinitionPaths()];
+    const workflows = this.blueprint?.mergeActions?.size ? [".github/workflows/**", ".github/CODEOWNERS"] : [];
+    return [...new Set([...req(this.raw, "protected_paths"), ...this.ownDefinitionPaths(), ...workflows])];
   }
 
   /** Globs for the definition's folder in the target repository: none when it came from another repository or a local folder. */
@@ -663,6 +667,15 @@ export class Config {
     return Object.fromEntries(
       Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]),
     );
+  }
+
+  /** Bind authorization to the content hash, excluding the registry commit suffix. */
+  get mergeVersion(): string {
+    return this.version.split("@")[0]!;
+  }
+
+  get mergeEnabled(): boolean {
+    return this.environment === "staging" && this.raw.merge?.enabled === true && this.githubFolder !== null;
   }
 
   get waitForChecks(): boolean {

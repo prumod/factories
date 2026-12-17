@@ -1144,6 +1144,13 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (state === "OPEN_PR") {
       if (outcome.invalidated) {
         await this.reverifyOrEscalate(run, outcome);
+      } else if (outcome.merge_pending) {
+        if (clock(this.ctx.clock).now() >= outcome.recheck_at) await this.retry(run, step, false);
+      } else if (outcome.merge_error) {
+        await this.escalate(run, outcome.merge_error);
+      } else if (outcome.merged_at && outcome.merge_commit_sha) {
+        const pr = { ...run.pr, ...outcome, done: true };
+        await this.move(run, "DONE", `Merged PR at ${outcome.merge_commit_sha}`, null, { pr });
       } else if (outcome.ci === "failure") {
         await this.fixOrEscalate(run, { source: "ci", checks: outcome.ci_detail }, "CI failed on the PR");
       } else {
@@ -1320,7 +1327,18 @@ export class Engine<C extends Ctx = Ctx> {
         await this.move(run, stage.parent, reason, null, {
           scope_handoff: { stage: stage.parent, outputs: over.outputs ?? null },
         });
-      } else await this.deliver(run, reason);
+      } else {
+        const action = next.outcome === "merge" ? route.to : null;
+        await this.deliver(
+          run,
+          reason,
+          action || run.pr?.merge_action
+            ? {
+                pr: { ...run.pr, merge_action: action, merge_version: this.ctx.cfg.mergeVersion },
+              }
+            : {},
+        );
+      }
       return;
     }
     const target = this.stage(next.id);

@@ -187,7 +187,11 @@ export function registerCoreTemplates(on: On): void {
         {hasEvidence && <h2>Evidence</h2>}
         <Evidence repo={factory.currentTargetRepo} branch={evidenceBranch} names={evidenceNames} />
         <TestOutput text={testOutput} />
-        <p>A human reviews and merges this PR. The factory never merges.</p>
+        {run.pr?.merge_action && factory.mergeEnabled ? (
+          <p>The factory checks the merge requirements before merging this PR.</p>
+        ) : (
+          <p>A human reviews and merges this PR. The factory never merges.</p>
+        )}
       </>
     );
   });

@@ -24,6 +24,8 @@ export interface RunRow {
     branch?: string | null;
     head_sha?: string | null;
     merged_at?: string | null;
+    merge_commit_sha?: string;
+    merged_by?: string | null;
     ci?: unknown;
     done?: boolean;
   } | null;
@@ -142,6 +144,7 @@ export async function build(
       branch: pr.branch ?? null,
       head_sha: pr.head_sha ?? null,
       merged_at: pr.merged_at ?? null,
+      ...(pr.merge_commit_sha ? { merge_commit_sha: pr.merge_commit_sha, merged_by: pr.merged_by ?? null } : {}),
       ci: pr.ci ?? null,
     },
     steps: steps.map((s) => ({

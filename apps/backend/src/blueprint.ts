@@ -62,6 +62,7 @@ export function selectRoute(stage: Pick<FlatStage, "id" | "routes">, chosen: unk
 
 /** Where a declared route leads. A target that is neither a leaf stage nor a terminal outcome throws. */
 export function nextOf(bp: Blueprint, route: BlueprintRoute, parent: string | null = null): Next {
+  if (parent === null && bp.mergeActions?.has(route.to)) return { kind: "terminal", outcome: "merge" };
   const next = ofsTarget(bp.stages, route.to, parent);
   if (next) return next;
   throw new Error(`route to ${route.to} leads to no leaf stage or terminal outcome`);
