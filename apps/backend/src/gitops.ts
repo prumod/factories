@@ -207,13 +207,15 @@ export class Workspace {
 
   /** (status, path) per changed file; a rename also yields a delete of its old path. */
   async nameStatus(base: string, head: string): Promise<Array<[string, string]>> {
-    const out = await this.git(["diff", "--name-status", "-M", `${base}..${head}`]);
+    // Without -z Git quotes paths containing tabs, newlines or non-ASCII bytes.
+    const fields = (await this.git(["diff", "--name-status", "-z", "-M", `${base}..${head}`])).split("\0");
     const pairs: Array<[string, string]> = [];
-    for (const line of out.split("\n")) {
-      if (line === "") continue;
-      const parts = line.split("\t");
-      pairs.push([parts[0]!, parts.at(-1)!]);
-      if (parts[0]!.startsWith("R") && parts.length === 3) pairs.push(["D" + parts[0]!.slice(1), parts[1]!]);
+    for (let index = 0; index < fields.length - 1;) {
+      const status = fields[index++]!;
+      const first = fields[index++]!;
+      if (status.startsWith("R")) {
+        pairs.push([status, fields[index++]!], ["D" + status.slice(1), first]);
+      } else pairs.push([status, first]);
     }
     return pairs;
   }
