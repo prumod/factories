@@ -510,7 +510,7 @@ CI (`validate`) and the deploys run on self-hosted GitHub Actions runners on the
 
 ## Security
 
-- The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths`, and pushes only to `factory/` branches.
+- The GitHub App's key stays in the `factory` service. Sandboxes return their work as a git bundle; the factory checks it, refuses changes to `protected_paths` and to the definition's own folder, and pushes only to `factory/` branches.
 - Claude receives `CLAUDE_CODE_OAUTH_TOKEN` (or, with a gateway set, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`) only in the environment of the one command that runs it. `ANTHROPIC_API_KEY` is unset; the factory refuses to start if it is set.
 - Sandboxes run as uid 1000 and reach the hosts in the core allowlist (`apps/backend/defaults/policies/egress.yaml`) with the Worker's or factory's `networkPolicy` applied. Each sandbox is destroyed after its step.
 - The dashboard is reached only through the Cloudflare Tunnel to `127.0.0.1:8780`, behind Cloudflare Access that allows one email. The health check (port 8080) is never published.
