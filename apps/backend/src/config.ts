@@ -55,6 +55,12 @@ export const DEFINITION_FILES = [
   "policies",
   "stakes",
 ];
+/** Every top-level entry a definition may hold: the files the version hashes and the folders of features that do not run yet. */
+const DEFINITION_ROOTS = [...DEFINITION_FILES, "scorers", "benchmarks", "webhooks"];
+
+/** A glob that matches `path` literally: `*`, `?` and `[` each become a one-character class. */
+const globLiteral = (path: string): string => path.replaceAll(/[*?[]/g, "[$&]");
+
 // The TypeScript core (dist/ is built from src/) and what it runs on: the schemas, defaults and dependencies,
 // locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "defaults", "package.json"];
@@ -553,8 +559,25 @@ export class Config {
     return this.raw.runs?.new?.workspace ?? "new-worktree";
   }
 
+  /**
+   * The paths a run may not change: `protected_paths`, plus the definition's own folder when it was fetched from the target
+   * repository. A run must not change the rules that run it, so the core adds the folder whatever the definition lists.
+   */
   get protectedPaths(): Array<string> {
-    return req(this.raw, "protected_paths");
+    return [...req(this.raw, "protected_paths"), ...this.ownDefinitionPaths()];
+  }
+
+  /** Globs for the definition's folder in the target repository: none when it came from another repository or a local folder. */
+  private ownDefinitionPaths(): Array<string> {
+    const folder = this.githubFolder;
+    const sameRepo = (name: string) => folder?.repo.toLowerCase() === name.toLowerCase();
+    if (folder === null || ![this.targetRepo, this.currentTargetRepo].some(sameRepo)) return [];
+    if (folder.path !== "") return [`${globLiteral(folder.path)}/**`];
+    // At the repository root the folder is the whole repository: protect the definition's entries, not everything.
+    return [
+      ...DEFINITION_ROOTS.flatMap((top) => [globLiteral(top), `${globLiteral(top)}/**`]),
+      ...this.files.map(globLiteral),
+    ];
   }
 
   get testCommand(): string | null {

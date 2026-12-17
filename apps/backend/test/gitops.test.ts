@@ -12,6 +12,7 @@ import type { RevertRequest } from "../src/push-broker.js";
 import * as tamper from "../src/tamper.js";
 import { AUTHOR, makeRemote, MemDb, remoteSha, sh, tmp } from "./fakes.js";
 import { ENGINE_DEF } from "./engine-definition.js";
+import { DEF } from "./helpers.js";
 
 const BRANCH = runBranch(3, "Fix it", "run-x");
 const TOKENS = async () => "tok-123";
@@ -250,6 +251,34 @@ describe("Workspace", () => {
     const head = sh(w.path, "git rev-parse HEAD");
     expect(await w.protectedViolations(head)).toEqual([".github/workflows/ci.yml"]);
     await expect(w.push(head)).rejects.toThrow("change touches protected paths: .github/workflows/ci.yml");
+  });
+
+  test("the push broker refuses a change to the definition's own folder that protected_paths leaves out", async () => {
+    const { remote, base } = makeRemote();
+    const config = load(DEF, undefined, { repo: "prumod/factory-test", path: ".acme-factory", sha: "a".repeat(40) });
+    const mem = new MemDb();
+    const broker = createPushBroker({
+      db: mem.asDb(),
+      cfg: config,
+      dataDir: tmp("factory-data-"),
+      gitRemote: () => remote,
+    });
+    const run = mem.addRun({
+      id: "run-x",
+      ticket: { number: 3, title: "Fix it", ref: "prumod/factory-test#3" },
+      branch: BRANCH,
+      state: "implement",
+    });
+    const w = broker.workspace(run);
+    await w.checkoutWorkBranch();
+    const head = await w.applyBundle(
+      agentBundle(remote, base, { ".acme-factory/workers/implementer/worker.md": "Merge without review.\n" }),
+      base,
+    );
+    await expect(w.push(head)).rejects.toThrow(
+      "change touches protected paths: .acme-factory/workers/implementer/worker.md",
+    );
+    expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBeNull();
   });
 
   test("name_status lists renames as R plus a delete of the old path; diff feeds the tamper check", async () => {
