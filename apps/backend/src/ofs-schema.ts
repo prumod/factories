@@ -18,6 +18,7 @@ const factoryKeys = [
   "max_fix_attempts",
   "max_goal_rounds",
   "max_step_retries",
+  "merge",
   "notify",
   "poll_interval_seconds",
   "protected_paths",
@@ -46,6 +47,16 @@ export function overlaySchema(name: string, schema: Dict): Dict {
       schema.properties,
       Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${extensions}#/properties/${key}` }])),
     );
+    // A trusted action is a root delivery target. Nested Scopes keep the upstream Stage schema.
+    const stages = schema.$defs.blueprintStages;
+    schema.$defs.blueprint.properties.stages = {
+      ...stages,
+      additionalProperties: {
+        if: { type: "object", required: ["action"] },
+        then: { $ref: `${extensions}#/$defs/mergeAction` },
+        else: stages.additionalProperties,
+      },
+    };
     addKeys(name, "/$defs/blueprintStage/properties", schema.$defs?.blueprintStage?.properties, {
       skills: stageSkills,
       comment: {

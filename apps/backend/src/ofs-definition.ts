@@ -175,6 +175,7 @@ function checkScope(
   name: string | null,
   start: ReadonlyArray<BlueprintRoute>,
   siblings: ReadonlyMap<string, FlatStage>,
+  actions?: ReadonlyMap<string, unknown>,
 ): void {
   const label = name === null ? "blueprint" : `blueprint Scope '${name}'`;
   for (const { to } of start) {
@@ -182,7 +183,7 @@ function checkScope(
   }
   for (const { id, routes } of siblings.values()) {
     for (const { to } of routes) {
-      if (!ofsTarget(siblings, to, name))
+      if (!actions?.has(to) && !ofsTarget(siblings, to, name))
         throw new Error(`blueprint stage '${id}' target '${to}' is not a sibling stage or an outcome`);
     }
   }
@@ -190,7 +191,7 @@ function checkScope(
   const pending = new Set(start.map(({ to }) => to));
   for (const id of pending) {
     for (const { to } of siblings.get(id)!.routes) {
-      if (to === "end") return;
+      if (to === "end" || actions?.has(to)) return;
       if (siblings.has(to)) pending.add(to);
     }
   }
@@ -235,7 +236,7 @@ function checkBlueprint(
     }
   }
   checkWorkerContainment(contained);
-  checkScope(null, start, siblings.get(null)!);
+  checkScope(null, start, siblings.get(null) ?? new Map(), blueprint.mergeActions);
   for (const { id, scopeStart } of blueprint.stages.values()) {
     if (scopeStart) checkScope(id, scopeStart.routes, siblings.get(id)!);
   }
@@ -379,13 +380,28 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   if (runners.size === 0) throw new Error("runners/: a definition without a Runner is not supported yet");
   checkWorkers(raw, workers, runners);
   const start = routesOf(raw.blueprint.start.to);
-  const nodes = readStages(root, raw.blueprint.stages);
+  const entries = Object.entries<Dict>(raw.blueprint.stages);
+  const actions = entries.filter(([, entry]) => entry.action === "merge");
+  const nodes = readStages(root, Object.fromEntries(entries.filter(([, entry]) => !entry.action)));
+  for (const [name, action] of actions) {
+    if (
+      !STAGE_NAME_PATTERN.test(name) ||
+      ["end", "rejected", "escalated"].includes(name) ||
+      nodes.some(({ stage }) => stage.id === name)
+    )
+      throw new Error(`Invalid or duplicate merge Stage '${name}'`);
+    const keys = action.require.flatMap((condition: Dict) => Object.keys(condition));
+    if (new Set(keys).size !== keys.length) throw new Error(`Repeated merge requirement in '${name}'`);
+    if (!nodes.some(({ stage }) => stage.parent === null && stage.routes.some(({ to }) => to === name)))
+      throw new Error(`No root Transition leads to merge Stage '${name}'`);
+  }
   const stages = new Map<string, FlatStage>();
   for (const { stage } of nodes) {
     if (stages.has(stage.id)) throw new Error(`Stage name '${stage.id}' must be globally unique`);
     stages.set(stage.id, stage);
   }
   const blueprint: Blueprint = {
+    mergeActions: new Map(actions.map(([name, entry]) => [name, entry.require])),
     worker: raw.blueprint.worker,
     entry: start[0]!.to,
     ...(Array.isArray(raw.blueprint.start.to) ? { startTransitions: start } : {}),

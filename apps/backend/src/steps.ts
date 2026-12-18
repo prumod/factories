@@ -16,6 +16,7 @@ import type { Run, RunState, StakeAttachment, StakeGrade, Step, StepEnd } from "
 import { GitError, PolicyError } from "./gitops.js";
 import type { Workspace } from "./gitops.js";
 import { headBindingViolations, tamperViolations } from "./guardrails.js";
+import { mergePull, previousMerge } from "./merge.js";
 import { getLogger } from "./log.js";
 import { runOcrReview } from "./ocr-review.js";
 import type { ShadowReviewResult } from "./ocr-review.js";
@@ -1011,6 +1012,11 @@ export function prBody(
 }
 
 export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  const prior = ctx.cfg.mergeEnabled ? await previousMerge(ctx, run) : null;
+  if (prior) {
+    if ("merge_commit_sha" in prior && prior.merge_commit_sha) await scheduleStakes(ctx, run, step);
+    return prior;
+  }
   const ws = ctx.pushBroker.workspace(run);
   await ws.sync();
   const remote = await ws.remoteBranchSha();
@@ -1023,6 +1029,8 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     };
   }
   await ensureCurrent(ctx, step);
+  if (ctx.cfg.mergeEnabled && run.pr?.merge_action && run.pr.head_sha === run.head_sha && run.pr.awaiting_merge)
+    return finishMerge(ctx, run, step, run.pr.ci);
   const evidence = new Map<string, Buffer>();
   for (const p of get(v, "evidence_files", []) as Array<string>)
     if (isFile(p)) evidence.set(basename(p), readFileSync(p));
@@ -1066,6 +1074,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     await clock(ctx.clock).sleep(1500);
   }
   const info = {
+    ...(run.pr?.merge_action ? { merge_action: run.pr.merge_action, merge_version: run.pr.merge_version } : {}),
     url: pr.html_url,
     number: pr.number,
     branch: ws.branch,
@@ -1093,8 +1102,22 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const [ci, detail] = ctx.cfg.waitForChecks
     ? await waitForChecks(ctx, run.head_sha!)
     : (["none", []] as [string, Array<Dict>]);
+  if (ci !== "failure" && run.pr?.merge_action && ctx.cfg.mergeEnabled) {
+    await ctx.pushBroker.fenced(run.id, fenceOf(step), () =>
+      ctx.db.updateRun(run.id, { pr: { ...info, ci, awaiting_merge: true } }),
+    );
+    return finishMerge(ctx, run, step, ci);
+  }
   if (ci !== "failure") await scheduleStakes(ctx, run, step);
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
+}
+
+async function finishMerge(ctx: StepCtx, run: Run, step: Step, ci: string): Promise<Dict> {
+  const result = await mergePull(ctx, step);
+  if ("merge_pending" in result && result.merge_pending)
+    return { ...result, recheck_at: clock(ctx.clock).now() + ctx.cfg.pollIntervalS * 1000 };
+  if ("merge_commit_sha" in result && result.merge_commit_sha) await scheduleStakes(ctx, run, step);
+  return { ci, ...result };
 }
 
 /**

@@ -3,6 +3,19 @@
   "$id": "factory-extensions.schema.json",
   "title": "Factory extensions to Open Factory Spec",
   "properties": {
+    "merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "alias": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9-]{0,31}$"
@@ -307,6 +320,67 @@
     }
   },
   "$defs": {
+    "mergeAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "require"
+      ],
+      "properties": {
+        "action": {
+          "const": "merge"
+        },
+        "require": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ci"
+                ],
+                "properties": {
+                  "ci": {
+                    "const": "pass"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "verdict"
+                ],
+                "properties": {
+                  "verdict": {
+                    "const": "pass"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "approvals"
+                ],
+                "properties": {
+                  "approvals": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "to": {
+          "const": "end"
+        }
+      }
+    },
     "stage": {
       "properties": {
         "skills": {

@@ -248,6 +248,13 @@
             "null"
           ]
         },
+        "merge_commit_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "merged_by": {
+          "type": ["string", "null"]
+        },
         "merged_at": {
           "type": [
             "string",
