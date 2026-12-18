@@ -688,9 +688,9 @@ describe("stakes: the run record", () => {
         reason: "No new any appears.",
       },
     ]);
-    const check = new Ajv2020({ strict: false, validateFormats: false }).compile(
-      JSON.parse(read(join(ROOT, "schemas/run-record.schema.json"))),
-    );
+    const check = new Ajv2020({ strict: false, validateFormats: false })
+      .addSchema(JSON.parse(read(join(ROOT, "schemas/risk.schema.json"))), "risk.schema.json")
+      .compile(JSON.parse(read(join(ROOT, "schemas/run-record.schema.json"))));
     expect(check(JSON.parse(JSON.stringify(record))), JSON.stringify(check.errors)).toBe(true);
   });
 });

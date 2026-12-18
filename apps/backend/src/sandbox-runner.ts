@@ -709,7 +709,12 @@ export class AgentSandbox {
         "mkdir -p /workspace/.factory/evidence && git config --global --add safe.directory '*'",
     );
     if (r.exitCode !== 0) throw new StepFailure(`could not load inputs into sandbox: ${tail(r.stderr, 400)}`);
-    for (const cmd of this.run.ticket.source === "question" ? [] : this.spec.setup) {
+    // Risk review gets a fresh, empty working directory. No checkout, setup hook or author session.
+    if (kind === "risk") {
+      const created = await this.sh("mkdir -p /workspace/repo");
+      if (created.exitCode !== 0) throw new StepFailure("Cannot prepare the independent review directory");
+    }
+    for (const cmd of this.run.ticket.source === "question" || kind === "risk" ? [] : this.spec.setup) {
       // runners/<name>.yaml setupCommands
       r = await this.sh(`cd /workspace/repo 2>/dev/null || cd /workspace; ${cmd}`, null, 900);
       if (r.exitCode !== 0) {
@@ -1215,7 +1220,7 @@ export class AgentSandbox {
     }
     // A Claude command that exits non-zero may have failed before claude started (its `rm -f`), and then the result file is
     // an earlier turn's: it is not collected. `agy` keeps its own behavior.
-    if (provider !== "agy" && r.exitCode !== 0) {
+    if ((kind === "risk" || provider !== "agy") && r.exitCode !== 0) {
       throw new StepFailure(
         `${kind}: the agent's turn exited ${r.exitCode}; its result file is not used (stderr: ${tail(stderr.toString("utf8"), 300)})`,
       );
@@ -1227,6 +1232,7 @@ export class AgentSandbox {
       throw new StepFailure(`${kind}: result file is not JSON: ${(error as Error).message}`);
     }
     const waitSkill = waitSkillOf(result);
+    if (kind === "risk" && waitSkill !== null) throw new StepFailure("Risk review must return ratings");
     if (waitSkill === "gate") return this.selectGate(result);
     if (waitSkill !== null) {
       if (kind === "followup") throw new StepFailure("a Foreman follow-up must return a reply");

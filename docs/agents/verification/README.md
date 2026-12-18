@@ -25,3 +25,28 @@ Forces a step of a `prumod/factory-test` run to keep failing on staging, then ch
    and incident issues.
 
 `TIMEOUT_S` (default 1800) bounds each wait; `ASSIGNEE` overrides the login the issue is assigned to.
+
+## Risk-based delivery on staging
+
+This canary changes a shared branch. Get approval for the staging deployment, App permissions, ruleset, test issue, one merge and cleanup before making those changes. Keep the production definition disabled.
+
+1. On the staging host, check `gh api repos/prumod/factory-test/rules/branches/main`. A 403 means the repository cannot currently prove enforcement. Stop before changing anything. Confirm the staging App can write Checks and has no bypass permission. Save the original ruleset and definition branch state for approved cleanup.
+2. In a checkout of `prumod/factory-test`, edit `.prumod-factory/factory.yaml` on `factory-staging`. Change Verify's passing target from `end` to `land`. Add the following entries at the indicated levels, retaining the existing Stages and Runner. Use an available reviewer from another model family than the implementer.
+   ```yaml
+   merge:
+     enabled: true
+     review:
+       method: merge-risk
+       provider: agy
+       model: gemini-4-neon-medium
+       checks: [test]
+   blueprint:
+     stages:
+       land:
+         action: merge
+         require: [{ ci: pass }, { verdict: pass }]
+   ```
+3. From the factories checkout run `scripts/validate.sh /absolute/path/to/factory-test/.prumod-factory`, then `scripts/merge-rules.sh --print /absolute/path/to/factory-test/.prumod-factory APP_ID` with the numeric staging App ID. Verify the only target is `prumod/factory-test`, the branch is `main`, and the rules require all four checks with no bypass. Applying the rules affects **every** PR targeting that branch. With approval, repeat using `--apply`. Push only the staging definition branch and deploy the reviewed core to staging. Wait for the registry to report that branch.
+4. Open one issue asking for exactly ten new lines in a documentation file. Add `factory:Prumod@staging` and assign it to the login named by the assignment automation. Do not review or merge the PR manually. Wait for the Run Thread to show DONE.
+5. On the staging host, run `docs/agents/verification/merge.sh ISSUE APP_ID` with the numeric issue and staging App IDs. Save its JSON output. It checks the stored verdict, assessment, exact refs, GitHub checks, one merge event, no approvals and a completed issue. A nonzero exit means acceptance is unproven. Investigate before starting another run.
+6. Only with cleanup approval, restore the previous ruleset and staging definition ref. Keep the merged canary as evidence. Verify staging returns to the original definition.

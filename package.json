@@ -38,5 +38,8 @@
     "bun": ">=1.4",
     "node": ">=22"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.4.4",
+  "catalog": {
+    "risk-skills": "github:TiagoJacinto/risk-skills#1c56f96b1f042fb4877c0f64c3e3e8760c2e2a9e"
+  }
 }
