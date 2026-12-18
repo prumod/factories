@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read-only acceptance on the staging host. Print a small evidence record without prompts, tokens or ticket text.
 set -euo pipefail
-repo=prumod/factory-test
+repo=prumod/factory-test-public
 issue=${1:?usage: merge.sh ISSUE APP_ID}
 app=${2:?numeric staging App ID required}
 [[ "$app" =~ ^[1-9][0-9]*$ && "$app" != 15368 ]] || exit 2
@@ -31,8 +31,10 @@ checks=$(gh api "repos/$repo/commits/$head/check-runs?per_page=100" | jq -ce --a
   select(.total_count==(.check_runs|length)) | [.check_runs[]|select(.head_sha==$head)|{name,status,conclusion,app:.app.id,slug:.app.slug}]')
 jq -e --argjson app "$app" --arg actor "$(jq -r .merged_by.login <<<"$pull")" '
   def green: .status=="completed" and .conclusion=="success";
-  [.[]|select(.app==15368 and .name=="test")] as $ci |
+  ["test","workflow-audit","gitleaks","codeql-javascript-typescript","codeql-actions"] as $required |
+  [.[]|select(.app==15368 and (.name as $name | $required | index($name)!=null))] as $ci |
   [.[]|select(.app==$app and (.slug+"[bot]")==$actor and (.name|startswith("factory/")))] as $factory |
-  ($ci|length>0 and all(green)) and ($factory|all(green)) and
-  ($factory|map(.name)|contains(["factory/verdict","factory/tamper","factory/risk"]))' <<<"$checks" >/dev/null
+  ($ci|all(green)) and ($factory|all(green)) and
+  ($required - ($ci|map(.name)) == []) and
+  (["factory/verdict","factory/tamper","factory/risk"] - ($factory|map(.name)) == [])' <<<"$checks" >/dev/null
 jq --argjson checks "$checks" --arg actor "$(jq -r .merged_by.login <<<"$pull")" '.+{checks:$checks,actor:$actor}' <<<"$row"
