@@ -30,6 +30,8 @@ import type { EventData, EventName } from "./templates.js";
 
 /** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {
+  /** The fetched folder when this factory lives in one of its subdirectories. */
+  registryPath?: string;
   repo: string;
   path: string;
   sha: string;
@@ -572,7 +574,8 @@ export class Config {
     const folder = this.githubFolder;
     const sameRepo = (name: string) => folder?.repo.toLowerCase() === name.toLowerCase();
     if (folder === null || ![this.targetRepo, this.currentTargetRepo].some(sameRepo)) return [];
-    if (folder.path !== "") return [`${globLiteral(folder.path)}/**`];
+    const path = globLiteral(folder.registryPath || folder.path);
+    if (path !== "") return [path, `${path}/**`];
     // At the repository root the folder is the whole repository: protect the definition's entries, not everything.
     return [
       ...DEFINITION_ROOTS.flatMap((top) => [globLiteral(top), `${globLiteral(top)}/**`]),
@@ -792,7 +795,11 @@ export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): 
 function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null): GitHubFolder | null {
   const rel = relative(dir, d).split(sep).join("/");
   if (githubFolder === null || rel === "") return githubFolder;
-  return { ...githubFolder, path: [...githubFolder.path.split("/"), rel].filter((s) => s !== "").join("/") };
+  return {
+    ...githubFolder,
+    registryPath: githubFolder.path,
+    path: [...githubFolder.path.split("/"), rel].filter((s) => s !== "").join("/"),
+  };
 }
 
 /** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */

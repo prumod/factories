@@ -26,6 +26,10 @@ describe("the definition's link to its GitHub folder", () => {
     edit(join(root, "beta", "factory.yaml"), "name: factory-test", "name: factory-beta");
     const cfgs = loadFolders([{ dir: root, githubFolder: { repo: "acme/defs", path: "factories", sha: SHA } }]);
     const paths = new Map(cfgs.map((c) => [c.name, c.githubFolder?.path]));
+    const registered = loadFolders([
+      { dir: root, githubFolder: { repo: "prumod/factory-test", path: "factories", sha: SHA } },
+    ]);
+    expect(registered.map((factory) => factory.protectedPaths.includes("factories/**"))).toEqual([true, true]);
     expect(paths.get("factory-alpha")).toBe("factories/alpha");
     expect(paths.get("factory-beta")).toBe("factories/beta");
 

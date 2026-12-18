@@ -48,7 +48,7 @@ afterAll(() => {
 
 export let CFG: Config;
 beforeAll(() => {
-  CFG = load(ENGINE_DEF);
+  CFG = load(ENGINE_DEF, undefined, { repo: "prumod/factory-test", path: ".prumod-factory", sha: "a".repeat(40) });
 });
 
 export function fakeClock(): Clock & { slept: Array<number>; t: number } {
