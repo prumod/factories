@@ -248,6 +248,7 @@
             "null"
           ]
         },
+        "risk": { "$ref": "risk.schema.json" },
         "merge_commit_sha": {
           "type": "string",
           "pattern": "^[a-f0-9]{40}$"

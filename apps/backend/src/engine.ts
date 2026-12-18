@@ -1144,6 +1144,12 @@ export class Engine<C extends Ctx = Ctx> {
     } else if (state === "OPEN_PR") {
       if (outcome.invalidated) {
         await this.reverifyOrEscalate(run, outcome);
+      } else if (outcome.changes_requested) {
+        await this.fixOrEscalate(
+          run,
+          { source: "review", pr: run.pr?.url, requests: outcome.changes_requested },
+          "Changes requested on the PR",
+        );
       } else if (outcome.merge_pending) {
         if (clock(this.ctx.clock).now() >= outcome.recheck_at) await this.retry(run, step, false);
       } else if (outcome.merge_error) {
@@ -1334,7 +1340,7 @@ export class Engine<C extends Ctx = Ctx> {
           reason,
           action || run.pr?.merge_action
             ? {
-                pr: { ...run.pr, merge_action: action, merge_version: this.ctx.cfg.mergeVersion },
+                pr: { merge_action: action, merge_version: this.ctx.cfg.mergeVersion },
               }
             : {},
         );

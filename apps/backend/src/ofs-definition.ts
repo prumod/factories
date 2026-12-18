@@ -382,6 +382,7 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
   const start = routesOf(raw.blueprint.start.to);
   const entries = Object.entries<Dict>(raw.blueprint.stages);
   const actions = entries.filter(([, entry]) => entry.action === "merge");
+  if (raw.merge?.review && !actions.length) throw new Error("Risk review requires a merge action");
   const nodes = readStages(root, Object.fromEntries(entries.filter(([, entry]) => !entry.action)));
   for (const [name, action] of actions) {
     if (

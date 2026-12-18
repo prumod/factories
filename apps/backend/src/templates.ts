@@ -126,6 +126,7 @@ export interface EventData {
   "session-recovery-prompt": { transcript: string };
   /** The core Grading phase prompt. */
   "grading-prompt": None;
+  "risk-prompt": None;
 }
 
 export type EventName = keyof EventData;
@@ -168,4 +169,5 @@ export const EVENTS: ReadonlyArray<EventName> = [
   "restart-prompt",
   "session-recovery-prompt",
   "grading-prompt",
+  "risk-prompt",
 ];

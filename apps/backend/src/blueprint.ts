@@ -84,7 +84,16 @@ export type Assignable = Pick<Config, "workers" | "skills" | "workerDefaults">;
  * what happens to the ticket, a `plan` result is a plan, an `implement` result is a committed change, a `verify` result
  * is a verdict, and a `stage` result only reports. `grade` belongs to the core's Grading phase, never to a stage.
  */
-export type ResultKind = "triage" | "plan" | "implement" | "verify" | "grade" | "stage" | "transition" | "followup";
+export type ResultKind =
+  | "triage"
+  | "plan"
+  | "implement"
+  | "verify"
+  | "grade"
+  | "risk"
+  | "stage"
+  | "transition"
+  | "followup";
 
 const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   foreman: "triage",
@@ -117,6 +126,7 @@ export const RECORD_ROLE: Readonly<Record<ResultKind, string>> = {
   implement: "coder",
   verify: "verifier",
   grade: "grade",
+  risk: "risk",
   stage: "worker",
   transition: "foreman",
   followup: "foreman-follow-up",
@@ -156,7 +166,7 @@ export const GRADE_STATE = "GRADE";
 
 /** What a step in `state` runs with: the Grading phase's judge or the blueprint Stage of that ID. */
 export function assignmentFor(
-  cfg: Assignable & Pick<Config, "blueprint" | "scorerDefaults">,
+  cfg: Assignable & Pick<Config, "blueprint" | "scorerDefaults"> & Partial<Pick<Config, "riskReview">>,
   state: string,
   role?: string | null,
 ): StageAssignment {
@@ -168,6 +178,10 @@ export function assignmentFor(
     return { ...assignment(cfg, state, driver, {}), kind: role === RECORD_ROLE.followup ? "followup" : "transition" };
   }
   if (state === GRADE_STATE) return assignGrader(cfg);
+  if (state === "OPEN_PR" && cfg.riskReview) {
+    const { provider, model } = cfg.riskReview;
+    return { ...assignGrader(cfg), stage: state, kind: "risk", provider, model };
+  }
   if (cfg.blueprint === null) throw new Error("the definition declares no blueprint stages");
   return assignStage(cfg, stageOf(cfg.blueprint, state));
 }

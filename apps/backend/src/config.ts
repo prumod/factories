@@ -214,6 +214,13 @@ export interface FlatStage {
   routes: Array<BlueprintRoute>;
 }
 
+export interface RiskReview {
+  method: "pr-risk" | "merge-risk";
+  provider: Harness;
+  model: string;
+  checks: Array<string>;
+}
+
 export type MergeRequirement = { ci: "pass" } | { verdict: "pass" } | { approvals: number };
 
 export interface Blueprint {
@@ -672,6 +679,10 @@ export class Config {
   /** Bind authorization to the content hash, excluding the registry commit suffix. */
   get mergeVersion(): string {
     return this.version.split("@")[0]!;
+  }
+
+  get riskReview(): RiskReview | undefined {
+    return this.raw.merge?.review;
   }
 
   get mergeEnabled(): boolean {

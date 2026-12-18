@@ -474,6 +474,7 @@ export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, 
       call.root,
       "workspace/.factory/transcript.jsonl",
       [
+        ...(call.skill === "risk" ? [JSON.stringify({ event: "init", init: { model: "gemini-test" } })] : []),
         JSON.stringify({ type: "system", subtype: "init", model: "model-a", session_id: session }),
         JSON.stringify({
           type: "assistant",

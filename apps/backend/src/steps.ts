@@ -1012,9 +1012,11 @@ export function prBody(
 }
 
 export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
+  if (run.pr?.awaiting_merge && !ctx.cfg.mergeEnabled)
+    return { merge_error: "Merge authorization was removed while delivery was pending" };
   const prior = ctx.cfg.mergeEnabled ? await previousMerge(ctx, run) : null;
   if (prior) {
-    if ("merge_commit_sha" in prior && prior.merge_commit_sha) await scheduleStakes(ctx, run, step);
+    if ("merge_commit_sha" in prior && prior.merge_commit_sha) await finishDelivery(ctx, run, step);
     return prior;
   }
   const ws = ctx.pushBroker.workspace(run);
@@ -1112,11 +1114,29 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   return { pr_url: pr.html_url, pr_number: pr.number, ci, ci_detail: detail };
 }
 
+async function finishDelivery(ctx: StepCtx, run: Run, step: Step) {
+  if (ctx.cfg.riskReview && run.ticket.source === "github") {
+    const ticket = await ctx.intake.get(run.issue_ref);
+    if (ticket.number !== run.ticket.number || ticket.source !== "github" || ticket.ref !== run.issue_ref)
+      throw new StepFailure("Delivery ticket identity changed");
+    const path = `/repos/${ticket.repo}/issues/${ticket.number}`;
+    await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
+      const issue = await ctx.gh.json("GET", path);
+      if (issue.number !== run.ticket.number || issue.pull_request) throw new StepFailure("Unexpected delivery ticket");
+      if (issue.state === "open")
+        await ctx.gh.json("PATCH", path, { json: { state: "closed", state_reason: "completed" } });
+      if ((await ctx.gh.json("GET", path)).state !== "closed")
+        throw new StepFailure("Merge confirmed but ticket closure is pending");
+    });
+  }
+  await scheduleStakes(ctx, run, step);
+}
+
 async function finishMerge(ctx: StepCtx, run: Run, step: Step, ci: string): Promise<Dict> {
   const result = await mergePull(ctx, step);
   if ("merge_pending" in result && result.merge_pending)
     return { ...result, recheck_at: clock(ctx.clock).now() + ctx.cfg.pollIntervalS * 1000 };
-  if ("merge_commit_sha" in result && result.merge_commit_sha) await scheduleStakes(ctx, run, step);
+  if ("merge_commit_sha" in result && result.merge_commit_sha) await finishDelivery(ctx, run, step);
   return { ci, ...result };
 }
 

@@ -13,6 +13,52 @@
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "max_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200
+        },
+        "auto_merge_max_risk": {
+          "const": "low"
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "enum": [
+                "pr-risk",
+                "merge-risk"
+              ]
+            },
+            "provider": {
+              "enum": [
+                "agy",
+                "claude"
+              ]
+            },
+            "model": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "checks": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1200
+              }
+            }
+          },
+          "required": [
+            "method",
+            "provider",
+            "model",
+            "checks"
+          ]
         }
       }
     },

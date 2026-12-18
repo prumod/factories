@@ -112,3 +112,29 @@ blueprint:
 Only the staging deployment honors this opt-in. With the switch off, delivery still opens a PR for a person. The action goes through the same root guardrails, grading and PR creation as `end`. The list is mandatory. An explicit `require: []` adds no conditions to those guardrails. A passing verdict on the exact head remains mandatory. A merge definition always protects workflow files and GitHub CODEOWNERS.
 
 The Orchestrator checks GitHub Actions for the head and counts each eligible reviewer's latest decision once. A comment leaves the decision in place. A dismissal, a stale approval or a bot's review cannot approve. GitHub enforces branch protection on the SHA-bound merge request. A refusal escalates with its reason. On a retry the Orchestrator reads the PR first, including after branch deletion. Only a confirmed merge records its commit and actor.
+
+### Risk review before merge
+
+To require independent review, add this block to the definition that routes a passing verification to the merge action. The example uses a GitHub Actions job named `test` and assumes a Claude implementer.
+
+```yaml
+merge:
+  enabled: false
+  max_lines: 200
+  auto_merge_max_risk: low
+  review:
+    method: merge-risk
+    provider: agy
+    model: gemini-4-neon-medium
+    checks: [test]
+```
+
+The staging operator must first [verify the GitHub rules and App permissions](agents/verification/README.md#risk-based-delivery-on-staging). The rules apply to **all** PRs into the default branch. A PR outside the factory has no factory checks and will be blocked. Never give the App a bypass. Workers receive no GitHub credentials.
+
+During OPEN_PR the Orchestrator checks CI, the stored verification and tamper result, the Git refs and the strict, App-bound required checks. A separate sandbox receives the rubric, redacted diff, ticket and verdict. It returns five ratings. The Orchestrator computes the decision, validates it against `apps/backend/schemas/risk.schema.json` and saves it in `pr.risk` in the run record. The report is reusable only for the same head, base, reviewer and configuration. If the branch falls behind, the Orchestrator merges the new base into the run branch under a Git lease. Conflicts stop delivery. The resulting head must pass verification and assessment again.
+
+The default human review paths in `apps/backend/defaults/policies/protected-paths.txt` and the definition's `policies/protected-paths.txt` are additive. A match, a binary diff, an unconfirmed author family or at least `max_lines` additions plus deletions requires human review. The earlier `protected_paths` push guard still refuses prohibited edits outright, including edits to the active definition. A person cannot approve those through this action.
+
+Generic `merge-risk` weights impact and verification twice, rollback cost 1.5 times, and detection and alignment once. Ratings score 1, 2 and 3. Weighted means below 1.5 are low, below 2.25 are medium and the rest are high. The [upstream rubric](https://github.com/warpdotdev/common-skills/blob/9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d/.agents/skills/merge-risk/SKILL.md) retains its credit to [Matt Pocock's pr skill](https://github.com/mattpocock/skills/blob/61703f8f71d668e40369940cc95e0d758d02e67b/skills/engineering/pr/SKILL.md). Both [rubric](../LICENSES/merge-risk.txt) and [pr](../LICENSES/pr.txt) MIT notices are included.
+
+This repository uses `method: pr-risk`. The pinned pr-risk library reads the policy from the fetched base commit. Only an independent low-risk decision that allows an agent to merge can proceed automatically. The definition adds governance paths that always need a person. The Orchestrator posts the report to the ticket for human review and checks GitHub again for an eligible approval on this head. A request for changes returns the run to implementation within its repair budget. A blocked decision stops delivery. The core sends a merge request pinned to this head only after rechecking the evidence. It confirms the merge with GitHub and verifies ticket closure before recording DONE.

@@ -69,14 +69,27 @@ blueprint:
         file: stages/verify.md
       skills: [verify]
       to:
-        - stage: end
+        - stage: land
           when: every check passes
         - stage: implement
           when: a check failed and a fix is needed
         - stage: escalated
           when: the failure cannot be fixed
 
+    land:
+      action: merge
+      require: [{ ci: pass }, { verdict: pass }]
+
 # ---- Factory settings ----
+
+merge:
+  enabled: false
+  max_lines: 200
+  review:
+    method: pr-risk
+    provider: agy
+    model: gemini-4-neon-medium
+    checks: [typescript, e2e]
 
 max_fix_attempts: 2
 # Claude Code sessions one IMPLEMENT step runs while the run's verification command

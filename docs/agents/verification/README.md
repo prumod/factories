@@ -25,3 +25,30 @@ Forces a step of a `prumod/factory-test` run to keep failing on staging, then ch
    and incident issues.
 
 `TIMEOUT_S` (default 1800) bounds each wait; `ASSIGNEE` overrides the login the issue is assigned to.
+
+## Risk-based delivery on staging
+
+Use only [prumod/factory-test-public](https://github.com/prumod/factory-test-public) for this test. Its main branch is public and protected. All issue text, PRs, logs and evidence must be safe to publish. Get approval for the staging deployment, App permissions, staging definition, temporary ruleset, test issue, one merge and cleanup before making those changes. Leave production and the original private fixture untouched.
+
+1. On the staging host, check `gh api repos/prumod/factory-test-public/rules/branches/main`. Confirm that PRs, strict CI, deletion protection and force-push protection are active. Preserve the existing ruleset. Verify that the staging App can write Checks and cannot bypass rules. Save the original rulesets, staging registration and branch state.
+2. Start a `factory-staging` branch at the public repository's current `main` if it is absent. The public default branch intentionally contains no factory definition. Prepare a reviewed definition in `.prumod-factory/` on the staging branch only. Set the target and automation repo filter to `prumod/factory-test-public`. Limit the assigning actor and assignee to a trusted maintainer. Omit incident routing, private network endpoints, credentials and external notifications. Keep the upstream license notice for adapted example files. Route Verify's passing outcome to `land` and include the following settings alongside the other Stages. Use an independent reviewer from another model family than the implementer.
+
+   ```yaml
+   merge:
+     enabled: true
+     review:
+       method: merge-risk
+       provider: agy
+       model: gemini-4-neon-medium
+       checks: [test, workflow-audit, gitleaks, codeql-javascript-typescript, codeql-actions]
+   blueprint:
+     stages:
+       land:
+         action: merge
+         require: [{ ci: pass }, { verdict: pass }]
+   ```
+
+3. From the factories checkout run `scripts/validate.sh /absolute/path/to/factory-test-public/.prumod-factory`, then `scripts/merge-rules.sh --print /absolute/path/to/factory-test-public/.prumod-factory APP_ID` with the numeric staging App ID. Verify the only target is `prumod/factory-test-public`, the branch is `main`, and the temporary rule requires the five Actions jobs and three Factory checks without bypass. This rule affects **every** PR targeting that branch. With approval, repeat using `--apply`. Push only the staging definition branch and deploy the reviewed core to staging. Register the public repository separately by its GitHub ID. Wait for the registry to report the staging branch.
+4. Use the assignment automation's trusted maintainer to open and assign one issue asking for exactly ten new lines in a documentation file. Apply the automation's routing label with its `@staging` suffix before assigning. Do not review or merge the PR manually. Wait for the Run Thread to show DONE.
+5. On the staging host, run `docs/agents/verification/merge.sh ISSUE APP_ID` with the numeric issue and staging App IDs. Save the JSON output. It checks the stored verdict, assessment, exact refs, App identities, all eight required checks, one merge event, no approvals and a completed issue. A nonzero exit means acceptance is unproven. Investigate before starting another run.
+6. Only with cleanup approval, restore the previous staging registration, staging definition ref and temporary ruleset state. Leave the permanent PR and CI protections in place. Keep the merged canary as evidence.

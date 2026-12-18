@@ -334,6 +334,7 @@ describe("templates", () => {
         "restart-prompt",
         "session-recovery-prompt",
         "grading-prompt",
+        "risk-prompt",
       ].sort(),
     );
   });

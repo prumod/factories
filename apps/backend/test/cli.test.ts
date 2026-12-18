@@ -440,6 +440,7 @@ describe("run-record", () => {
   const validator = (() => {
     const ajv = new Ajv2020({ strict: false });
     addFormats(ajv);
+    ajv.addSchema(JSON.parse(readFileSync(join(ROOT, "schemas/risk.schema.json"), "utf8")), "risk.schema.json");
     return ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/run-record.schema.json"), "utf8")));
   })();
 

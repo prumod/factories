@@ -224,6 +224,16 @@ export class Workspace {
     return this.git(["diff", "-U0", `${base}..${head}`]);
   }
 
+  async reviewInputs(base: string, head: string, policy: boolean) {
+    const range = `${base}..${head}`;
+    return {
+      diff: await this.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", range]),
+      stats: await this.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", range]),
+      commits: await this.git(["log", "--format=%B", range]),
+      policy: policy ? JSON.parse(await this.git(["show", `${base}:.pr-risk.json`])) : null,
+    };
+  }
+
   async protectedViolations(head: string): Promise<Array<string>> {
     const files = (await this.nameStatus(await this.mergeBase(head), head)).map(([, p]) => p);
     return protectedPathViolations(files, this.protectedPaths);
@@ -260,6 +270,23 @@ export class Workspace {
       throw new GitError(`${this.branch} was not checked out, so its remote head is unknown`);
     await this.assertPushable(head);
     await this.forcePush(head, this.observedRemoteHead ?? "");
+  }
+
+  /** Merge a newly advanced base without running a checkout's hooks. Conflicts stop delivery. */
+  async includeBase(head: string, base: string): Promise<string> {
+    await this.assertPushable(head);
+    if (this.observedRemoteHead !== head || (await this.baseSha()) !== base)
+      throw new GitError("Branch moved before base update");
+    const tree = await this.git(["merge-tree", "--write-tree", head, base]);
+    if (!/^[0-9a-f]{40}$/.test(tree) || tree === (await this.git(["rev-parse", base + "^{tree}"])))
+      throw new PolicyError("Base update has no change to deliver");
+    const commit = await git(
+      this.path,
+      ["commit-tree", tree, "-p", head, "-p", base, "-m", "Update the verified branch for the latest base"],
+      { env: await this.env(this.authorEnv) },
+    );
+    await this.push(commit);
+    return commit;
   }
 
   /** Sync, then check the Revert target (see checkTarget). */

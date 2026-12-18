@@ -103,6 +103,7 @@ const PROMPT_EVENTS = [
   "restart-prompt",
   "session-recovery-prompt",
   "grading-prompt",
+  "risk-prompt",
 ] as const;
 type MessageEvent = Exclude<EventName, (typeof PROMPT_EVENTS)[number]>;
 const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
@@ -203,6 +204,7 @@ const PROMPT_DATA: { [N in (typeof PROMPT_EVENTS)[number]]: Array<[Config, Event
   ],
   "session-recovery-prompt": [[cfg, { transcript: "/workspace/.factory/session-transcript.jsonl" }]],
   "grading-prompt": [[cfg, {}]],
+  "risk-prompt": [[cfg, {}]],
 };
 for (const [event, list] of Object.entries(PROMPT_DATA)) {
   list.forEach(
