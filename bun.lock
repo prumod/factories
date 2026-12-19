@@ -29,6 +29,7 @@
         "hono": "4.13.19",
         "pg": "8.13.1",
         "risk-skills": "catalog:",
+        "xstate": "6.0.0-beta.13",
         "yaml": "2.9.1",
         "zod": "4.6.7",
       },
@@ -1255,6 +1256,8 @@
     "xdg-portable": ["xdg-portable@7.3.0", "", { "dependencies": { "os-paths": "^4.0.1" } }, "sha512-sqMMuL1rc0FmMBOzCpd0yuy9trqF2yTTVe+E9ogwCSWQCdDEtQUwrZPT6AxqtsFGRNxycgncbP/xmOOSPw5ZUw=="],
 
     "xmlbuilder2": ["xmlbuilder2@4.0.3", "", { "dependencies": { "@oozcitak/dom": "^2.0.2", "@oozcitak/infra": "^2.0.2", "@oozcitak/util": "^10.0.0", "js-yaml": "^4.1.1" } }, "sha512-bx8Q1STctnNaaDymWnkfQLKofs0mGNN7rLLapJlGuV3VlvegD7Ls4ggMjE3aUSWItCCzU0PEv45lI87iSigiCA=="],
+
+    "xstate": ["xstate@6.0.0-beta.13", "", { "bin": { "xstate": "./bin/xstate.js" } }, "sha512-RyoiIi6WhouQLkiIR4tyxaZwJAXFE7gayDE4j3q/cv1H3vXCPrivtLu35h7hivJ2lccsM+RfEuhnOqXStDQjMw=="],
 
     "xtend": ["xtend@4.0.2", "", {}, "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ=="],
 
