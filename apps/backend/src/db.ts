@@ -743,7 +743,12 @@ export interface Db {
   recordCommentDelivery(seen: Step, undelivered: CommentUndelivered | null): Promise<boolean>;
   /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
   interruptStep(stepId: string, error: string): Promise<boolean>;
-  /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
+  /**
+   * Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has
+   * already ended. A success or failure holds only while the step's run is still at the step's state_seq with no Revert
+   * pending; otherwise the step is interrupted instead (as ensureCurrent would) and the answer is false. An
+   * interruption is taken whatever the run did, as interruptStep does.
+   */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
   pendingSessionSnapshotReleases(factory: string): Promise<Array<string>>;
   recordSessionSnapshotRelease(snapshotId: string): Promise<void>;
@@ -1551,19 +1556,41 @@ export class PgDb implements Db {
   }
 
   completeStep(stepId: string, end: StepEnd): Promise<boolean> {
-    if (end.status !== "succeeded" || end.session_snapshot_id === undefined)
-      return this.setStep(stepId, end, "status = 'running'");
+    // An interruption is never stale: it ends the step whatever its run did meanwhile, as interruptStep does.
+    if (end.status === "interrupted") return this.setStep(stepId, end, "status = 'running'");
     return this.inTx(async (connection) => {
-      // A Move must see this snapshot or win the fence before the Step can record it.
-      const [current] = await this.exec<{ run_id: string; state: string; follow_up_id: string | null }>(
+      // FOR SHARE holds the run's row until this transaction ends: a Move (FOR UPDATE) waits, so the fence holds for the write.
+      const [current] = await this.exec<{
+        run_id: string;
+        run_state: string;
+        state: string;
+        follow_up_id: string | null;
+        fenced: boolean;
+      }>(
         connection,
-        `SELECT steps.run_id, steps.state, steps.follow_up_id FROM runs JOIN steps ON steps.run_id = runs.id
-         WHERE steps.id = $1 AND runs.state_seq = steps.state_seq AND runs.revert_pending IS NULL
-         FOR SHARE OF runs`,
+        `SELECT steps.run_id, runs.state AS run_state, steps.state, steps.follow_up_id,
+                (runs.state_seq = steps.state_seq AND runs.revert_pending IS NULL) AS fenced
+           FROM runs JOIN steps ON steps.run_id = runs.id
+          WHERE steps.id = $1
+          FOR SHARE OF runs`,
         [stepId],
       );
-      if (!current || !(await this.setStep(stepId, end, "status = 'running'", connection))) return false;
-      if (current.follow_up_id) await this.queueSessionSnapshotReleases(connection, current.run_id, current.state);
+      if (!current) return false;
+      if (!current.fenced) {
+        // The run left this visit (or a Revert will move it): the worker's outcome belongs to no current visit.
+        // End the step as ensureCurrent would, so no step stays running without a worker.
+        const error = `run ${current.run_id} moved to ${current.run_state}`;
+        await this.setStep(
+          stepId,
+          { status: "interrupted", error, finished_at: now() },
+          "status = 'running'",
+          connection,
+        );
+        return false;
+      }
+      if (!(await this.setStep(stepId, end, "status = 'running'", connection))) return false;
+      if (current.follow_up_id && end.status === "succeeded" && end.session_snapshot_id !== undefined)
+        await this.queueSessionSnapshotReleases(connection, current.run_id, current.state);
       return true;
     });
   }
