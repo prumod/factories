@@ -800,13 +800,23 @@ export class MemDb implements Partial<Db> {
     this.sessionSnapshotReleases.delete(snapshotId);
   }
 
-  /** As PgDb.completeStep: only a running step takes an ending. */
+  /** As PgDb.completeStep: only a running step takes an ending; a success or failure after its run moved on interrupts it instead. */
   async completeStep(id: string, end: StepEnd): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || s.status !== "running") return false;
-    if (end.status === "succeeded" && end.session_snapshot_id !== undefined) {
-      const run = this.runs.get(s.run_id);
-      if (!run || run.state_seq !== s.state_seq || run.revert_pending) return false;
+    const run = this.runs.get(s.run_id);
+    if (end.status === "interrupted") {
+      Object.assign(s, structuredClone(end));
+      return true;
+    }
+    if (!run) return false;
+    if (run.state_seq !== s.state_seq || run.revert_pending) {
+      Object.assign(s, {
+        status: "interrupted",
+        error: `run ${run.id} moved to ${run.state}`,
+        finished_at: new Date(),
+      });
+      return false;
     }
     Object.assign(s, structuredClone(end));
     return true;

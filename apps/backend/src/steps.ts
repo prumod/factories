@@ -1251,12 +1251,13 @@ function handlerOf(ctx: StepCtx, state: string): Handler {
 }
 
 /**
- * Record how a claimed step ended. The write holds only while the step is still running: a step that Stop, Cancel,
- * Rewind, Rerun or the sweep already interrupted keeps that ending, and this worker's outcome is dropped.
+ * Record how a claimed step ended. The write holds only while the step is still running and its run is still at the
+ * step's visit: a step that Stop, Cancel, Rewind, Rerun or the sweep already interrupted keeps that ending, a step whose
+ * run moved on is interrupted instead, and either way this worker's outcome is dropped.
  */
 async function endStep(ctx: StepCtx, stepId: string, end: StepEnd): Promise<boolean> {
   if (await ctx.db.completeStep(stepId, end)) return true;
-  log.info(`step ${stepId} is no longer running; its ${end.status} outcome is not recorded`);
+  log.info(`step ${stepId} has ended or its run moved on; its ${end.status} outcome is not recorded`);
   return false;
 }
 

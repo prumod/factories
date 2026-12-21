@@ -14,7 +14,7 @@ import type { Ticket, TicketComment } from "../src/adapters/intake.js";
 import { load } from "../src/config.js";
 import type { EngineCtx, IncidentResolution, SandboxInfo, StepCtx, StepExecutor } from "../src/ctx.js";
 import { PgDb, SCHEMA } from "../src/db.js";
-import type { RevertPending, Run, Step } from "../src/db.js";
+import type { RevertPending, Run, Step, StepEnd } from "../src/db.js";
 import { Engine, INCIDENT_CHECK_INTERVAL_S } from "../src/engine.js";
 import { runBranch } from "../src/gitops.js";
 import { eventId } from "../src/event-id.js";
@@ -2831,6 +2831,111 @@ describe("the sandbox sweep and the guarded step writes", () => {
 
     expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true } });
     expect(w.deletedSandboxes).toEqual(["sb-kill"]);
+  });
+
+  describe("completeStep is fenced to the step's visit", () => {
+    const late: Array<[string, StepEnd]> = [
+      ["success", { status: "succeeded", outcome: { late: true }, finished_at: new Date() }],
+      ["failure", { status: "failed", error: "late failure", finished_at: new Date() }],
+    ];
+
+    // A worker that finishes after the operator's Stop committed, before Stop interrupts the old step.
+    dbTest.each(late)(
+      "a late %s after the run moved on is refused and the step is interrupted",
+      async (_label, end) => {
+        const { db } = await freshDb();
+        const { run, step } = await runningStep(db, "run-complete-stale", null);
+        await db.move(run.id, "STOPPED", "stopped by operator", null, { resume_state: run.state });
+
+        expect(await db.completeStep(step.id, end)).toBe(false);
+        expect(await db.getStep(step.id)).toMatchObject({
+          status: "interrupted",
+          error: `run ${run.id} moved to STOPPED`,
+          outcome: null,
+        });
+      },
+    );
+
+    dbTest.each(late)("a %s while a Revert is pending is refused and the step is interrupted", async (_label, end) => {
+      const { db } = await freshDb();
+      const { run, step } = await runningStep(db, "run-complete-revert", null);
+      const pending: RevertPending = {
+        token: "t",
+        sha: "a".repeat(40),
+        expected_head: "b".repeat(40),
+        branch: "factory/x",
+        state_seq: run.state_seq,
+        move: { state: "STOPPED", reason: "rewound", attempt: null, fields: {} },
+      };
+      expect(await db.claimRevert(run.id, run.state_seq, pending)).toBe(true);
+
+      expect(await db.completeStep(step.id, end)).toBe(false);
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", outcome: null });
+    });
+
+    dbTest("a late success carrying a session snapshot is refused and the step does not stay running", async () => {
+      const { db } = await freshDb();
+      const { run, step } = await runningStep(db, "run-complete-stale-snapshot", null);
+      await db.move(run.id, "STOPPED", "stopped by operator", null, { resume_state: run.state });
+
+      expect(
+        await db.completeStep(step.id, {
+          status: "succeeded",
+          outcome: { late: true },
+          finished_at: new Date(),
+          session_snapshot_id: "snap-late",
+          session_scope: null,
+        }),
+      ).toBe(false);
+      expect(await db.getStep(step.id)).toMatchObject({
+        status: "interrupted",
+        outcome: null,
+        session_snapshot_id: null,
+      });
+    });
+
+    // A Foreman follow-up on a finished run whose run the operator Continues: its reply could no longer be decided
+    // (claimFollowUpDecision is fenced to the turn's state_seq), so it is dropped and the turn asked again later.
+    dbTest("a follow-up that answers after its finished run moved on is interrupted", async () => {
+      const { db } = await freshDb();
+      const created = (await db.createRun("run-complete-follow-up", F, makeTicket(), "v", "issue-assigned"))!;
+      await db.move(created.id, "STOPPED", "seeded", null, { resume_state: "triage" });
+      const followUp = randomUUID();
+      await db.addFollowUp(created.id, followUp, "alice", "What did you find?");
+      const step = (await db.createStep((await db.getRun(created.id))!, "foreman", "m", 1, "claude", followUp))!;
+      await db.claimStep(step.id);
+      await db.move(created.id, "triage", "resumed by operator", null, { resume_state: null });
+
+      expect(
+        await db.completeStep(step.id, { status: "succeeded", outcome: { reply: "late" }, finished_at: new Date() }),
+      ).toBe(false);
+      expect(await db.getStep(step.id)).toMatchObject({
+        status: "interrupted",
+        error: `run ${created.id} moved to triage`,
+      });
+      expect((await db.followUps(created.id))[0]).toMatchObject({ failure_count: 0 });
+    });
+
+    dbTest("an interruption is recorded after the run moved on", async () => {
+      const { db } = await freshDb();
+      const { run, step } = await runningStep(db, "run-complete-interrupt", null);
+      await db.move(run.id, "STOPPED", "stopped by operator", null, { resume_state: run.state });
+
+      expect(
+        await db.completeStep(step.id, { status: "interrupted", error: "superseded", finished_at: new Date() }),
+      ).toBe(true);
+      expect(await db.getStep(step.id)).toMatchObject({ status: "interrupted", error: "superseded" });
+    });
+
+    dbTest("a success at the current visit is recorded", async () => {
+      const { db } = await freshDb();
+      const { step } = await runningStep(db, "run-complete-current", null);
+
+      expect(
+        await db.completeStep(step.id, { status: "succeeded", outcome: { ok: true }, finished_at: new Date() }),
+      ).toBe(true);
+      expect(await db.getStep(step.id)).toMatchObject({ status: "succeeded", outcome: { ok: true } });
+    });
   });
 
   describe("execute's own writes", () => {
