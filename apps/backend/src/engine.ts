@@ -52,7 +52,7 @@ import { dispatchPending, incidentEvent, notificationEvent } from "./events.js";
 import type { EventBus, NewEvent } from "./events.js";
 import { createRunActions, routeRunActions, RunActionError } from "./engine-actions.js";
 import type { EngineRunActions, RunActionOutcome, RunActions } from "./engine-actions.js";
-import { fixAttemptsRemain, headBindingViolations, reworkRemains } from "./guardrails.js";
+import { deliveryDecision, fixAttemptsRemain, reworkRemains } from "./guardrails.js";
 import { ForemanThread, MAX_FOLLOW_UP_LENGTH } from "./foreman-thread.js";
 import { getLogger } from "./log.js";
 import { runPrompt } from "./run-views.js";
@@ -1477,18 +1477,13 @@ export class Engine<C extends Ctx = Ctx> {
    * holds unaided attachments, and OPEN_PR opens the PR. No route skips either.
    */
   private async deliver(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
-    const head = run.head_sha;
-    if (head === null || head === run.base_sha) {
+    const decision = deliveryDecision(run);
+    if (decision.kind === "no-change") {
       await this.escalate(run, "the run reached done with no change to deliver");
       return;
     }
-    const verdict = run.verdict;
-    const problems =
-      verdict?.verdict === "pass"
-        ? headBindingViolations(verdict.commit_sha, head)
-        : ["no verify-role Stage passed on the head commit"];
-    if (problems.length > 0) {
-      await this.escalate(run, `the change cannot be delivered: ${problems.join("; ")}`);
+    if (decision.kind === "refused") {
+      await this.escalate(run, `the change cannot be delivered: ${decision.problems.join("; ")}`);
       return;
     }
     const recall = (await this.db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided");
