@@ -79,6 +79,30 @@ export function headBindingViolations(verdictSha: unknown, headSha: string): Arr
   return [];
 }
 
+/** What a run at a root `end` may do: deliver, or escalate because it has no change or no passing verdict on its head. */
+export type DeliveryDecision =
+  | { kind: "deliver" }
+  | { kind: "no-change" }
+  | { kind: "refused"; problems: Array<string> };
+
+/**
+ * The delivery guardrail, read from the run's head, base and verdict only: a change is a head commit other than the base,
+ * and only a passing verdict bound to that head delivers it.
+ */
+export function deliveryDecision(run: {
+  head_sha: string | null;
+  base_sha?: string | null;
+  verdict: { verdict?: unknown; commit_sha?: unknown } | null;
+}): DeliveryDecision {
+  const head = run.head_sha;
+  if (head === null || head === run.base_sha) return { kind: "no-change" };
+  const problems =
+    run.verdict?.verdict === "pass"
+      ? headBindingViolations(run.verdict.commit_sha, head)
+      : ["no verify-role Stage passed on the head commit"];
+  return problems.length > 0 ? { kind: "refused", problems } : { kind: "deliver" };
+}
+
 /**
  * Tamper checks. The factory's own findings count against the change whatever the verifier says, and the
  * verifier's tamper check must read exactly "clean".
