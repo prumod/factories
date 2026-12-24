@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Fail if any handwritten .js/.cjs/.mjs file exists under apps/*/src or packages/*/src.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

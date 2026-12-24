@@ -41,7 +41,6 @@ describe("eventId", () => {
   });
 
   test("pins the derivation, so an id never changes once events exist", () => {
-    // Computed independently with Python: uuid.uuid5(UUID(EVENTS_NAMESPACE), '["run-1","pushed","abc"]').
     expect(eventId("run-1", "pushed", "abc")).toBe("41813945-57ec-5d82-8a43-b9ee971dc523");
   });
 });

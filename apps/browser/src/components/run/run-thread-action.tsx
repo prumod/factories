@@ -1,4 +1,3 @@
-/** The run page's way into the run's thread: Open Thread when it has one, else Create Thread. */
 import type { RunDetail, RunThreadLookup } from "@factory/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -11,7 +10,6 @@ export function RunThreadAction({ run }: { run: RunDetail }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const queryKey = ["run-thread", run.factory, run.id];
-  // A run of a factory this process no longer loads answers 404: it offers no thread.
   const { data } = useQuery({ queryKey, queryFn: () => api.runThread(run.factory, run.id) });
   const create = useMutation({
     mutationFn: () => getOrCreateRunThread(run.factory, run.id),

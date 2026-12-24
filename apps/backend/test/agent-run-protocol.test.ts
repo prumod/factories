@@ -1,9 +1,3 @@
-/**
- * The agent run protocol (spec #282): each agent turn runs as a background command, recorded on the step, and the
- * Orchestrator waits for it by reading its status, so an OpenSandbox restart, a dropped call or an Orchestrator restart does
- * not lose it. The world is step-harness.ts: the real step handlers, the fake OpenSandbox (`LocalSandboxes`, reached through
- * the real client) and a fake Claude.
- */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -25,7 +19,6 @@ describe("each agent turn is a background command recorded on the step", () => {
       whileRunning.staleResult = existsSync(join(call.root, "workspace/.factory/result.json"));
       return 3;
     };
-    // A result file from an earlier turn: the command itself removes it, the Orchestrator does not.
     sandboxWorld.sb.before.push((id, command) => {
       if (command.startsWith("unset ANTHROPIC_API_KEY;"))
         writeIn(sandboxWorld.sb.root(id), "workspace/.factory/result.json", JSON.stringify(TRIAGE_OK));
@@ -118,7 +111,7 @@ describe("a step waits for its agent by reading its status", () => {
 
   test("reading stops when the step's time is spent, and the step fails", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.holdNextTurn(); // the agent never finishes
+    sandboxWorld.sb.holdNextTurn();
     const step = stepFor(sandboxWorld);
     const limitS = sandboxWorld.ctx.cfg.timeoutS("triage");
 
@@ -131,14 +124,13 @@ describe("a step waits for its agent by reading its status", () => {
     });
     expect(waitedS).toBeGreaterThanOrEqual(limitS);
     expect(waitedS).toBeLessThan(limitS + 60);
-    expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]); // the sandbox goes with the failed step, and the agent with it
+    expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]);
   });
 
   test("a status read the server cannot take backs off instead of failing the step", async () => {
     const sandboxWorld = await world();
     const turn = sandboxWorld.sb.holdNextTurn();
     let unreachableReads = 0;
-    // An OpenSandbox server that restarts refuses the connection.
     sandboxWorld.sb.faultHooks.push(({ kind }) => {
       if (kind === "status" && ++unreachableReads <= 3) return { unreachable: true };
     });
@@ -152,12 +144,12 @@ describe("a step waits for its agent by reading its status", () => {
     await execute(sandboxWorld.ctx, step.id);
 
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "succeeded", try: 1 });
-    expect(sandboxWorld.clock.slept).toEqual([10_000, 20_000, 40_000]); // doubles after each transport error
+    expect(sandboxWorld.clock.slept).toEqual([10_000, 20_000, 40_000]);
   });
 
   test("a status read that finds its sandbox gone (HTTP 404) stops at once and fails the step", async () => {
     const sandboxWorld = await world();
-    const turn = sandboxWorld.sb.holdNextTurn(); // the agent never finishes
+    const turn = sandboxWorld.sb.holdNextTurn();
     let started = false;
     void turn.started.then(() => {
       started = true;
@@ -195,7 +187,7 @@ describe("a step waits for its agent by reading its status", () => {
 
   test("a start whose call drops before the id fails the step, and its entry stays with no id", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.holdNextTurn(); // the agent started; no one knows its id
+    sandboxWorld.sb.holdNextTurn();
     sandboxWorld.sb.faultHooks.push(({ kind, command }) => {
       if (kind === "command" && command.startsWith("unset ANTHROPIC_API_KEY;")) return { drop: true };
     });
@@ -208,12 +200,12 @@ describe("a step waits for its agent by reading its status", () => {
       error: "triage: the agent's start call dropped before its command id was known",
       agent_commands: [{ id: null, turn: 1, relaunch: 0 }],
     });
-    expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]); // the sandbox goes, and the agent no one can read with it
+    expect(sandboxWorld.sb.deleted).toEqual(["sb-1"]);
   });
 
   test("each status read asks for no more time than the step has left, or the 10 s a last read gets; no sleep is negative", async () => {
     const sandboxWorld = await world();
-    sandboxWorld.sb.holdNextTurn(); // the agent never finishes
+    sandboxWorld.sb.holdNextTurn();
     const step = stepFor(sandboxWorld);
     const limitS = sandboxWorld.ctx.cfg.timeoutS("triage");
     const startMs = sandboxWorld.clock.t;
@@ -228,15 +220,11 @@ describe("a step waits for its agent by reading its status", () => {
 
     expect(reads.length).toBeGreaterThan(1);
     expect(reads.filter((read) => (read.abortS ?? Infinity) > Math.max(read.leftS, 10))).toEqual([]);
-    expect(reads.at(-1)!.leftS).toBeLessThanOrEqual(0); // the spent time still allows one read
+    expect(reads.at(-1)!.leftS).toBeLessThanOrEqual(0);
     expect(sandboxWorld.clock.slept.filter((ms) => ms < 0)).toEqual([]);
   });
 });
 
-/**
- * A call's time bounds come from the step's time left, which is any number of milliseconds: 32.041 s into the step,
- * 867.959 s are left, and 867.959 * 1000 is not a whole number in floating point.
- */
 describe("a call made at any millisecond of the step's time", () => {
   const INTO_STEP_MS = 32_041;
 
@@ -249,14 +237,13 @@ describe("a call made at any millisecond of the step's time", () => {
 
     expect(outcome).toEqual({ kind: "result", result: TRIAGE_OK });
     expect(sandboxWorld.agentCalls).toHaveLength(1);
-    expect(sandboxWorld.clock.slept).toEqual([]); // the first read found the agent done
+    expect(sandboxWorld.clock.slept).toEqual([]);
   });
 
   test("a status read reads the agent's exit at its first read after the agent ends", async () => {
     const sandboxWorld = await world();
     const turn = sandboxWorld.sb.holdNextTurn();
     sandboxWorld.sb.before.push((_id, command) => {
-      // The start is sent with the step's whole time; its reads come 32.041 s into the step.
       if (command.startsWith("unset ANTHROPIC_API_KEY;")) sandboxWorld.clock.t += INTO_STEP_MS;
     });
     sandboxWorld.clock.sleep = async (ms) => {
@@ -269,7 +256,7 @@ describe("a call made at any millisecond of the step's time", () => {
     await execute(sandboxWorld.ctx, step.id);
 
     expect(sandboxWorld.mem.steps.get(step.id)).toMatchObject({ status: "succeeded", outcome: TRIAGE_OK });
-    expect(sandboxWorld.clock.slept).toEqual([5000]); // one read before the agent ended, one after
+    expect(sandboxWorld.clock.slept).toEqual([5000]);
   });
 });
 
@@ -277,7 +264,6 @@ describe("a sandbox an Orchestrator restart re-attached", () => {
   test("collects the step's latest command, and its next turn is a new command", async () => {
     const sandboxWorld = await world();
     const step = stepFor(sandboxWorld);
-    // The Orchestrator that died ran one turn to its end in the sandbox.
     const before = await AgentSandbox.enter(sandboxWorld.ctx, sandboxWorld.run, step);
     await before.claude("triage the issue");
     sandboxWorld.results.triage = () => ({ ...TRIAGE_OK, summary: "second turn" });
@@ -290,7 +276,7 @@ describe("a sandbox an Orchestrator restart re-attached", () => {
 
     expect(collected).toEqual({ kind: "result", result: TRIAGE_OK });
     expect(next).toEqual({ kind: "result", result: { ...TRIAGE_OK, summary: "second turn" } });
-    expect(sandboxWorld.agentCalls).toHaveLength(2); // the collected turn was not started again
+    expect(sandboxWorld.agentCalls).toHaveLength(2);
     expect(sandboxWorld.mem.steps.get(step.id)!.agent_commands).toEqual([
       { id: "cmd-1", turn: 1, relaunch: 0 },
       { id: "cmd-2", turn: 2, relaunch: 0 },

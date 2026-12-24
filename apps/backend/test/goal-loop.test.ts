@@ -1,4 +1,3 @@
-/** IMPLEMENT's goal loop on a verification command (doImplement in src/steps.ts). The world they run in is in step-harness.ts. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -9,7 +8,6 @@ import { CFG, implementResult, moveRun, PLAN_OK, stepFor, world } from "./step-h
 import type { World } from "./step-harness.js";
 
 describe("IMPLEMENT: the goal loop on a verification command", () => {
-  /** An accepted TRIAGE whose verification is `command`. */
   function withCheck(w: World, command: string): void {
     const old = { ...w.run, state: "triage", state_seq: 0 };
     w.mem.addStep(old, {
@@ -45,7 +43,6 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
       },
     });
     expect(sh(w.remote, `git show ${out.head_sha}:done.txt`)).toBe("ok");
-    // Both sessions are in the step's one transcript, in order.
     const transcripts = w.mem.steps.get(step.id)!.transcripts ?? [];
     expect(transcripts.map((p) => p.split("/").pop())).toEqual([`${step.id}-coder.jsonl`]);
     expect(
@@ -53,7 +50,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
         .split("\n")
         .filter((l) => l.includes('"type":"result"')),
     ).toHaveLength(2);
-    expect(w.sb.created).toHaveLength(1); // one sandbox for every round
+    expect(w.sb.created).toHaveLength(1);
   });
 
   test("a check that still fails after max_goal_rounds sessions: not ok, with the check as the reason", async () => {
@@ -65,7 +62,7 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
     expect(out.reason).toBe(
       `done check \`test -f done.txt\` still exits 1 after ${CFG.limit("max_goal_rounds")} round(s): `,
     );
-    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(out.head_sha); // the work is kept for the fix attempt
+    expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBe(out.head_sha);
   });
 
   test("a blocked agent gets no --continue round", async () => {
@@ -82,7 +79,6 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("a blocked agent with a failing done check preserves the failing check output", async () => {
-    // result verification
     const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt || { echo 'missing done.txt fixture' >&2; exit 2; }");
     w.results.implement = (c) => ({ ...implementResult(c), status: "blocked", notes: "needs a decision" });
@@ -101,7 +97,6 @@ describe("IMPLEMENT: the goal loop on a verification command", () => {
   });
 
   test("a Worker wait request on goal-loop round 2 short-circuits before commit and snapshots once", async () => {
-    // state verification
     const w = await world("implement", { plan: PLAN_OK });
     withCheck(w, "test -f done.txt");
     let calls = 0;

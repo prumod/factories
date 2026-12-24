@@ -162,12 +162,10 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
   );
 
   describe("the grader's transcript of a Stage that asked", () => {
-    /** The run asked in `implement` and a move with `reason` resumed it; the transcript the grader got. */
     const transcriptAfter = async (reason: string) => {
       const s = await start({ "no-any.md": NEW_STAKE });
       await s.unaided("run-1", "no-any");
       const db = s.w.ctx.db;
-      /** A coder step that ended with `outcome` and left a transcript of one line. */
       const coderStep = async (outcome: Dict, line: string) => {
         const step = await s.step("run-1");
         await db.claimStep(step.id);
@@ -258,10 +256,9 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       await s.w.ctx.db.move("run-1", "GRADE", "verifier passed");
       return s;
     };
-    /** Run GRADE through the step executor; the step's status and error, and whether any grade was stored. */
     const tryGrade = async (s: Staked) => {
       const step = await s.step("run-1");
-      await s.w.ctx.db.claimStep(step.id); // the engine claims a step before it executes it
+      await s.w.ctx.db.claimStep(step.id);
       await execute(s.w.ctx, step.id);
       const row = (await s.w.ctx.db.getStep(step.id))!;
       const graded = (await s.w.ctx.db.attachmentsForRun("run-1")).filter((a) => a.grade !== null);
@@ -333,7 +330,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
     storeTest("a run that left GRADE while the grader worked stores no grade", async () => {
       const s = await criterion();
       s.w.results.grade = graderSays(good("docs"), good("no-any"));
-      const turn = s.w.sb.holdNextTurn(); // the grader's command is still running when the step finds the run gone
+      const turn = s.w.sb.holdNextTurn();
       const start = s.w.sb.startCommand.bind(s.w.sb);
       s.w.sb.startCommand = async (id, command, opts) => {
         if (command.startsWith("unset ANTHROPIC_API_KEY;")) await s.w.ctx.db.move("run-1", "ESCALATED", "timed out");
@@ -341,7 +338,7 @@ describe.each(STORES)("stakes: the GRADE step (%s)", (_store, storeTest, start) 
       };
       const out = await tryGrade(s);
       expect(out).toMatchObject({ status: "interrupted", graded: 0 });
-      expect(s.w.sb.interrupted).toHaveLength(1); // the step interrupted the grader's command it had just started
+      expect(s.w.sb.interrupted).toHaveLength(1);
       await turn.finish();
     });
   });
@@ -351,8 +348,6 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
   storeTest(
     "a stake shows as ready_to_throw_out once its gap reaches 60 days (the default maximum), and leaves that state if it lapses",
     async () => {
-      // Defaults: starting ease 250%, max_gap_days 60.
-      // 1d -> Good 3d -> Good 8d -> Good 20d -> Good 50d (< 60: still review) -> Good 125d (>= 60: ready_to_throw_out).
       const s = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1, 10] });
       expect(await stakeOf(s)).toMatchObject({
         state: "learning",
@@ -402,8 +397,6 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
         dueAt: new Date(at + 125 * DAY_MS).toISOString(),
       });
 
-      // A ready_to_throw_out stake still attaches unaided if its gap passes before the maintainer deletes it;
-      // a lapse moves it out of ready_to_throw_out into relearning and then back to review.
       at = await dueAfter(s, at, 125, "rev-6-lapse", "again");
       expect(await stakeOf(s)).toMatchObject({ state: "relearning", gapDays: 1, easePercent: 230, lapses: 1 });
 
@@ -416,7 +409,6 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
   storeTest(
     "exact boundary at max_gap_days: 59 days is review, 60 days is ready_to_throw_out, and custom max_gap_days is respected",
     async () => {
-      // 24d at 250% ease -> Good = round(24 * 2.5) = 60d (exact default threshold).
       const exact = await start(
         { "no-any.md": NEW_STAKE },
         { learning_steps_minutes: [1], graduating_interval_days: 24 },
@@ -426,7 +418,6 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
       await dueAfter(exact, at, 24, "hit-60", "good");
       expect(await stakeOf(exact)).toMatchObject({ state: "ready_to_throw_out", gapDays: 60 });
 
-      // 59d stays review (graduating 59d < 60d), and custom max_gap_days: 10 marks 10d ready_to_throw_out.
       const under = await start(
         { "no-any.md": NEW_STAKE },
         { learning_steps_minutes: [1], graduating_interval_days: 59 },
@@ -448,13 +439,11 @@ describe.each(STORES)("stakes: ready to throw out (%s)", (_store, storeTest, sta
     await lapseTimes(s, 2);
     expect(await stakeOf(s)).toMatchObject({ state: "stuck", lapses: 2, dueAt: null });
 
-    // Suspending a stuck stake shows suspended; unsuspending without editing rule/check shows stuck again.
     editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
     expect(await stakeOf(s)).toMatchObject({ state: "suspended", lapses: 2 });
     editStakes(s, { "no-any.md": NEW_STAKE });
     expect(await stakeOf(s)).toMatchObject({ state: "stuck", lapses: 2, dueAt: null });
 
-    // Editing the rule text immediately derives learning (restarted) even before the next run starts.
     editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, "Prefer unknown over any.") });
     expect(await stakeOf(s)).toMatchObject({ state: "learning", gapDays: 0, easePercent: 250, lapses: 0, dueAt: null });
   });
@@ -474,7 +463,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     await openPr(s, "run-1");
     let at = s.w.clock.now();
 
-    // First recall: both stakes pass (no-any good -> 3d, docs easy -> 4d).
     s.w.clock.t = at + DAY_MS;
     await s.newRun("rev-1");
     await implemented(s, "rev-1");
@@ -483,7 +471,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     await openPr(s, "rev-1");
     at = s.w.clock.now();
 
-    // Second recall for no-any: lapses with 2 violations -> relearning (10m).
     s.w.clock.t = at + 3 * DAY_MS;
     await s.newRun("rev-2");
     await implemented(s, "rev-2");
@@ -499,7 +486,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     await openPr(s, "rev-2");
     const lapsedAt = s.w.clock.now();
 
-    // An escalated run for docs drops its grade and must not appear in grade history.
     s.w.clock.t = at + 4 * DAY_MS;
     await s.newRun("esc-docs");
     await implemented(s, "esc-docs");
@@ -507,7 +493,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     await grade(s, "esc-docs");
     await s.w.ctx.db.move("esc-docs", "ESCALATED", "timed out");
 
-    // Delete no-any.md: it stops scheduling, even past its relearning due time and far in the future.
     deleteStake(s, "no-any.md");
     s.w.clock.t = lapsedAt + 30 * DAY_MS;
     await s.newRun("after-delete");
@@ -515,7 +500,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     expect(prompt).not.toContain(RULE);
     expect((await attachmentsOf(s, "after-delete")).map((a) => [a.stake, a.kind])).toEqual([["docs", "unaided"]]);
 
-    // Dashboard API lists only active stakes under `stakes` and keeps the deleted stake's grade history under `deletedStakes` (newest first).
     const api = await stakesApi(s);
     expect(api.stakes.map((x) => x.name)).toEqual(["docs"]);
     expect(api.stakes[0]!.grades.map((h) => [h.runId, h.grade])).toEqual([["rev-1", "easy"]]);
@@ -531,7 +515,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
     expect(noAnyHistory[0]!.citedLines).toEqual([{ path: "src/change-1.js", line: 1 }]);
     expect(noAnyHistory[0]!.issue.ref).toBe(s.w.run.issue_ref);
 
-    // Past run records still hold the deleted stake's grades.
     expect((await attachmentsOf(s, "rev-2")).map((a) => [a.stake, a.grade, a.violation_count])).toEqual([
       ["no-any", "again", 2],
     ]);
@@ -544,12 +527,10 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
         { "no-any.md": NEW_STAKE },
         { learning_steps_minutes: [1, 10], graduating_interval_days: 4 },
       );
-      // Finish learning step 0 -> waiting 10m for step 1.
       const first = await memorized(s, "run-1");
       const v2 = "Prefer unknown over any in every new module.";
       editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, v2) });
 
-      // Schedule is kept: still waits out the 10-minute step, then attaches enforced with the new text and graduates.
       s.w.clock.t = first + 10 * MINUTE_MS - 1;
       expect(await nextRun(s, "edit-learn-early")).toEqual({ kinds: [], ruleInPrompt: false });
 
@@ -566,7 +547,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
         dueAt: new Date(graduated + 4 * DAY_MS).toISOString(),
       });
 
-      // Edit rule text again while in review gap: schedule is kept and GRADE receives the updated text at due time.
       const v3 = "Forbid explicit any types across src/.";
       editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, v3) });
       s.w.clock.t = graduated + 4 * DAY_MS - 1;
@@ -583,7 +563,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
       await grade(s, "edit-rev-due");
       await openPr(s, "edit-rev-due");
       expect(gradedRule).toBe(v3);
-      // Schedule advanced from the kept 4d gap at 250% ease -> 10d (not restarted).
       expect(await stakeOf(s)).toMatchObject({ state: "review", gapDays: 10, easePercent: 250 });
     },
   );
@@ -596,14 +575,11 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
         { learning_steps_minutes: [1, 10], graduating_interval_days: 4 },
       );
       let at = await graduate(s);
-      // Recall 1: good (4d -> 10d, ease 250%). Recall 2: again (lapse -> relearning, ease 230%, lapses 1).
       at = await dueAfter(s, at, 4, "old-good", "good");
       at = await dueAfter(s, at, 10, "old-lapse", "again");
 
-      // Rename no-any.md -> strict-types.md (same rule text and check).
       renameStake(s, "no-any.md", "strict-types.md");
 
-      // Dashboard API now shows only strict-types as active, starting fresh at learning (250% ease, 0 lapses, dueAt null).
       expect((await stakesApi(s)).stakes).toEqual([
         expect.objectContaining({
           name: "strict-types",
@@ -615,7 +591,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
         }),
       ]);
 
-      // Next run takes ONLY strict-types as enforced (learning step 0), NOT no-any.
       s.w.clock.t = at + 10 * MINUTE_MS;
       await s.newRun("renamed-learn-0");
       expect(await implemented(s, "renamed-learn-0")).toContain(RULE);
@@ -623,7 +598,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
       await openPr(s, "renamed-learn-0");
       const step0At = s.w.clock.now();
 
-      // strict-types goes through its second learning step (10m) and graduates with fresh 250% ease (not 230%).
       s.w.clock.t = step0At + 10 * MINUTE_MS;
       await s.newRun("renamed-learn-1");
       await implemented(s, "renamed-learn-1");
@@ -637,7 +611,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
         lapses: 0,
       });
 
-      // strict-types gets its own recall and grade history under the new name.
       s.w.clock.t = newGrad + 4 * DAY_MS;
       await s.newRun("new-recall");
       await implemented(s, "new-recall");
@@ -648,7 +621,6 @@ describe.each(STORES)("stakes: file changes (%s)", (_store, storeTest, start) =>
       await grade(s, "new-recall");
       await openPr(s, "new-recall");
 
-      // Old history stays under no-any (deletedStakes); new history lives under strict-types (active stakes).
       const api = await stakesApi(s);
       expect(api.deletedStakes).toEqual([
         {
@@ -702,7 +674,6 @@ describe("stakes: the schedule survives a restart", () => {
     s.w.clock.t = graduated + DAY_MS;
     const reviewed = await recalled(s, "rev-1", "good");
     const dueMs = reviewed + 3 * DAY_MS;
-    // Start a run in flight before the restart so its attachments (none while in the gap) must stand across it.
     s.w.clock.t = dueMs - 1;
     await s.newRun("in-flight");
     expect(await implement(s, "in-flight")).not.toContain(RULE);

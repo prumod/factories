@@ -1,14 +1,3 @@
-/**
- * Automation triggers (issue #152): GitHub `issue_assigned`, `issue_labeled`, `issue_comment` and `pr_comment`, and
- * `schedule` (cron). Two layers:
- *
- * - The GitHub intake against the fake GitHub: which events match their filters and which are ignored.
- * - The engine, as an operator sees it: the real engine, step handlers, Postgres and a git remote on disk, with an
- *   automation loaded from a definition. Only GitHub, OpenSandbox and Claude Code are fakes. The tests prove that each
- *   trigger starts a run at its entry Stage with its instruction, that events that miss a filter start nothing, and
- *   that a scheduled firing starts one run however often the engine ticks or restarts.
- * The engine layer needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); it is skipped without it.
- */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -44,8 +33,6 @@ const REPO = "acme/api";
 const NOW = new Date("2026-11-25T12:00:00Z");
 const minutesAgo = (n: number) => new Date(NOW.getTime() - n * 60_000);
 
-// ---- the GitHub intake against the fake GitHub ----
-
 const person = (login: string) => ({ type: "User", login });
 const bot = { type: "Bot", login: "some-app[bot]" };
 const labeled = (name: string, actor: Dict, at: string) => ({
@@ -63,7 +50,6 @@ function intake(gh: FakeGitHub, ...events: Array<EventTrigger>): GitHubIntake {
   return new GitHubIntake(gh, REPO, events, { now: () => NOW });
 }
 
-/** The (automation, issue number) pairs a poll found. */
 async function found(i: IntakeAdapter): Promise<Array<[string, number]>> {
   return (await i.poll()).map(([name, t]) => [name, t.number]);
 }
@@ -255,8 +241,6 @@ describe("automations that match one issue", () => {
   });
 });
 
-// ---- the definition's triggers ----
-
 describe("the triggers of a definition", () => {
   test("every github trigger and every schedule trigger, in the order of their automation's name", () => {
     const cfg = load(definitionDir());
@@ -286,8 +270,6 @@ describe("the triggers of a definition", () => {
     expect(load(definitionDir()).routingLabels("nightly")).toEqual([]);
   });
 });
-
-// ---- the engine, with automations loaded from a definition ----
 
 const TRIAGE = {
   skill: "triage",
@@ -334,7 +316,6 @@ function verdict(call: AgentCall): Dict {
 }
 
 const AUTOMATIONS: Record<string, string> = {
-  // Starts at the planning stage, not at the blueprint's entry.
   assigned: `---
 stage: plan
 triggers:
@@ -344,7 +325,6 @@ triggers:
 ---
 ASSIGNED-INSTRUCTION: read the assigned issue.
 `,
-  // No stage: the blueprint's entry (triage).
   "on-label": `---
 triggers:
   - provider: github
@@ -382,7 +362,6 @@ NIGHTLY-INSTRUCTION: check the repository.
 `,
 };
 
-/** A definition whose only automations are `automations` (AUTOMATIONS by default), named `name` when given. */
 function definitionDir(automations: Record<string, string> = AUTOMATIONS, name?: string, repoName?: string): string {
   return variant((factory, dir) => {
     if (name !== undefined) factory.name = name;
@@ -417,7 +396,6 @@ interface World {
   agentCalls: Array<AgentCall>;
   results: Record<string, (call: AgentCall) => Dict>;
   clock: FakeClock;
-  /** The time the schedule and the comment lookback see. */
   time: Date;
   intake: IntakeAdapter;
 }
@@ -451,7 +429,6 @@ function world(automations: Record<string, string> = AUTOMATIONS, name?: string,
     time: NOW,
     intake: undefined as unknown as IntakeAdapter,
   };
-  // The intake the factory serves with: the automations of the definition, read through the same wiring as `serve`.
   w.intake = compose(w);
   return w;
 }
@@ -574,7 +551,6 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
 
   dbTest("events that miss every filter start nothing", async () => {
     const w = world();
-    // Right label, wrong labeler; right label on a pull request; a comment by a stranger; the factory's own comment.
     w.gh.issue(20, {
       labels: ["route:labeled"],
       events: [labeled("route:labeled", person("stranger"), "2026-11-25T09:00:00Z")],
@@ -588,7 +564,6 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
     w.gh.comment(22, "not a maintainer", { login: "stranger", at: minutesAgo(5) });
     w.gh.issue(23);
     w.gh.comment(23, "from us <!-- factory:run-1:pr -->", { login: "maintainer", at: minutesAgo(5) });
-    // Assigned to the right login but without the routing label.
     w.gh.issue(24, {
       labels: ["other"],
       assignees: ["dev"],
@@ -621,7 +596,7 @@ describe("a GitHub automation starts a run at its entry Stage with its instructi
 
       await db.move(first.id, "REJECTED", "ended for the test");
       await cycle(eng);
-      expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]); // both comments are older than the end of the run
+      expect((await allRuns(db)).map((r) => r.id)).toEqual([first.id]);
       w.time = new Date(t0.getTime() + 3_600_000);
       w.gh.comment(9, "after it ended", { login: "maintainer", at: new Date(t0.getTime() + 10 * 60_000) });
       await cycle(eng);
@@ -662,7 +637,6 @@ describe("a target repository that GitHub renamed", () => {
     await cycle(engine(db, before), 2);
     const first = await allRuns(db);
 
-    // The owner edits factory.yaml and the automations to the new name; the issues, and their runs, are the same.
     const after = world(AUTOMATIONS, undefined, "api-renamed");
     before.gh.rename(after.cfg.targetRepo);
     after.gh = before.gh;
@@ -688,12 +662,10 @@ describe("a target repository that GitHub renamed", () => {
     await cycle(engine(db, w), 2);
     const first = await allRuns(db);
 
-    // The repository is renamed, then another one takes its old name and has an issue that matches the trigger.
     w.gh.rename("prumod/api-renamed");
     const squatter = w.gh.takeFormerName();
-    squatter.issue(7, { state: "closed" }); // not the issue of the run, though it has the same number
+    squatter.issue(7, { state: "closed" });
     squatter.issue(8, issue);
-    // factory.yaml still names the old repository, and the process restarts: a new engine over the same database.
     await cycle(engine(db, w), 3);
 
     const runs = await allRuns(db);
@@ -724,7 +696,6 @@ describe("a target repository that GitHub renamed", () => {
         const { db } = await freshDb();
         await cycle(engine(db, before), 2);
         const first = await allRuns(db);
-        // The data of an older deployment: no ticket id on the run, nothing recorded of the target.
         await db.pool.query("UPDATE runs SET ticket = ticket - 'repo_id'");
         await db.pool.query("DELETE FROM factory_targets");
 
@@ -754,12 +725,11 @@ describe("a target repository that GitHub renamed", () => {
       ],
     });
     const { db } = await freshDb();
-    await cycle(engine(db, w), 1); // the run exists and its first step has not started
+    await cycle(engine(db, w), 1);
 
     w.gh.rename("prumod/api-renamed");
     const squatter = w.gh.takeFormerName();
     squatter.issue(7, { state: "closed" });
-    // The process restarts, and GitHub cannot answer the lookup by id once.
     const lookup = w.gh.json.bind(w.gh);
     let down = true;
     w.gh.json = async (method, path, opts) => {
@@ -768,7 +738,7 @@ describe("a target repository that GitHub renamed", () => {
     };
     const restarted = engine(db, w);
     await expect(restarted.tick()).rejects.toThrow("GitHub is unavailable");
-    await restarted.tick(); // the poll interval has not passed: this tick advances runs
+    await restarted.tick();
     await Promise.all(restarted.inflight);
     expect(squatter.calls).toEqual([]);
 
@@ -804,7 +774,7 @@ describe("a schedule automation", () => {
     const { db } = await freshDb();
     await cycle(engine(db, w), 2);
     w.time = new Date("2026-11-25T09:05:00Z");
-    await cycle(engine(db, w), 2); // a new engine over the same database: the process restarted
+    await cycle(engine(db, w), 2);
     expect(await scheduleRuns(db)).toHaveLength(1);
 
     w.time = new Date("2026-11-26T09:00:05Z");
@@ -913,9 +883,9 @@ FREQUENT-INSTRUCTION: check the repository.
       const { db } = await freshDb();
       const eng = engine(db, w);
       w.time = new Date("2026-11-25T09:00:20Z");
-      await cycle(eng); // 08:50, 08:55 and 09:00 are all inside this poll's window (15 minutes): each starts its run
+      await cycle(eng);
       expect(await frequentRefs(db)).toEqual([ref("20261125T0850Z"), ref("20261125T0855Z"), ref("20261125T0900Z")]);
-      w.time = new Date("2026-11-25T09:14:10Z"); // the polls at 09:05 and 09:10 did not happen; 08:50 and 08:55 are now too old
+      w.time = new Date("2026-11-25T09:14:10Z");
       await cycle(eng);
       expect(await frequentRefs(db)).toEqual([
         ref("20261125T0850Z"),
@@ -930,7 +900,7 @@ FREQUENT-INSTRUCTION: check the repository.
   dbTest("a firing older than the grace window is not started, even on the first poll", async () => {
     const w = world(FREQUENT);
     const { db } = await freshDb();
-    w.time = new Date("2026-11-25T09:20:10Z"); // 09:05 is 15 minutes and 10 seconds old: outside the window
+    w.time = new Date("2026-11-25T09:20:10Z");
     await cycle(engine(db, w));
     expect(await frequentRefs(db)).toEqual([ref("20261125T0910Z"), ref("20261125T0915Z"), ref("20261125T0920Z")]);
   });
@@ -942,7 +912,7 @@ FREQUENT-INSTRUCTION: check the repository.
     await cycle(engine(db, w));
     w.time = new Date("2026-11-25T09:14:10Z");
     await cycle(engine(db, w), 3);
-    await cycle(engine(db, w), 2); // a new engine over the same database: the process restarted
+    await cycle(engine(db, w), 2);
     expect(await frequentRefs(db)).toEqual([
       ref("20261125T0850Z"),
       ref("20261125T0855Z"),

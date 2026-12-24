@@ -1,21 +1,14 @@
-# The factory on one host: OpenSandbox and Postgres, plus the factory orchestrator, which runs
-# one engine per factory definition. Start: docker compose -f deploy/docker-compose.yml up -d --wait
-# Settings come from the environment or deploy/.env (see docs/running.md).
 name: factory
 
 x-logging: &logging
   driver: json-file
   options: {max-size: "20m", max-file: "5"}
 
-# The factory image: the generic core. The factory definitions come from the registered
-# repositories (FACTORY_DEFINITIONS_PATH below).
 x-agent-build: &agent-build
   context: ..
   dockerfile: Dockerfile
 
 services:
-  # One-shot: generates internal secrets into the secrets volume, fixes volume ownership and
-  # copies the agent tools bundle. Idempotent.
   init:
     image: ${FACTORY_IMAGE:-factory:local}
     user: "0:0"
@@ -70,13 +63,10 @@ services:
       retries: 30
       start_period: 30s
 
-  # The orchestrator: intake, state machine, push broker, run records.
   factory:
     build: *agent-build
     image: ${FACTORY_IMAGE:-factory:local}
     restart: unless-stopped
-    # A stop (a deploy recreates the service) gets 60 s, then SIGKILL. The Orchestrator needs at most 25 s of it, to let a
-    # push in progress finish; it does not wait for running agents, which the next Orchestrator re-attaches (ADR 0005).
     stop_grace_period: 60s
     logging: *logging
     depends_on:
@@ -84,46 +74,27 @@ services:
       opensandbox: {condition: service_healthy}
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in deploy/.env}
-      # Optional Claude gateway for agent sandboxes (an Anthropic-compatible proxy). Both set: Claude Code in a
-      # sandbox uses them instead of CLAUDE_CODE_OAUTH_TOKEN. The sandbox's egress policy must allow the gateway's host.
       FACTORY_CLAUDE_GATEWAY_URL: ${FACTORY_CLAUDE_GATEWAY_URL:-}
       FACTORY_CLAUDE_GATEWAY_TOKEN: ${FACTORY_CLAUDE_GATEWAY_TOKEN:-}
-      # Named volume with the agent tools bundle; every agent sandbox mounts it read-only.
       FACTORY_TOOLS_VOLUME: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}
-      # Unset in production. Elsewhere (e.g. staging), automation labels gain "@<environment>".
       FACTORY_ENVIRONMENT: ${FACTORY_ENVIRONMENT:-}
       FACTORY_SLACK_WEBHOOK_URL: ${FACTORY_SLACK_WEBHOOK_URL:-}
-      # 0 turns re-attach off: an Orchestrator restart then interrupts every running step and retries it
-      # (docs/running.md "Stop, restart, reset").
       FACTORY_REATTACH: ${FACTORY_REATTACH:-}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
-      # The folder in each registered repository that holds its factory (apps/backend/src/registry-poller.ts;
-      # docs/running.md "Registering a repository").
       FACTORY_DEFINITIONS_PATH: ${FACTORY_DEFINITIONS_PATH:-.prumod-factory}
-      # Unset: every folder is read from its repository's default branch. Set: from this branch where a
-      # repository has it (docs/running.md "Registering a repository").
       FACTORY_DEFINITIONS_BRANCH: ${FACTORY_DEFINITIONS_BRANCH:-}
       FACTORY_DEFINITIONS_POLL_SECONDS: ${FACTORY_DEFINITIONS_POLL_SECONDS:-}
       OPENSANDBOX_URL: http://opensandbox:8090
-      # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public
-      # URL, the allowed login and the App's client-id and client-secret, the dashboard stays off.
       FACTORY_PUBLIC_URL: ${FACTORY_PUBLIC_URL:-}
       FACTORY_DASHBOARD_LOGIN: ${FACTORY_DASHBOARD_LOGIN:-}
       FACTORY_GITHUB_WEB_URL: ${FACTORY_GITHUB_WEB_URL:-}
       FACTORY_GITHUB_API_URL: ${FACTORY_GITHUB_API_URL:-}
-      # Optional: path inside the container to the agy OAuth token file for VERIFY code_review.
-      # Mount your host's ~/.gemini/antigravity-cli/antigravity-oauth-token read-only at this path.
       FACTORY_AGY_AUTH_FILE: ${FACTORY_AGY_AUTH_FILE:-/run/factory-agy-auth/antigravity-oauth-token}
-    # The dashboard's own listener (8081), on the host's loopback only: put a tunnel or proxy in front.
-    # /healthz listens on 8080, which stays on the compose network and is not published.
     ports:
       - "127.0.0.1:${FACTORY_DASHBOARD_PORT:-8780}:8081"
     volumes:
       - secrets:/run/factory-secrets:ro
-      # The GitHub App's settings (apps/backend/src/github-app.ts): app-id, private-key.pem, the optional
-      # installation-id (imported once as the first Code host connection), and for dashboard sign-in
-      # client-id and client-secret.
       - ${FACTORY_GITHUB_APP_DIR:?set FACTORY_GITHUB_APP_DIR in deploy/.env (a host directory with the App's files)}:/run/factory-github-app:ro
       - ${FACTORY_AGY_AUTH_DIR:-./agy-auth}:/run/factory-agy-auth:ro
       - ${FACTORY_DATA_DIR:-./data}:/var/lib/factory
@@ -146,7 +117,5 @@ volumes:
   secrets:
   postgres-data:
   opensandbox-data:
-  # Fixed name: OpenSandbox mounts it into sandboxes by name (no underscore allowed). Another
-  # environment on the same host sets its own FACTORY_TOOLS_VOLUME.
   agent-tools:
     name: ${FACTORY_TOOLS_VOLUME:-factory-agent-tools}

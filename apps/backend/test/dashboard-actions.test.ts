@@ -22,11 +22,8 @@ const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
 
 let github: HttpFake;
 let base: string;
-/** The calls the fake engine received, in order. */
 let calls: Array<[string, ...Array<unknown>]>;
-/** What the fake engine does with the next action: return this run, or throw this error. */
 let engineReply: Run | Error;
-/** Whether the fake engine's next answer or retry recorded the operator's words on the issue (undefined: nothing to record). */
 let engineRecorded: boolean | undefined;
 
 function run(fields: Partial<Run> = {}): Run {
@@ -66,7 +63,6 @@ interface Dashboard {
 const started: Array<Dashboard> = [];
 
 async function startDashboard(): Promise<Dashboard> {
-  // The public URL must be known before the app is built: listen first, then build it.
   const { server, base, handle } = await listenFirst();
   const staticDir = tmpPath();
   writeFileSync(join(staticDir, "_shell.html"), "<!doctype html><title>shell</title>");
@@ -165,7 +161,6 @@ afterEach(async () => {
   await github.stop();
 });
 
-/** A session cookie for `login`, through the real sign-in flow against the GitHub fake. */
 async function signIn(login = "ada", at = base): Promise<string> {
   const start = await fetch(`${at}/auth/signin?next=/`, { redirect: "manual" });
   const signinCookie = start.headers.getSetCookie()[0]!.split(";")[0]!;
@@ -273,7 +268,6 @@ describe("operator actions", () => {
       });
     expect((await bare()).status).toBe(200);
     expect((await bare({ "Content-Type": "application/json" })).status).toBe(200);
-    // A body that is there but is not an object is still refused.
     const malformed = await fetch(`${base}/api/dashboard/runs/run-1/retry`, {
       method: "POST",
       headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json" },
@@ -294,7 +288,6 @@ describe("operator actions", () => {
     expect(await recorded("/api/dashboard/runs/run-1/retry", { note: "x" })).toBe(false);
     engineRecorded = true;
     expect(await recorded("/api/dashboard/runs/run-1/answer", { answer: "x", stateSeq: 3 })).toBe(true);
-    // Nothing to record (reply, retry without a note): the field is absent.
     engineRecorded = undefined;
     expect(await recorded("/api/dashboard/runs/run-1/reply", { stateSeq: 3, reply: "Ready" })).toBeUndefined();
   });
@@ -307,7 +300,6 @@ describe("operator actions", () => {
 });
 
 describe("cross-site requests", () => {
-  /** What a hostile page's form can send: a simple cross-site POST, with the operator's cookie attached. */
   const forged = (path: string, origin: string | null, cookie: string, type = "text/plain") =>
     fetch(base + path, {
       method: "POST",
@@ -356,7 +348,6 @@ describe("Stop and Continue HTTP routes", () => {
 
 describe("Cancel and Restart HTTP routes", () => {
   test("cancel and restart map invalid body to 400, missing run to 404, and terminal run or state_seq conflict to 409", async () => {
-    // result verification
     const ada = await signIn("ada");
     expect((await post("/api/dashboard/runs/run-1/cancel", { stateSeq: "bad" }, ada)).status).toBe(400);
     expect((await post("/api/dashboard/runs/run-1/restart", { stateSeq: -1 }, ada)).status).toBe(400);

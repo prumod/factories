@@ -1,4 +1,3 @@
-/** A Run Thread with milestones, Foreman messages, and controls for open waits. */
 import type { RunMilestone, RunThreadDetail } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -30,7 +29,6 @@ function milestoneText(milestone: RunMilestone) {
   }
 }
 
-/** Conversation View: a horizontal divider between the thread's messages. */
 function Divider({ milestone }: { milestone: RunMilestone }) {
   return (
     <li className="py-2 text-xs text-muted-foreground">
@@ -57,7 +55,6 @@ function Divider({ milestone }: { milestone: RunMilestone }) {
   );
 }
 
-/** Events-only: one plain text line per milestone. */
 function EventLine({ milestone }: { milestone: RunMilestone }) {
   return (
     <li className="font-mono text-xs leading-6">
@@ -67,7 +64,6 @@ function EventLine({ milestone }: { milestone: RunMilestone }) {
   );
 }
 
-/** One stretch of Conversation View's dividers, between two messages. */
 function Dividers({ milestones }: { milestones: ReadonlyArray<RunMilestone> }) {
   return (
     <ol aria-label="Run milestones">
@@ -219,7 +215,6 @@ function RunThreadPage() {
           ))}
         </ol>
       )}
-      {/* Hidden, not unmounted: The operator's draft outlives the toggle. */}
       {thread && (thread.conversation || !eventsOnly) && (
         <div className={eventsOnly ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
           {thread.conversation ? (

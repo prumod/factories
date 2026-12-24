@@ -1,4 +1,3 @@
-/** The worker server's local git remote (a bare repository the backend harness made under os.tmpdir()) and a seed clone to commit with. */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,9 +12,7 @@ const AUTHOR = {
   GIT_COMMITTER_EMAIL: "e2e@example.test",
 };
 
-/** Refuse any remote that is not a bare repository under os.tmpdir(): no spec pushes to a URL, to origin or over the network. */
 function assertLocalRemote(remote: string): string {
-  // A path under os.tmpdir() means the directory itself or a path below it: a sibling such as /tmp-evil does not start with /tmp/.
   if (
     /^[a-z][a-z0-9+.-]*:\/\//i.test(remote) ||
     /^[^/\s]+@[^/\s]+:/.test(remote) ||
@@ -47,7 +44,6 @@ export function remoteSha(remote: string, ref: string): string | null {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-/** Push a commit on `branch` from `fromSha` in the worker's seed repo and return the new commit SHA. */
 export function pushCommit(
   seedRepo: string,
   branch: string,

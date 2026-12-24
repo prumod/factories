@@ -1,7 +1,3 @@
-/**
- * Runs inside the page (page.evaluate): measures colour contrast of what is on screen, blending
- * every translucent colour over what is really behind it. Self-contained, so Playwright can serialise it.
- */
 export interface Finding {
   kind: "text" | "edge" | "icon" | "focus";
   need: number;
@@ -12,7 +8,6 @@ export interface Finding {
 }
 
 export function measureStatic(mode = "rest"): Array<Finding> {
-  // WCAG 1.4.3 and 1.4.11 limits.
   const TEXT = 4.5;
   const LARGE_TEXT = 3;
   const NON_TEXT = 3;
@@ -21,7 +16,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   canvas.width = canvas.height = 1;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
 
-  /** Any CSS colour as sRGB with alpha: drawn over black and over white, which tells them apart. */
   const parse = (css: string): { rgb: Rgb; a: number } => {
     const over = (base: string) => {
       ctx.fillStyle = base;
@@ -53,7 +47,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   };
   const hex = (c: Rgb) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
-  // Parents and roots cross open shadow roots, so a component's shadow DOM is measured like the page.
   const parentOf = (e: Element): Element | null => e.parentElement ?? (e.getRootNode() as ShadowRoot).host ?? null;
   const chainOf = (el: Element) => {
     const chain: Array<Element> = [];
@@ -78,7 +71,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     return out;
   };
 
-  /** What shows behind `el`'s own content: its ancestors' fills, itself included when `self`. Stripes count at their worst. */
   const backdrop = (el: Element, self: boolean): Array<Rgb> => {
     const chain = chainOf(el);
     const cum = opacityAt(chain);
@@ -101,7 +93,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
     const r = el.getBoundingClientRect();
     return r.width >= 2 && r.height >= 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   };
-  // Inactive components are exempt from WCAG 1.4.3 and 1.4.11.
   const inactive = (el: Element) => !!closest(el, '[aria-disabled="true"], :disabled');
   const describe = (el: Element) => {
     const name = el.getAttribute("aria-label") ?? el.textContent?.trim().replaceAll(/\s+/g, " ").slice(0, 40) ?? "";
@@ -164,7 +155,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
       });
   }
 
-  // A control's edge or fill must stand out from what surrounds it; one that has neither is known by its label.
   for (const el of all(
     'button, select, input, textarea, [role="tab"], [data-slot="button"], [data-slot="tree-label"], a[aria-current]',
   )) {
@@ -181,7 +171,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
         edges.push({ c: parse(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)), kind: "border" });
       }
     }
-    // A pointer's hover fill only helps; it is no state a person needs in order to tell controls apart.
     if (mode === "rest") edges.push({ c: parse(cs.backgroundColor), kind: "fill" });
     const drawn = edges.filter((e) => e.c.a * cum > 0.02);
     if (drawn.length === 0) continue;
@@ -201,7 +190,6 @@ export function measureStatic(mode = "rest"): Array<Finding> {
   return findings;
 }
 
-/** The focus indicator of document.activeElement against what surrounds it. */
 export function measureFocus(): Finding | null {
   const el = document.activeElement;
   if (!el || el === document.body) return null;

@@ -1,8 +1,3 @@
-/**
- * Operator actions on runs: the dashboard UI and Foreman proposals call these through RunActions.
- * Each action validates the run's state (and optional stateSeq), applies the state move through
- * the owning Engine, and tears down any active sandbox or posts an idempotent record when required.
- */
 import { createHash } from "node:crypto";
 import type { NewRunRequest, RunWorkspace } from "@factory/api";
 import {
@@ -30,17 +25,11 @@ import { spentSnapshot, waitReplyReason } from "./waits.js";
 
 const log = getLogger("factory.engine");
 
-/**
- * What an operator action did: the run as it is now (the resumed run, or the new run a retry started),
- * and, when the action had words to record, whether they were posted on the issue (false: the action
- * took effect, the post failed).
- */
 export interface RunActionOutcome {
   run: Run;
   recorded?: boolean;
 }
 
-/** An operator action the engine refuses: why, so a caller can tell a missing run from a wrong state or bad input. */
 export class RunActionError extends Error {
   constructor(
     readonly kind: "not_found" | "wrong_state" | "invalid" | "revert_failed" | "waiting",
@@ -55,16 +44,13 @@ function assertRunCanStartAgain(source: unknown): void {
   if (source === "question") throw new RunActionError("invalid", "Submit a new question to start another run.");
 }
 
-/** The operator actions an engine offers (the dashboard and Foreman proposals call them). */
 export interface OperatorRunActions {
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome>;
-  /** A free-text reply that resumes the Stage waiting at a Gate. */
   replyRun(runId: string, stateSeq: number, reply: string): Promise<RunActionOutcome>;
   retryRun(runId: string, note?: string): Promise<RunActionOutcome>;
   stopRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   continueRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
   cancelRun(runId: string, stateSeq?: number): Promise<RunActionOutcome>;
-  /** `workspace` says where the new run starts; without it the factory's `runs.new.workspace` does. */
   restartRun(
     runId: string,
     stateSeq?: number,
@@ -75,9 +61,7 @@ export interface OperatorRunActions {
   rerunRun(runId: string, step: string, stateSeq?: number, revert?: boolean): Promise<RunActionOutcome>;
 }
 
-/** The actions of one engine: the operator's, and the Continue the engine takes itself when an incident's fix is deployed. */
 export interface EngineRunActions extends OperatorRunActions {
-  /** Continue as an operator would, at `stateSeq`, with `reason` on the move. */
   continueFixed(runId: string, stateSeq: number, reason: string): Promise<RunActionOutcome>;
 }
 
@@ -87,7 +71,6 @@ export interface RunActions extends OperatorRunActions {
   decideFollowUp(runId: string, id: string, approve: boolean): Promise<RunActionOutcome>;
 }
 
-/** The narrow engine surface operator actions need so state moves stay owned by Engine. */
 export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
@@ -104,10 +87,8 @@ export interface EngineActionHost<C extends Ctx = Ctx> {
   killCurrentSandbox(run: Run): Promise<void>;
   comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void>;
   syncOperatorAction(run: Run, action: string, text?: string): Promise<void>;
-  /** End a mid-Stage wait with the person's redacted reply: the asking Stage resumes from the wait's snapshot (engine.ts resumeWait). */
   resumeWait(run: Run, reply: string, reason: string): Promise<void>;
   enterStage(run: Run, id: string, reason: string): Promise<void>;
-  /** Delete a wait snapshot that nothing resumes from any more, once its move has committed (engine.ts discardSnapshot). */
   discardSnapshot(snapshot: string): Promise<void>;
 }
 
@@ -115,20 +96,14 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/**
- * The fields a move into `state` sets for the wait it starts: every wait state (fixed wait or blueprint gate)
- * starts waiting now, so only replies made after it count. Any other state starts no wait.
- */
 function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
-/** The refusal an operator action gets when another move or Revert came first while the action ran. */
 function changedWhileActing(action: string, run: Pick<Run, "id">): RunActionError {
   return new RunActionError("wrong_state", `cannot ${action} run ${run.id}: it changed state while the action ran`);
 }
 
-/** Refuses the action (409) when the caller names a `stateSeq` the run has already moved past. */
 function assertStateSeq(
   run: Pick<Run, "id" | "state_seq">,
   action: string,
@@ -140,12 +115,7 @@ function assertStateSeq(
   }
 }
 
-/**
- * The operator actions of every factory's engine: each goes to the engine of the run's factory, which
- * alone may move it. A run of no loaded factory is refused as missing.
- */
 export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>): RunActions {
-  // Read live: `engines` grows when a factory starts while the process runs.
   async function engineOf(runId: string): Promise<Engine<C>> {
     const run = engines[0] && (await engines[0].ctx.db.getRun(runId));
     const engine = run && engines.find((e) => e.ctx.cfg.name === run.factory);
@@ -173,19 +143,16 @@ export function routeRunActions<C extends Ctx>(engines: ReadonlyArray<Engine<C>>
   };
 }
 
-/** Build the operator action implementations bound to one factory Engine. */
 export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): EngineRunActions {
   const { ctx } = host;
   const db = ctx.db;
 
-  /** One of this factory's runs: another factory's run is another engine's to act on. */
   async function fetchRun(runId: string): Promise<Run> {
     const run = await db.getRun(runId);
     if (!run || run.factory !== ctx.cfg.name) throw new RunActionError("not_found", `no run ${runId}`);
     return run;
   }
 
-  /** A run an action may change: one stored without a definition format is read only. */
   async function loadRun(runId: string): Promise<Run> {
     const run = await fetchRun(runId);
     if (run.definition_format === null) {
@@ -210,7 +177,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     return run;
   }
 
-  /** `move` for an operator action: a run that another move changed first refuses the action. */
   async function moveForOperator(
     run: Run,
     action: string,
@@ -228,11 +194,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     return fetchRun(run.id);
   }
 
-  /**
-   * The operator's text goes on the issue as the factory's own comment, the record GitHub keeps.
-   * The run has already taken the text (in its ticket) and moved on, so a failed post is logged, not
-   * raised: it is reported to the caller (false), who tells the operator.
-   */
   async function postRecord<N extends "operator-retry">(
     run: Run,
     key: string,
@@ -248,11 +209,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     }
   }
 
-  /**
-   * The run and the step an operator rewinds or reruns to: the step must be one the run reached (its history
-   * holds it), the run must be in a state isRewindable names (OPEN_PR not done), and stateSeq, when given,
-   * must still be the run's.
-   */
   async function loadReachedStep(
     runId: string,
     step: string,
@@ -275,7 +231,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     return { run, states, target: step };
   }
 
-  /** Continue: move a resumable run back to its recorded resume target, fenced at `stateSeq` when given. */
   async function resume(runId: string, stateSeq: number | undefined, reason: string): Promise<RunActionOutcome> {
     const run = await loadRun(runId);
     if (!isResumableState(run.state)) {
@@ -304,23 +259,12 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     return { run: resumed };
   }
 
-  /**
-   * The state an operator's Continue or Rerun moves `run` into. A move out of OPEN_PR drops the grades: a run that returns to
-   * OPEN_PR with unaided attachments ungraded would open its PR without the lapses and schedule none of the stakes, so it
-   * goes through GRADE again.
-   */
   async function gradedBeforePr(run: Run, target: string): Promise<string> {
     if (target !== "OPEN_PR") return target;
     const ungraded = (await db.attachmentsForRun(run.id)).some((a) => a.kind === "unaided" && a.grade === null);
     return ungraded ? GRADE_STATE : target;
   }
 
-  /**
-   * The move of an operator's rewind or rerun. With `revert` and a branch, the push broker resets the factory/
-   * branch to the step's baseline, pushes, and makes the move; the pushed sha becomes head_sha. Without a branch
-   * there is nothing to reset: the sandbox stops, then the move is made. A refused target or push is reported
-   * and the run does not move.
-   */
   async function operatorMove(
     run: Run,
     states: Array<RunState>,
@@ -354,13 +298,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
         throw error;
       }
       if (!moved) throw changedWhileActing(action, run);
-      // The Revert's move committed in the push broker's transaction: the snapshot it spends is deleted here, once.
       const spent = spentSnapshot(run, move.state, fields);
       if (spent) await host.discardSnapshot(spent);
       await host.announce(run, move.state, move.reason);
       return loadRun(run.id);
     }
-    // A revert with no branch has nothing to reset, but it still stops the sandbox before the move, as before.
     if (revert) await host.killCurrentSandbox(run);
     const moved = await moveForOperator(run, action, move.state, move.reason, null, fields);
     if (!revert) await host.killCurrentSandbox(run);
@@ -389,7 +331,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
       const run = await loadRunInState(runId, "answer");
       assertStateSeq(run, "answer", stateSeq);
       if (answer.trim() === "") throw new RunActionError("invalid", "the answer is empty");
-      // The operator may paste a secret: what the run stores, and the key it derives, are of the redacted text.
       const text = ctx.redactor.text(answer);
       return replyToWait(run, "answer", text, waitReplyReason("answered", text));
     },
@@ -445,7 +386,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     continueFixed: (runId, stateSeq, reason) => resume(runId, stateSeq, reason),
 
     async cancelRun(runId, stateSeq) {
-      // The one action on an unfinished run stored without a definition format: the operator's way to clear it.
       const run = await fetchRun(runId);
       if (run.definition_format === null && !isUnreadableOpenRun(run))
         throw new RunActionError("wrong_state", `run ${run.id} is read only`);
@@ -453,7 +393,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
         throw new RunActionError("wrong_state", `cannot cancel run ${runId}: it is already ${run.state}`);
       }
       assertStateSeq(run, "cancel", stateSeq);
-      // The factory never finishes a Revert on such a run, and a pending one fences every move: cancelling drops it.
       if (run.definition_format === null && run.revert_pending)
         await db.releaseRevert(run.id, run.revert_pending.token);
       const cancelled = await moveForOperator(run, "cancel", "CANCELLED", "cancelled by operator", null, {
@@ -492,7 +431,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
         });
         if (!fresh)
           throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
-        // The old run is CANCELLED and its wait snapshot went with it: the snapshot is deleted once, after the commit.
         const spent = spentSnapshot(run, "CANCELLED", replaceFields);
         if (spent) await host.discardSnapshot(spent);
         await host.killCurrentSandbox(run);
@@ -501,7 +439,6 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
         try {
           await host.enterStage(fresh, ctx.cfg.entryStage(run.automation), "restarted by operator");
         } catch (error) {
-          // The scheduler may already have moved the fresh run out of RECEIVED.
           if (!(error instanceof RunChangedError)) throw error;
         }
       }

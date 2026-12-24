@@ -1,9 +1,3 @@
-/**
- * An Orchestrator restart while a step's agent works (spec #282, ticket #287). The server is the real `serve` with the real
- * step handlers on a real Postgres; its sandboxes outlive it (`Deployment.start({ runsDriven: true })`), and the agent in
- * one is a process of its own. The first server is stopped mid-step, a second one starts on the same database and the same
- * sandboxes, and the step finishes as the same try, with its Summary showing the re-attach.
- */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -15,10 +9,8 @@ test.use({ timezoneId: "UTC", locale: "en-US" });
 test.setTimeout(150_000);
 
 const MIN = 60 * 1000;
-/** The triage Worker's result: the run is rejected, the shortest way to finish a run. */
 const REJECT = { skill: "triage", decision: "reject", summary: "out of scope", reason: "out of scope" };
 
-/** How the first server ends: a SIGTERM is a clean exit, a SIGKILL gives none. */
 const STOPS = [
   { signal: "SIGTERM", ended: { code: 0, signal: null } },
   { signal: "SIGKILL", ended: { code: null, signal: "SIGKILL" } },
@@ -78,7 +70,6 @@ test("the Foreman resumes its session after the Orchestrator restarts between in
   }
 });
 
-/** A run whose triage step is mid-agent in a sandbox, with the first server stopped by `signal`. Returns the run and how the server ended. */
 async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKILL") {
   await deployment.start({ runsDriven: true });
   deployment.agentResult("triage", REJECT);
@@ -88,13 +79,11 @@ async function stoppedMidStep(deployment: Deployment, signal: "SIGTERM" | "SIGKI
     state: "triage",
     startedAt: new Date(Date.now() - MIN),
   });
-  // The first server starts the step: its agent runs in a sandbox, held until the test lets it finish.
   await expect.poll(() => deployment.agentWorking(), { timeout: 30_000 }).toBe(true);
   const ended = await deployment.terminate(signal);
   return { id, ended, agentSurvived: deployment.agentRunning() };
 }
 
-/** A new server on the same database and sandboxes, and the agent let go: the steps' statuses once none runs any more. */
 async function finishedAcrossOrchestratorRestart(deployment: Deployment): Promise<Array<string>> {
   await deployment.start({ runsDriven: true });
   deployment.releaseAgents();
@@ -102,7 +91,6 @@ async function finishedAcrossOrchestratorRestart(deployment: Deployment): Promis
   return deployment.seed.stepStatuses();
 }
 
-/** The History list on the Summary of the run's triage try. */
 async function triageHistory(page: Page, deployment: Deployment, runId: string) {
   await page.goto(`${deployment.url}/runs/${runId}`);
   await signInOnGitHub(page, ALLOWED.login);
@@ -128,7 +116,6 @@ for (const { signal, ended } of STOPS) {
 
       expect(first.ended).toEqual(ended);
       expect(first.agentSurvived).toBe(true);
-      // The same step row, now finished: no second try, and no interruption.
       expect(statuses).toEqual(["succeeded"]);
       await expect(history).toHaveText([/^Orchestrator restart at .+; re-attached$/]);
     } catch (error) {

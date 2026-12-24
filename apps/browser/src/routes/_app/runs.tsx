@@ -1,4 +1,3 @@
-/** The Runs list, laid out like the reference dashboard's Activity page: one row per run, newest first, refreshed by polling. */
 import type { RunStateClass, RunSummary } from "@factory/api";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -15,12 +14,10 @@ import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
 import { useNow } from "@/lib/use-now";
 
-/** ?state= : show only runs of one class of state. Anything else shows every run. */
 const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
 
 interface RunsSearch {
   state?: RunStateClass;
-  /** ?factory= : show only one factory's runs. */
   factory?: string;
 }
 
@@ -32,7 +29,6 @@ export const Route = createFileRoute("/_app/runs")({
   component: Runs,
 });
 
-/** How often the screen asks for the runs again. */
 const POLL_MS = 3000;
 
 const column = createColumnHelper<RunSummary>();
@@ -113,7 +109,6 @@ function Runs() {
   const { state: filter, factory } = Route.useSearch();
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
-  // useReactTable needs `data` to keep its identity between renders.
   const runs = useMemo(
     () => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)),
     [data, filter, factory],
@@ -183,7 +178,6 @@ function Runs() {
               <tr
                 key={row.id}
                 className="cursor-pointer border-t hover:bg-accent/40"
-                // Links inside the row keep their own target.
                 onClick={(e) => {
                   if (!(e.target as HTMLElement).closest("a")) void navigate(runPage(row.original.id));
                 }}

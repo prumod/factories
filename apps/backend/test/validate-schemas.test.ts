@@ -10,7 +10,6 @@ import { DEF } from "./definition-paths.js";
 
 const built = vi.hoisted(() => ({ ajvs: 0 }));
 
-// Counts every Ajv the validator builds. A new Ajv rebuilds the JSON Schema meta-schema, about 14 ms of CPU each.
 vi.mock("ajv/dist/2020.js", async (importOriginal) => {
   const actual = await importOriginal<typeof AjvModule>();
   class CountedAjv extends actual.Ajv2020 {

@@ -1,8 +1,3 @@
-/**
- * Questions (AWAIT_ANSWER, spec #178 ticket #189) beyond the feature's scenarios (questions.test.ts): the rework limit reached
- * through a Question alone, redaction of the Question and its answer, what the resumed step starts with, and the snapshot of a
- * run that ends while it waits. Real engine on a real Postgres (waits-harness.ts); only the sandboxes are fake.
- */
 import { describe, expect } from "vitest";
 
 import { RunActionError } from "../src/engine-actions.js";
@@ -12,7 +7,6 @@ import { atStateSeq, enterWait, startWaits } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("question-waits.test.ts");
 
-/** A value the definition's redaction policy (helpers.ts REDACTION) masks. */
 const SECRET = "sk-ant-abcdefghijklmnop";
 const PLAN = {
   skill: "plan",
@@ -29,10 +23,8 @@ describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
     "an answer after which the Foreman sends work back to its Stage, at that Stage's Rework limit, escalates and deletes the snapshot once",
     async () => {
-      // state verification
       const { db } = await freshDb();
       const w = await startWaits(db, "spec");
-      // The first send-back spends the spec Stage's Rework limit of 1.
       await w.startWorker();
       await w.submit(PLAN);
       await w.submit(SEND_BACK);
@@ -56,7 +48,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
     "an answer adds nothing to the Stage's Rework count: the Foreman's Transition back after it counts once, and the next one escalates",
     async () => {
-      // state verification
       const { db } = await freshDb();
       const w = await startWaits(db, "spec");
       await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -80,7 +71,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   );
 
   dbTest("the Question, its choices and the answer are redacted wherever the run keeps or shows them", async () => {
-    // state verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", {
@@ -116,7 +106,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
     "the answer starts the asking Stage's step in a sandbox restored from the snapshot, with no token in its create-time env",
     async () => {
-      // communication verification
       const { db } = await freshDb();
       const w = await startWaits(db, "triage");
       await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -133,7 +122,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
         env: {},
         metadata: { "factory-run": w.runId, "factory-step": step!.id },
       });
-      // The snapshot stays until the resumed step ends: a retry restores from it.
       expect(run.wait_snapshot_id).toBe(snapshot);
       expect(w.sb.snapshotsDeleted).toEqual([]);
     },
@@ -142,7 +130,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
     "a resumed Stage whose Worker asks again waits on the new snapshot, and the one it resumed from is deleted",
     async () => {
-      // state verification
       const { db } = await freshDb();
       const w = await startWaits(db, "triage");
       await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -168,10 +155,8 @@ describe("Questions (AWAIT_ANSWER)", () => {
   dbTest(
     "a Question without a snapshot still resumes the asking Stage: its step starts fresh on the next tick",
     async () => {
-      // state verification
       const { db } = await freshDb();
       const w = await startWaits(db, "spec");
-      // A Worker that asked without a sandbox (none was recorded): nothing to snapshot.
       const run = await w.run();
       const step = await db.createStep(run, "planner", "claude-sonnet-5-5", 1, "claude");
       await db.claimStep(step!.id);
@@ -187,7 +172,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   );
 
   dbTest("an empty answer is refused and changes nothing", async () => {
-    // state verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -200,7 +184,6 @@ describe("Questions (AWAIT_ANSWER)", () => {
   });
 
   dbTest("a run cancelled while it waits for an answer deletes its snapshot", async () => {
-    // state verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", QUESTION);

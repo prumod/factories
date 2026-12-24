@@ -12,7 +12,6 @@ export function ofsStage(ctx: StepCtx, state: string) {
   return blueprint?.stages.get(state);
 }
 
-/** Null is the root Scope. Undefined means this Step runs in a separate child session. */
 export function sessionScope(ctx: StepCtx, step: Step): string | null | undefined {
   const bp = ctx.cfg.blueprint;
   if (!bp) return undefined;
@@ -41,11 +40,6 @@ export function readStageOutputs(outcome: Outcome): unknown {
   return outcome;
 }
 
-/**
- * The output of a Stage result that `name` names. The outputs routing reads come first (`readStageOutputs`: a dispatched
- * child's `outputs`, the Stage's own `outputs`, the implement Worker's `outputs`), then the role result's own fields
- * (`implement.summary`, `deliverable`). Undefined when none holds it.
- */
 export function namedOutput(outcome: Outcome, name: string): unknown {
   const holder = [readStageOutputs(outcome), outcome.implement, outcome].find(
     (candidate) => candidate !== null && typeof candidate === "object" && Object.hasOwn(candidate, name),
@@ -74,7 +68,6 @@ function listStepsBefore(steps: Array<Step>, step: Step): Array<Step> {
     .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
 }
 
-/** Entry Stages read their Scope's inputs, even when entered directly after a Run action. */
 function scopeEntryInputs(blueprint: Blueprint, stage: FlatStage): Array<string> {
   const scope = stage.parent === null ? undefined : blueprint.stages.get(stage.parent);
   if (!scope?.scopeStart?.routes.some(({ to }) => to === stage.id)) return [];
@@ -97,7 +90,6 @@ export async function inputsForStage(ctx: StepCtx, step: Step): Promise<Record<s
   };
 }
 
-/** A turn taking `end` supplies outputs for every enclosing Scope that ends without another turn. */
 export function scopeOutputInstructions(blueprint: Blueprint, stage: FlatStage): Array<string> {
   if (stage.parent === null || !stage.routes.some(({ to }) => to === "end")) return [];
   const scope = blueprint.stages.get(stage.parent)!;
@@ -128,7 +120,6 @@ export async function completedStageStep(db: Db, transition: Step): Promise<Step
   return completed;
 }
 
-/** The dispatched Worker's Step records the child run and the handoff the parent receives. */
 export async function recordChildRun(ctx: StepCtx, run: Run, step: Step, outcome: Outcome): Promise<Outcome> {
   const stage = ofsStage(ctx, step.state);
   if (!stage?.worker || sessionScope(ctx, step) !== undefined) return outcome;

@@ -30,7 +30,6 @@ interface OwnSize {
   readonly nestedLines: number;
 }
 
-/** Statements and nested-function lines inside `root`, stopping at nested function boundaries. */
 function measure(root: ESTree.Node): OwnSize {
   let statements = 0;
   let nestedLines = 0;
@@ -48,7 +47,6 @@ function measure(root: ESTree.Node): OwnSize {
   return { statements, nestedLines };
 }
 
-/** Flag functions whose own body, excluding nested functions, has too many statements or lines. */
 export const longFunctionRule = defineRule({
   meta: {
     type: "suggestion",

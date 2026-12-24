@@ -1,4 +1,3 @@
-/** The host setup commands (src/setup.ts), with fakes for the shell, GitHub and the terminal. */
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -38,7 +37,6 @@ interface World {
   err: Array<string>;
   root: string;
   calls: Array<string>;
-  /** command line ("docker version ...") -> result; unlisted commands succeed with no output. */
   exec: Map<string, ExecResult>;
   secretAnswer: { value: string };
   github: { permissions: Record<string, string>; repos: Array<string>; appKeys: Map<string, string> };
@@ -79,8 +77,6 @@ function world(): World {
         stderr: "",
       };
     },
-    // A GitHub that accepts a JWT only when its App's key signed it (the signature is not checked: the
-    // JWT's `iss` is matched to the App id the key was registered for).
     fetch: (async (url: string, init: RequestInit) => {
       const path = new URL(url).pathname;
       const auth = String((init.headers as Record<string, string>).Authorization);
@@ -269,13 +265,11 @@ describe("github-app create", () => {
     pem: KEY,
   };
   let gh: HttpFake;
-  /** The manifests GitHub received, and the owner each was posted for. */
   let posted: Array<{ owner: string | null; manifest: Json }>;
   type Json = Record<string, any>;
 
   beforeEach(async () => {
     posted = [];
-    // GitHub's side of the manifest flow: the "new App" form and the code conversion.
     gh = await new HttpFake()
       .on("GET", /^\/users\/[^/]+$/, (_r, res) => json(res, 200, { type: "Organization" }))
       .on("POST", /\/settings\/apps\/new$/, (r, res) => {
@@ -291,7 +285,6 @@ describe("github-app create", () => {
   });
   afterEach(() => gh.stop());
 
-  /** Start the command; resolve with its exit promise and the local page's address once it listens. */
   async function start(...args: Array<string>): Promise<{ exit: Promise<number>; page: string }> {
     const exit = main(["github-app", "create", ...args], w.host);
     for (let i = 0; i < 200; i++) {
@@ -310,7 +303,6 @@ describe("github-app create", () => {
     throw new Error(`the command did not serve its page: ${text(w.out)}${text(w.err)}`);
   }
 
-  /** What a browser does: open the page, then submit its one form to GitHub, following redirects. */
   async function clickCreate(page: string): Promise<Response> {
     const html = await (await fetch(page)).text();
     const action = /<form[^>]*action="([^"]+)"/.exec(html)![1]!.replaceAll("&amp;", "&");
@@ -443,7 +435,6 @@ describe("github-app create", () => {
       ["client-secret", "old secret\n"],
     ])
       writeFileSync(join(dir, f!), v!);
-    // The new client secret is staged at .client-secret.new before anything is replaced; a directory there makes that write fail.
     mkdirSync(join(dir, ".client-secret.new"));
     const { exit, page } = await start("--force");
     expect((await clickCreate(page)).status).toBe(502);
@@ -480,8 +471,6 @@ describe("github-app create", () => {
 
   test("listens on 127.0.0.1 only", async () => {
     const { exit, page } = await start();
-    // Linux routes all of 127.0.0.0/8 to the loopback device: a server bound to every address answers on
-    // 127.0.0.2 too, one bound to 127.0.0.1 does not.
     const elsewhere = page.replace("127.0.0.1", "127.0.0.2");
     await expect(fetch(elsewhere)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
     await clickCreate(page);
@@ -630,7 +619,6 @@ describe("doctor", () => {
     w.exec.set("gh label list", { code: 0, stdout: labels, stderr: "" });
   }
 
-  /** Every dashboard setting present (the session secret check runs in Docker; the fake exec succeeds). */
   function dashboardReady(): void {
     const dir = join(w.root, "deploy", "github-app");
     writeFileSync(join(dir, "client-id"), "Iv1.x\n");

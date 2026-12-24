@@ -5,7 +5,6 @@ import { describe, expect, test } from "vitest";
 import { tmp } from "./fakes.js";
 import { agentRunning } from "./fakes/durable-sandboxes.js";
 
-/** A state folder with one sandbox whose one background command's shell is `pid`, with its exit code once it ended. */
 function sandboxWithTurn(
   pid: string,
   { deleted = false, exitCode }: { deleted?: boolean; exitCode?: number } = {},

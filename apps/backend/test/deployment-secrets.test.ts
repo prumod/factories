@@ -51,7 +51,6 @@ describe("the deployment's own secrets", () => {
     expect(redactor.text(`leaked: ${GATEWAY_TOKEN}`)).toBe(`leaked: ${REDACTED}`);
   });
 
-  /** Write `content` as the agy token file and return a redactor that holds the deployment's secrets. */
   function redactorFor(content: string): Redactor {
     const dir = trackTmpDir(mkdtempSync(join(tmpdir(), "agy-auth-")));
     const file = join(dir, "antigravity-oauth-token");

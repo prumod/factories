@@ -1,13 +1,3 @@
-/**
- * IntakeAdapter for `schedule` triggers. A firing of a cron is a ticket whose ref names the automation and the firing
- * minute (`schedule:<automation>:<YYYYMMDDTHHMMZ>`): that ref is the run's idempotency key, so the engine, which starts
- * one run per ref, starts one run per firing however often it polls and however often it restarts.
- *
- * Every firing inside the grace window is due, and each one is its own ticket: a poll after missed polls starts a run for
- * each firing it missed. A firing missed for longer than the window (the factory was down, or the automation is new) is
- * dropped, not replayed. A scheduled run has no issue: nothing is commented on one, and its ticket is rebuilt from its
- * ref alone.
- */
 import type { ScheduleTrigger } from "../config.js";
 import { firingsInGrace } from "../cron.js";
 import { getLogger } from "../log.js";
@@ -19,14 +9,12 @@ const log = getLogger("schedule");
 export const PREFIX = "schedule:";
 const REF = /^schedule:([A-Za-z0-9._-]+):(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})Z$/;
 
-/** How late a firing may still start its run, unless the factory sets another window. */
 export const DEFAULT_GRACE_S = 15 * 60;
 
 export function isScheduleRef(ref: string): boolean {
   return ref.startsWith(PREFIX);
 }
 
-/** The ref of one firing: the automation and the UTC minute. */
 export function scheduleRef(automation: string, firing: Date): string {
   return `${PREFIX}${automation}:${firing.toISOString().slice(0, 16).replaceAll(/[-:]/g, "")}Z`;
 }
@@ -39,12 +27,9 @@ function parseRef(ref: string): { automation: string; firing: Date } {
 }
 
 export interface ScheduleIntakeOptions {
-  /** The repository the runs work on. */
   repo: string;
   triggers: ReadonlyArray<ScheduleTrigger>;
-  /** The clock (default: the system clock). */
   now?: () => Date;
-  /** How late a firing may still start its run, in seconds (default: DEFAULT_GRACE_S). */
   graceS?: number;
 }
 
@@ -79,10 +64,6 @@ export class ScheduleIntake implements IntakeAdapter {
     };
   }
 
-  /**
-   * One ticket per firing inside the grace window of each automation, oldest first. The engine starts a run only for a
-   * ref with none.
-   */
   async poll(): Promise<Array<[automation: string, ticket: Ticket]>> {
     const out = new Map<string, [string, Ticket]>();
     for (const t of this.#triggers) {
@@ -102,7 +83,6 @@ export class ScheduleIntake implements IntakeAdapter {
     return this.#ticket(ref);
   }
 
-  /** A scheduled run has no issue to comment on: the comment is dropped, and the run stays visible on the dashboard. */
   async comment(ref: string, _key: string, _body: string): Promise<string> {
     return this.#ticket(ref).url;
   }

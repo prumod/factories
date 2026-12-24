@@ -51,7 +51,6 @@ const defaultVagueNouns = [
 
 const defaultAllowNames = ["fetch", "layer", "lookup", "make", "of"];
 
-/** `Effect.fn("x")(function* () {})`, `Effect.fn(function* () {})`, or a plain function. */
 function isFunctionValue(init: ESTree.Expression): boolean {
   const value = unwrap(init);
   if (isFunctionNode(value)) return true;
@@ -77,7 +76,6 @@ function aliasedFunctionName(sourceCode: SourceCode, init: ESTree.Expression): s
   const definition = variable?.defs[0];
   if (definition === undefined) return undefined;
   const declared = definition.node;
-  // A parameter's definition node is its function, so check the definition kind first.
   if (definition.type === "FunctionName" && declared.type === "FunctionDeclaration") {
     return value.name;
   }
@@ -93,7 +91,6 @@ function aliasedFunctionName(sourceCode: SourceCode, init: ESTree.Expression): s
   return undefined;
 }
 
-/** Flag top-level functions named with a bare generic verb, and pure aliases of other functions. */
 export const mysteriousNameRule = defineRule({
   meta: {
     type: "suggestion",
@@ -175,8 +172,6 @@ export const mysteriousNameRule = defineRule({
         checkAliases = booleanOption(context.options, "checkAliases", true);
         return undefined;
       },
-      // Aliases are checked in every scope: a local `const executeMutation = refreshAuthentication`
-      // hides behavior as much as a top-level one.
       VariableDeclarator(declarator) {
         if (!checkAliases) return;
         if (declarator.parent.type !== "VariableDeclaration" || declarator.parent.kind !== "const") return;

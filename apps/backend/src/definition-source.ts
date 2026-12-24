@@ -1,10 +1,3 @@
-/**
- * Where a registered repository's factory config comes from: its folder on GitHub, read with the
- * factory's own App installation. The fetcher turns "the branch's latest
- * commit" into a folder of definition files on the data volume, one folder per source and commit SHA, and the
- * latest folder the factory accepted is recorded by name. It makes only JSON calls (the GitHub client
- * reads every response as text): the branch's ref, the commit's tree, then one blob per file.
- */
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -16,41 +9,32 @@ import type { GitHubFolder } from "./config.js";
 import { getLogger } from "./log.js";
 import { main as validate } from "./validate.js";
 
-/** The branch of a registered repository that holds its factory folder (its default branch, or the deployment's definitions branch) and the subfolder that holds the factory. */
 export interface DefinitionSource {
-  /** `owner/name`. */
   repo: string;
   branch: string;
-  /** A subfolder of the repo that holds the definitions (one factory when it holds factory.yaml itself, else one subdirectory per factory); "" for the repo root. */
   path: string;
   pollSeconds: number;
-  /** The data volume: fetched folders live under `<dataDir>/definitions/`. */
   dataDir: string;
 }
 
-/** A fetched folder of definitions: the GitHub folder it came from, at the commit it holds, and where it is on disk. */
 export interface FetchedDefinitions extends GitHubFolder {
   dir: string;
 }
 
-/** The definitions could not be fetched, or are not usable; the message says why and names the repo. */
 export class DefinitionsError extends Error {
   override name = "DefinitionsError";
 }
 
-/** The source's folder holds no file at the commit. */
 export class NoFilesError extends DefinitionsError {
   override name = "NoFilesError";
 }
 
 export const DEFAULT_POLL_SECONDS = 60;
 
-/** The branch every registered repository's factory folder is read from when it has one: FACTORY_DEFINITIONS_BRANCH, unset for its default branch. */
 export function definitionsBranchFromEnv(env: Record<string, string | undefined>): string | undefined {
   return env.FACTORY_DEFINITIONS_BRANCH?.trim() || undefined;
 }
 
-/** How often the registry checks its repositories: FACTORY_DEFINITIONS_POLL_SECONDS, default a minute. */
 export function pollSecondsFromEnv(env: Record<string, string | undefined>): number {
   const raw = env.FACTORY_DEFINITIONS_POLL_SECONDS?.trim();
   const pollSeconds = raw ? Number(raw) : DEFAULT_POLL_SECONDS;
@@ -64,34 +48,25 @@ export function pollSecondsFromEnv(env: Record<string, string | undefined>): num
 const SHA = /^[0-9a-f]{40}$/;
 const isSha = (value: unknown): value is string => typeof value === "string" && SHA.test(value);
 
-/** The message of a thrown value. */
 export const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** What names a source: the repo, the branch and the subfolder. */
 const sourceIdentity = (source: DefinitionSource) => ({ repo: source.repo, branch: source.branch, path: source.path });
 
-/** The name of the folder that holds every fetched commit of one source. */
 const sourceKey = (source: DefinitionSource): string =>
   createHash("sha256")
     .update(JSON.stringify(Object.values(sourceIdentity(source))))
     .digest("hex")
     .slice(0, 16);
 
-/** Whether two sources name the same repository, branch and subfolder. */
 export const sameSource = (a: DefinitionSource, b: DefinitionSource): boolean => sourceKey(a) === sourceKey(b);
 
 const root = (source: DefinitionSource): string => join(source.dataDir, "definitions");
 const pointer = (source: DefinitionSource): string => join(root(source), sourceKey(source), "current.json");
 
-/**
- * The folder holding one commit of one source. The source is part of the path, so a fetch that is
- * rejected can never replace the folder another source (or another subfolder at the same commit) has recorded.
- */
 export function definitionFolder(source: DefinitionSource, sha: string): string {
   return join(root(source), sourceKey(source), sha);
 }
 
-/** The newest fetched folder the factory accepted for this source, or null (first boot, or another source was fetched). */
 export function currentFetched(source: DefinitionSource): FetchedDefinitions | null {
   try {
     const rec = JSON.parse(readFileSync(pointer(source), "utf8")) as Record<string, unknown>;
@@ -105,7 +80,6 @@ export function currentFetched(source: DefinitionSource): FetchedDefinitions | n
   }
 }
 
-/** Record `sha`'s folder as the one the next start loads. Call it once the folder has loaded. */
 export function recordCurrent(source: DefinitionSource, sha: string): void {
   mkdirSync(dirname(pointer(source)), { recursive: true });
   const tmp = `${pointer(source)}.tmp`;
@@ -113,11 +87,9 @@ export function recordCurrent(source: DefinitionSource, sha: string): void {
   renameSync(tmp, pointer(source));
 }
 
-/** The API path of a branch's ref. Each segment of the name is encoded, so a name with `#` or `?` stays in the path. */
 const refPath = (repo: string, branch: string): string =>
   `/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
 
-/** Whether `repo` has a branch named `branch`. Any failure but GitHub's 404 is thrown: an error is not an absent branch. */
 export async function hasBranch(gh: GitHubApi, repo: string, branch: string): Promise<boolean> {
   try {
     await gh.json("GET", refPath(repo, branch));
@@ -128,7 +100,6 @@ export async function hasBranch(gh: GitHubApi, repo: string, branch: string): Pr
   }
 }
 
-/** The head commit of the source's branch. Throws when GitHub names none. */
 export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Promise<string> {
   const { repo, branch } = source;
   let sha: string;
@@ -147,11 +118,6 @@ export async function branchCommit(gh: GitHubApi, source: DefinitionSource): Pro
   return sha;
 }
 
-/**
- * The branch's latest commit, downloaded to a new folder, or null when it is the commit already
- * loaded (`loadedSha`) or already rejected (`rejectedSha`): then nothing else is requested. The folder
- * holds the repo's files under the source's subfolder, at its root.
- */
 export async function fetchDefinitions(
   gh: GitHubApi,
   source: DefinitionSource,
@@ -163,10 +129,6 @@ export async function fetchDefinitions(
   return downloadCommit(gh, source, sha, definitionFolder(source, sha));
 }
 
-/**
- * Commit `sha`'s files under the source's subfolder, downloaded into `dir` (replaced when it exists).
- * Throws NoFilesError when the subfolder holds no file.
- */
 export async function downloadCommit(
   gh: GitHubApi,
   source: DefinitionSource,
@@ -209,10 +171,6 @@ export async function downloadCommit(
   return { dir, repo, path: source.path, sha };
 }
 
-/**
- * Downloads commit `sha` into a scratch folder, calls `use` with it and removes the folder. The watch's
- * folder (definitionFolder) is never written here, so a check cannot race the watch's own download.
- */
 export async function withScratchCommit<T>(
   gh: GitHubApi,
   source: DefinitionSource,
@@ -228,22 +186,12 @@ export async function withScratchCommit<T>(
   }
 }
 
-/** The definitions validator, in this process: null when `dir` is valid, else its output. */
 export function validationProblems(dir: string): string | null {
   const lines: Array<string> = [];
   const code = validate([dir], { out: (l) => void lines.push(l), err: (l) => void lines.push(l) });
   return code === 0 ? null : lines.join("\n");
 }
 
-/**
- * Check the branch every `pollSeconds` until a new commit is ready to run. `build` does what a start
- * does with a folder and throws when it cannot. Resolves true once the new commit is recorded for the
- * next start, false when `signal` stops the watch.
- *
- * The registry changes `source` in place when it selects another branch, so each poll works on a copy
- * taken before its first request, and drops what it fetched when the selection moved meanwhile. A
- * switch to a branch at the commit that already runs records that commit for the new branch, without a restart.
- */
 export async function watchDefinitions(
   gh: GitHubApi,
   source: DefinitionSource,
@@ -252,7 +200,6 @@ export async function watchDefinitions(
   signal: AbortSignal,
 ): Promise<boolean> {
   const log = getLogger("factory");
-  /** The source `runningSha` was started from, and the last commit turned down on a source. */
   let loaded: DefinitionSource = { ...source };
   let rejected: { source: DefinitionSource; sha: string } | null = null;
   for (;;) {
@@ -299,7 +246,6 @@ export async function watchDefinitions(
   }
 }
 
-/** Remove this source's fetched folders, finished or partial, except its commits in `keep` and its record. */
 function pruneFetched(source: DefinitionSource, keep: readonly [string, ...Array<string>]): void {
   const kept = new Set(keep.map((sha) => definitionFolder(source, sha)));
   const own = join(root(source), sourceKey(source));
@@ -309,7 +255,6 @@ function pruneFetched(source: DefinitionSource, keep: readonly [string, ...Array
   }
 }
 
-/** Why this folder must not run: the validator's output or the load error. Null when it can run. */
 function whyRejected(from: FetchedDefinitions, build: (from: FetchedDefinitions) => void): string | null {
   try {
     const problems = validationProblems(from.dir);

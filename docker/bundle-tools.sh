@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Build the agent tools bundle: the tools the factory itself needs inside every agent
-# sandbox (Claude Code, the screenshot helper with Playwright Chromium, git, curl),
-# independent of the image the runner names. The bundle is mounted read-only at
-# /opt/factory-tools in each sandbox; it needs only glibc, sh and tar from the image.
-# Usage: bundle-tools.sh TARGET_DIR (TARGET_DIR must be /opt/factory-tools: wrappers use it)
 set -euo pipefail
 T="${1:?usage: bundle-tools.sh /opt/factory-tools}"
 [ "$T" = /opt/factory-tools ] || { echo "bundle-tools.sh: target must be /opt/factory-tools" >&2; exit 2; }
@@ -11,10 +6,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rm -rf "$T"
 mkdir -p "$T/bin" "$T/libexec" "$T/lib/node_modules" "$T/etc/ssl" "$T/etc/fonts" "$T/share"
 
-# Claude Code, Open Code Review (ocr), Antigravity CLI (agy), Node and Playwright with its headless Chromium.
 cp -L "$(readlink -f "$(command -v claude)")" "$T/libexec/claude"
-# @alibaba-group/open-code-review's bin/ocr.js is a Node wrapper that requires ../scripts/platform;
-# bundle the real native Go binary from @alibaba-group/ocr-linux-*/bin/opencodereview instead.
 OCR_BIN="$(find /usr/local/lib/node_modules/@alibaba-group -path '*/bin/opencodereview' -type f 2>/dev/null | head -n1 || true)"
 if [ -z "$OCR_BIN" ]; then
   OCR_BIN="$(command -v ocr || command -v opencodereview)"
@@ -28,12 +20,10 @@ cp -a /usr/local/lib/node_modules/playwright "$T/lib/node_modules/"
 cp -a "$PLAYWRIGHT_BROWSERS_PATH" "$T/ms-playwright"
 cp "$here/factory-screenshot.cjs" "$T/lib/factory-screenshot.cjs"
 
-# git (with its helpers and templates) and curl.
 cp -a /usr/lib/git-core "$T/libexec/git-core"
 mkdir -p "$T/share/git-core" && cp -a /usr/share/git-core/templates "$T/share/git-core/"
 cp -L "$(command -v curl)" "$T/libexec/curl"
 
-# CA certificates and fonts.
 cp /etc/ssl/certs/ca-certificates.crt "$T/etc/ssl/ca-certificates.crt"
 cp -a /usr/share/fonts "$T/share/fonts"
 cat >"$T/etc/fonts/fonts.conf" <<'XML'
@@ -45,17 +35,12 @@ cat >"$T/etc/fonts/fonts.conf" <<'XML'
 </fontconfig>
 XML
 
-# Shared libraries of every bundled binary, except glibc's own (the image provides glibc).
 glibc='/(libc|libm|libdl|libpthread|librt|libutil|libresolv|libnsl|libanl|ld-linux[^/]*)\.so'
-# ldd exits 1 when a batch holds a file that is not a dynamic executable; that is expected.
 find "$T/libexec" "$T/ms-playwright" "$T/lib/node_modules" -type f -print0 \
   | { xargs -0 -n 50 ldd 2>/dev/null || true; } | awk '/=> \//{print $3}' | sort -u | grep -Ev "$glibc" \
   | while read -r lib; do [ -e "$T/lib/${lib##*/}" ] || cp -L "$lib" "$T/lib/"; done
-# NSS loads its crypto modules at runtime, so ldd does not list them.
 for d in /usr/lib/*-linux-gnu/nss; do [ -d "$d" ] && cp -Ln "$d"/*.so "$T/lib/" 2>/dev/null || true; done
 
-# Claude Code, ocr and agy must need nothing beyond glibc: they run without LD_LIBRARY_PATH, so the
-# agent's own commands never load the bundle's libraries.
 for bin in claude ocr agy; do
   if ldd "$T/libexec/$bin" 2>/dev/null | awk '/=> \//{print $3}' | grep -Evq "$glibc"; then
     echo "bundle-tools.sh: $bin needs libraries beyond glibc:" >&2; ldd "$T/libexec/$bin" >&2; exit 1

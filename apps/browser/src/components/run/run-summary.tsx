@@ -1,4 +1,3 @@
-/** The top of a run's page, like a GitHub Actions run or a Vercel deployment: what the run is about, where it stands, how long it took and where its work lives. */
 import type { RunDetail } from "@factory/api";
 import { isTerminalState } from "@factory/api/run-states";
 import { CircleDot, GitBranch, GitPullRequest } from "lucide-react";
@@ -52,7 +51,6 @@ export function RunSummary({ run, action }: { run: RunDetail; action?: ReactNode
   const stoppedAt = run.endedAt ?? run.stop?.at ?? null;
   const total = (stoppedAt ? Date.parse(stoppedAt) : now) - Date.parse(run.startedAt);
   const { icon: ReasonIcon, tone } = RUN_STATE_CLASSES[run.stateClass];
-  // A run stored before the definition format was recorded is read only; while it is unfinished, Cancel is its way out.
   const openWithoutDefinition = run.readOnly === true && !isTerminalState(run.state);
   return (
     <section aria-label="Run summary" className="border-b px-6 py-5">

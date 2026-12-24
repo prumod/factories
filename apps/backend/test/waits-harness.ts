@@ -24,7 +24,6 @@ type Dict = Record<string, any>;
 export const FACTORY = "factory-test";
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The definition for the wait scenarios: built once per test file that imports this module. */
 const definitionDir = variant((factory) => {
   const plan = stageOf(factory, "plan");
   delete factory.blueprint.stages.plan;
@@ -58,9 +57,7 @@ export function makeTicket(): Ticket {
   };
 }
 
-/** One run in a Stage, with its Worker's sandbox, the engine, and the fakes behind them. */
 export class Waits {
-  /** The sandbox of the Worker running now. */
   sandboxId = "";
 
   constructor(
@@ -78,12 +75,10 @@ export class Waits {
     return run;
   }
 
-  /** Sets the run's state_seq, as the Given of a scenario does. */
   async atSeq(stateSeq: number): Promise<void> {
     await this.db.updateRun(this.runId, { state_seq: stateSeq });
   }
 
-  /** The Worker of the run's current state starts in a sandbox. */
   async startWorker(): Promise<void> {
     const run = await this.run();
     const step = await this.db.createStep(run, roleFor(this.cfg, run.state), "claude-sonnet-5-5", 1, "claude");
@@ -104,7 +99,6 @@ export class Waits {
     await this.db.updateStep(step.id, { sandbox_id: this.sandboxId });
   }
 
-  /** The Worker's result: its step succeeds with `outcome`, and the engine takes the next tick. */
   async submit(outcome: Dict): Promise<void> {
     const step = await this.db.currentStep(await this.run());
     if (!step) throw new Error(`no current step for run ${this.runId}`);
@@ -112,13 +106,11 @@ export class Waits {
     await this.engine.tick();
   }
 
-  /** The run's Run Thread prompt, as the dashboard builds it. */
   async prompt(): Promise<unknown> {
     const run = await this.run();
     return runPrompt(run, await this.db.states(run.id), await this.db.stepsForRun(run.id), (text) => text);
   }
 
-  /** The state of the run's latest move, and its reason. */
   async lastMove(): Promise<{ state: string; reason: string | null }> {
     const states = await this.db.states(this.runId);
     const last = states.at(-1);
@@ -127,7 +119,6 @@ export class Waits {
   }
 }
 
-/** A fresh run in `stage`, with its Worker in a sandbox and the engine that runs it. */
 export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
   const cfg = load(definitionDir);
   const { remote } = makeRemote();
@@ -156,30 +147,20 @@ export async function startWaits(db: PgDb, stage: string): Promise<Waits> {
   return new Waits(cfg, db, sb, engine, routeRunActions([engine]), run.id);
 }
 
-/**
- * The Given of a wait: the Worker's request enters `state`. Its failure names the precondition, so a missing wait reads as the
- * missing behavior it is.
- */
 export async function enterWait(w: Waits, state: "AWAIT_GATE" | "AWAIT_ANSWER", outcome: Dict): Promise<void> {
   await w.startWorker();
   await w.submit(outcome);
   expect((await w.run()).state, `precondition: the Worker's request enters ${state}`).toBe(state);
 }
 
-/** Moves the run to `seq` after it entered a wait, so the scenario's stateSeq is the one the operator sends. */
 export async function atStateSeq(w: Waits, state: string, seq: number): Promise<void> {
   expect((await w.run()).state).toBe(state);
   await w.atSeq(seq);
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-/** A gap threshold above any test span, so no heartbeat gap counts as downtime (the engine's DOWNTIME_GAP_S is shorter). */
 const RUNNING_GAP_S = (30 * DAY_MS) / 1000;
 
-/**
- * Heartbeats of a running factory, one an hour from `from` (exclusive) to `to`. A test that jumps the clock past a wait's timeout
- * needs them: without them the whole jump is stored as downtime and the wait never counts its days as running time.
- */
 export async function tickedHourly(db: PgDb, from: number, to: number): Promise<void> {
   for (let at = from + HOUR_MS; at <= to; at += HOUR_MS) await db.heartbeat(new Date(at), RUNNING_GAP_S);
 }

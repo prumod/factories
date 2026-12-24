@@ -5,7 +5,6 @@ import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
@@ -18,13 +17,11 @@ const MIN = 60_000;
 const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
-/** The questions TRIAGE asked, as its step's result is stored. */
 const asked = {
   skill: "question",
   prompt: "Which endpoint should it use?",
   choices: ["Existing endpoint", `Is ${LEAKED_TOKEN} the key?`],
 };
-/** A run waiting for answers, as the engine leaves it when TRIAGE asks. */
 const needsInfoRun = (number: number, title: string) => ({
   number,
   title,
@@ -45,7 +42,6 @@ async function signIn(page: Page, path: string) {
   await signInOnGitHub(page, ALLOWED.login);
 }
 
-/** The thread of a run, polled until the factory's engine has opened it: nobody asked for it. */
 async function threadOf(page: Page, runId: string): Promise<string> {
   let id = "";
   await expect
@@ -118,7 +114,7 @@ test("runs that move on without a person get no thread", async ({ page }) => {
   });
   const waiting = await seed.add(needsInfoRun(305, "Needs an answer"));
   await signIn(page, "/runs");
-  await threadOf(page, waiting); // the engine has swept this factory's runs
+  await threadOf(page, waiting);
 
   const lookup = await page.evaluate(
     async ({ factory, runId }) =>

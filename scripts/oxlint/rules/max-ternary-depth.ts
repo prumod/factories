@@ -37,7 +37,6 @@ function isNestedTernary(node: ESTree.ConditionalExpression): boolean {
   return parent.type === "ConditionalExpression";
 }
 
-/** Limit ternary chains while preserving concise two-way selections. */
 export const maxTernaryDepthRule = defineRule({
   meta: {
     type: "problem",

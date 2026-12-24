@@ -1,7 +1,3 @@
-/**
- * A run must not change the rules that run it (#305): the push guardrail refuses a change to the definition's own folder in
- * the target repository, whether or not the definition lists that folder in `protected_paths`.
- */
 import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
@@ -11,12 +7,10 @@ import { DEF } from "./helpers.js";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 
-/** The fixture definition (target prumod/factory-test, protected_paths without its own folder) fetched from `folder`. */
 function fetchedFrom(folder: Omit<GitHubFolder, "sha">) {
   return load(DEF, undefined, { ...folder, sha: SHA });
 }
 
-/** The changed paths the push guardrail refuses for the definition fetched from `folder`. */
 function refused(folder: Omit<GitHubFolder, "sha">, changed: Array<string>): Array<string> {
   return protectedPathViolations(changed, fetchedFrom(folder).protectedPaths);
 }

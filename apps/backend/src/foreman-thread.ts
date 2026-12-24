@@ -94,7 +94,6 @@ export class ForemanThread {
     }
   }
 
-  /** Give the Foreman a turn at a Step boundary, after the current Worker has stopped using its session. */
   async advance(
     run: Run,
     latest: Step | null,

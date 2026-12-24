@@ -3,19 +3,13 @@ on:
   pull_request:
   push:
     branches: [main]
-# These jobs check out and test code. They push nothing, so the token gets read access only.
 permissions:
   contents: read
-# A newer push to a pull request supersedes its queued or running run. A push to main is never cancelled.
 concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-# Four factory-host runners share one 36-thread host with the factory (docs/running.md, "CI runner host"). Each
-# job is capped (VITEST_MAX_WORKERS, E2E_WORKERS: docs/running.md); by default vitest and Playwright would each size
-# themselves to the whole host.
 jobs:
   typescript:
-    # Self-hosted runners run only this repository's own pull requests and pushes. A fork's code never runs on the host.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, factory-host]
     env:
@@ -24,8 +18,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Node runs the core, tsc and vitest; bun installs the workspaces' dependencies and runs the scripts
-      # (the root build, typecheck and test scripts run every workspace's).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -33,8 +25,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      # build, typecheck, unit and database tests (throwaway Postgres in Docker), scripts/validate.sh,
-      # scripts/check-core.sh: see the root package.json.
       - run: bun run check
   e2e:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
@@ -52,8 +42,5 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      # The browser only: the host already has its system libraries, and two jobs installing them at once
-      # collide on the apt lock (docs/running.md, "CI runner host").
       - run: bunx --cwd apps/browser playwright install --only-shell chromium
-      # builds both apps and runs the Playwright suite against a throwaway Postgres.
       - run: bun run e2e

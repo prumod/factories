@@ -444,7 +444,6 @@ describe("a comment posted through the GitHub client lands once", () => {
   const NOW = new Date("2026-06-01T12:00:00Z");
   const LONG_AGO = "2026-01-01T00:00:00Z";
 
-  /** A comment on the issue; `user` is who wrote it. */
   const comment = (id: number, body: string, user = "Bot", updated_at = LONG_AGO): Stored => ({
     id,
     body,
@@ -453,10 +452,6 @@ describe("a comment posted through the GitHub client lands once", () => {
     updated_at,
   });
 
-  /**
-   * An issue's comment thread behind GitHub's REST paths: pages of 100 and the `since` filter on the comment's update time.
-   * `outcomes` says how each POST ends once it is stored; `failGets` maps the number of a GET (from 1) to the status it answers.
-   */
   function issue(
     outcomes: Array<"ok" | "lost" | "unavailable" | "dropped" | "unauthorized" | "throttled">,
     opts: { seed?: Array<Stored>; failGets?: Record<number, number> } = {},
@@ -709,7 +704,6 @@ describe("an incident filed through the GitHub client opens one issue", () => {
     ...over,
   });
 
-  /** The repository's issues behind GitHub's REST paths: `state=all` and `since` on the update time. `lose` drops the first POST's answer after storing it. */
   function repository(opts: { seed?: Array<Stored>; lose?: boolean } = {}) {
     const stored: Array<Stored> = [...(opts.seed ?? [])];
     const requests: Array<string> = [];
@@ -806,7 +800,6 @@ describe("an incident filed through the GitHub client opens one issue", () => {
 });
 
 describe("how an incident's issue ends, and whether the running core holds its fix", () => {
-  /** GitHub answering the GraphQL issue query with `issue` and the compare API with `compare` (status by path). */
   function github(issue: unknown, compare: Record<string, number | string> = {}) {
     const asked: Array<unknown> = [];
     const fetchFake = (async (url: URL, init: RequestInit) => {

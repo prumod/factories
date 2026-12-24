@@ -1,9 +1,3 @@
-# Projects every pull request and push to main with the definitions in .github/projections/ (docs:
-# https://github.com/githubnext/projections/blob/main/docs/setup/ci.md). It uploads the extractions, which
-# `projections compare --ci` compares, posts a summary comment on the pull request with PNG snapshots, commits main's
-# snapshots to .github/projections/snapshots, and attests the artifact.
-# Its own job, apart from validate: it needs write access, which the jobs that test the code don't get. It runs on a
-# GitHub-hosted runner, which has the Chrome the snapshots draw with. No projection runs repository code, so no trust.
 name: projections
 on:
   pull_request:
@@ -17,15 +11,14 @@ jobs:
   project:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # snapshots-commit on main, snapshots-branch on pull requests
-      pull-requests: write # comment
-      id-token: write # attest
-      attestations: write # attest
+      contents: write
+      pull-requests: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          persist-credentials: false # extractors never see the token
-      # The TypeScript public API projection reads the repository's own installed TypeScript.
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"

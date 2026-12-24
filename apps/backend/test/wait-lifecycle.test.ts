@@ -1,13 +1,3 @@
-/**
- * The lifecycle of a waiting run's snapshot (ADR 0002, spec #178, issue #190) as application tests on a real Postgres: Stop and
- * Continue keep the one snapshot, every run control that leaves a wait deletes it once, a run that ends deletes it, and the 7-day
- * timeout counts downtime the way every other timeout does. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh).
- *
- * Sparse heartbeats stand in for the engine's ticks. The engine ticks every TICK_INTERVAL_MS and an interval longer than
- * DOWNTIME_GAP_S is stored as downtime, so a test that jumps the clock with one tick records the whole jump as downtime (see
- * the 7-day scenarios in questions.test.ts). `tickedHourly` writes the heartbeats of a running
- * factory with a threshold above the test's whole span, so they count as running time.
- */
 import { afterEach, describe, expect, vi } from "vitest";
 
 import { DOWNTIME_GAP_S } from "../src/engine.js";
@@ -29,7 +19,6 @@ const TRIAGE_ACCEPT = {
   deliverable: "A subtract function",
   verification: "unit test",
 };
-/** A run waiting in `state` at `stage`, with the one snapshot its wait holds. */
 async function waitingAt(
   db: PgDb,
   stage: string,
@@ -48,7 +37,6 @@ describe("Stop and Continue on a waiting run (features/waits, ADR 0002)", () => 
   });
 
   dbTest("Stop then Continue on AWAIT_ANSWER keeps one snapshot, and the answer restores it once", async () => {
-    // state verification
     const { db } = await freshDb();
     const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
 
@@ -75,7 +63,6 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
   });
 
   dbTest("Cancel on AWAIT_ANSWER ends the run and deletes its snapshot once", async () => {
-    // state verification
     const { db } = await freshDb();
     const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
 
@@ -86,7 +73,6 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
   });
 
   dbTest("Rewind on AWAIT_ANSWER stops the run at the Stage it names and deletes the snapshot once", async () => {
-    // state verification
     const { db } = await freshDb();
     const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
 
@@ -102,7 +88,6 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
   dbTest.each([false, true])(
     "Rerun on AWAIT_GATE (Revert %s; the run has no branch) runs the Stage again and deletes the snapshot once",
     async (revert) => {
-      // state verification
       const { db } = await freshDb();
       const { w, snapshot } = await waitingAt(db, "implement", "AWAIT_GATE");
 
@@ -115,7 +100,6 @@ describe("Run controls on a waiting run delete its snapshot once", () => {
   );
 
   dbTest("Rewind with Revert on AWAIT_ANSWER (no branch) deletes the snapshot once", async () => {
-    // state verification
     const { db } = await freshDb();
     const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
 
@@ -132,7 +116,6 @@ describe("A run that ends while waiting deletes its snapshot", () => {
   });
 
   dbTest("the 7-day timeout escalates a question the factory ticked through, and deletes its snapshot", async () => {
-    // state verification
     const { db } = await freshDb();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(ENTERED);
@@ -155,23 +138,19 @@ describe("Downtime during a wait (engine.ts runningAgeS)", () => {
   dbTest(
     "a 3-day outage during a question does not count toward its 7 days, and the wait escalates after 7 days of running time",
     async () => {
-      // state verification
       const { db } = await freshDb();
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(ENTERED);
       const { w, snapshot } = await waitingAt(db, "triage", "AWAIT_ANSWER");
       await tickedHourly(db, ENTERED, ENTERED + 1 * DAY_MS);
-      // The factory is off for 3 days; its next heartbeat stores the gap as downtime.
       await db.heartbeat(new Date(ENTERED + 4 * DAY_MS), DOWNTIME_GAP_S);
       await tickedHourly(db, ENTERED + 4 * DAY_MS, ENTERED + 7 * DAY_MS);
 
-      // 7 days and a minute after entry, 3 of them down: 4 days of running time, so the wait holds.
       vi.setSystemTime(ENTERED + 7 * DAY_MS + 60_000);
       await w.engine.tick();
       expect(await w.run()).toMatchObject({ state: "AWAIT_ANSWER", wait_snapshot_id: snapshot });
       expect(w.sb.snapshotsDeleted).toEqual([]);
 
-      // 10 days and a minute after entry: 7 days and a minute of running time, so it escalates.
       await tickedHourly(db, ENTERED + 7 * DAY_MS, ENTERED + 10 * DAY_MS);
       vi.setSystemTime(ENTERED + 10 * DAY_MS + 60_000);
       await w.engine.tick();

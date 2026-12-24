@@ -1,4 +1,3 @@
-/** A try's transcript: the try panel's Transcript and Raw tabs, and the timeline's tool ticks and subagent lanes (issue #25). */
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
@@ -7,7 +6,6 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { Transcript } from "./transcripts";
 import { ALLOWED, FACTORY_NAME, workerBaseUrl, workerDatabaseUrl, workerDataDir } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
@@ -20,7 +18,6 @@ const MIN = 60 * 1000;
 const ago = (ms: number) => new Date(Date.now() - ms);
 const after = (from: Date, ms: number) => new Date(from.getTime() + ms);
 
-/** A run whose IMPLEMENT step ran one try, with `transcript` and `stderr` stored for it. */
 async function implementRun({ transcript, stderr }: { transcript?: string; stderr?: string }) {
   const start = ago(30 * MIN);
   return seed.add({
@@ -47,7 +44,6 @@ async function implementRun({ transcript, stderr }: { transcript?: string; stder
   });
 }
 
-/** Open the run and its implementer's first try, on the `tab` tab of the try panel. */
 async function openTry(page: Page, id: string, tab: string) {
   await page.goto(`/runs/${id}`);
   await signInOnGitHub(page, ALLOWED.login);
@@ -60,7 +56,6 @@ async function openTry(page: Page, id: string, tab: string) {
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
 
-/** An implementer that reads the plan, runs the tests, edits a file and reports. */
 function implementTranscript() {
   return new Transcript()
     .say("## Approach\n\nI will **guard** the upload handler against empty files.")
@@ -96,17 +91,14 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   const panel = await openTry(page, id, "Transcript");
 
   const transcript = panel.getByRole("tabpanel", { name: "Transcript" });
-  // Messages are Markdown: the heading is a heading, the bold word is bold.
   await expect(transcript.getByRole("heading", { name: "Approach" })).toBeVisible();
   await expect(transcript.getByText("I will guard the upload handler against empty files.")).toBeVisible();
   await expect(transcript.getByRole("strong")).toHaveText("guard");
   await expect(transcript.getByText("The handler now rejects empty uploads.")).toBeVisible();
-  // The closing result line: how the run ended, its turns and its length.
   await expect(transcript.getByRole("region", { name: "Result" })).toHaveText(
     "Finished: success · 4 turns · 1m 35s · $0.12",
   );
 
-  // One closed row per tool call, named by its tool and what it did.
   const rows = transcript.getByRole("button", { expanded: false });
   await expect(rows).toHaveCount(2);
   const bash = transcript.getByRole("button", { name: /^Bash\b.*npm test -- upload/ });
@@ -118,7 +110,6 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   }
   await expect(transcript.getByText("1 failing: rejects an empty upload")).toBeHidden();
 
-  // Enter opens the Bash row on the command's output, and focus stays on the row.
   await bash.focus();
   await page.keyboard.press("Enter");
   await expect(bash).toHaveAttribute("aria-expanded", "true");
@@ -127,7 +118,6 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
     "1 failing: rejects an empty upload",
   );
 
-  // Space opens the Edit row on a diff of the change.
   await edit.focus();
   await page.keyboard.press(" ");
   await expect(edit).toHaveAttribute("aria-expanded", "true");
@@ -137,7 +127,6 @@ test("the Transcript tab shows the agent's messages and one row per tool call; a
   await expect(diff).toContainText("1 addition");
   await expect(diff).toContainText("0 deletions");
 
-  // Enter closes the Bash row again.
   await bash.focus();
   await page.keyboard.press("Enter");
   await expect(bash).toHaveAttribute("aria-expanded", "false");
@@ -272,11 +261,9 @@ test("an agent bar shows one tick per tool call, inside the bar, without the pag
   }
   expect(xs[0]!, "ticks follow the order of the calls").toBeLessThan(xs[1]!);
 
-  // The ticks leave the bar clickable.
   await bar.click({ position: { x: xs[0]! - b.x + 1, y: b.height / 2 } });
   const panel = page.getByRole("region", { name: "Try" });
   await expect(panel.getByRole("tabpanel", { name: "Summary" })).toBeVisible();
-  // The whole transcript is fetched only for the tab that shows it.
   expect(fetched, "transcripts fetched for the timeline and the Summary tab").toEqual([]);
   await panel.getByRole("tab", { name: "Transcript" }).click();
   await expect(
@@ -285,7 +272,6 @@ test("an agent bar shows one tick per tool call, inside the bar, without the pag
   expect(fetched).toHaveLength(1);
 });
 
-/** An implementer that hands a search to an Explore subagent, then reports. */
 function delegatingTranscript() {
   const task = "toolu_task_1";
   return new Transcript()
@@ -325,9 +311,7 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
     .getByRole("listitem", { name: "Implement", exact: true });
   await implement.getByRole("button", { name: "Implement workers" }).click();
 
-  // The agent's own bar ticks only its own call; the subagent's calls are the subagent's.
   await expect(page.getByRole("list", { name: "implementer try 1 tool calls" }).getByRole("listitem")).toHaveCount(2);
-  // One sub-lane per subagent, each with a tick per call it made.
   const lanes = implement.getByRole("group", { name: /subagent of implementer$/ });
   await expect(lanes).toHaveCount(2);
   await expect(lanes.nth(0)).toHaveAccessibleName("Explore subagent: Find upload callers, subagent of implementer");
@@ -346,7 +330,6 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   await expect(
     page.getByRole("list", { name: "Explore subagent: Check the tests tool calls" }).getByRole("listitem"),
   ).toHaveCount(1);
-  // It sits inside the agent's try.
   const [s, t] = [
     (await bar.boundingBox())!,
     (await page.getByRole("button", { name: /^implementer try 1\b/ }).boundingBox())!,
@@ -354,14 +337,12 @@ test("a subagent appears as a sub-lane under the agent that started it, and as a
   expect(s.x).toBeGreaterThanOrEqual(t.x);
   expect(s.x + s.width).toBeLessThanOrEqual(t.x + t.width + 1);
 
-  // The subagent's bar opens the try that started it, on its transcript.
   await bar.click();
   const panel = page.getByRole("region", { name: "Try" });
   await expect(panel.getByRole("heading", { level: 2 })).toContainText("implementer try 1");
   await panel.getByRole("tab", { name: "Transcript" }).click();
   const tab = panel.getByRole("tabpanel", { name: "Transcript" });
 
-  // One row at the top level, the Task call; the subagent's calls are under it.
   await expect(tab.getByRole("button", { expanded: false })).toHaveCount(2);
   const call = tab.getByRole("button", { name: /^Task\b.*Find upload callers/ });
   await expect(tab.getByRole("group", { name: "Explore subagent: Find upload callers" })).toHaveCount(0);
@@ -411,7 +392,6 @@ test("an opened Read or Write row shows the file's content, a MultiEdit row its 
   await tab.getByRole("button", { name: /^Read\b.*src\/api\.ts/ }).click();
   const read = tab.getByRole("region", { name: "Contents of src/api.ts" });
   await expect(read).toContainText("export const routes = [upload];");
-  // The file as it is, not the line numbers Claude Code added for the model.
   await expect(read).not.toContainText("1\timport");
 
   await tab.getByRole("button", { name: /^Write\b.*docs\/uploads\.md/ }).click();
@@ -427,8 +407,6 @@ test("an opened Read or Write row shows the file's content, a MultiEdit row its 
   await expect(diff).toContainText("2 deletions");
 });
 
-// Markup under `root`, shadow roots included, that could run script: script-bearing elements,
-// `on*` handler attributes and `javascript:` URLs.
 async function unsafeMarkup(root: Locator): Promise<Array<string>> {
   return root.evaluate((el) => {
     const found: Array<string> = [];
@@ -489,14 +467,12 @@ test("HTML in a message, a file or a diff shows as text and cannot run script", 
 
   await expect(tab.getByText("open me")).toBeVisible();
   expect(await unsafeMarkup(tab), "markup from the message").toEqual([]);
-  // The message's HTML is text the operator can read.
   await expect(tab).toContainText("Plain <b>words</b>.");
   await expect(tab).toContainText(payload);
   await expect(tab).toContainText("<iframe src=");
   await expect(tab).toContainText("window.__pwned = 'fence'");
   await expect(tab.getByRole("link", { name: "open me" })).toHaveCount(0);
 
-  // A highlighted file and a diff show the same payload as text.
   await tab.getByRole("button", { name: /^Read\b.*page\.html/ }).click();
   await expect(tab.getByRole("region", { name: "Contents of public/page.html" })).toContainText(payload);
   await tab.getByRole("button", { name: /^Edit\b.*page\.html/ }).click();

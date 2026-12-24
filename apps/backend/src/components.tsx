@@ -1,5 +1,3 @@
-/** Components the core ships. Each returns Markdown and renders nothing when it has nothing to say. */
-
 import { stringify } from "yaml";
 import { SANDBOX_HOME } from "./opensandbox.js";
 import { setFrontmatter } from "./template.js";
@@ -34,7 +32,6 @@ export interface Check {
   detail?: string | null;
 }
 
-/** What the previous attempt got wrong, in one block. `feedback.source` says who rejected it. */
 function why(feedback: Record<string, any>): string {
   if (feedback.source === "verifier") {
     const verdict = (feedback.verdict ?? {}) as { commit_sha?: string; checks?: Array<Check> };
@@ -50,7 +47,6 @@ function why(feedback: Record<string, any>): string {
   return `The previous attempt failed: ${feedback.reason}`;
 }
 
-/** On a fix attempt: which attempt of how many, and what the last one got wrong. Nothing on the first attempt. */
 export function FixAttempt(props: { attempt: number; of: number; feedback: Record<string, any> | null }): string {
   if (props.attempt < 1) return "";
   return [
@@ -60,7 +56,6 @@ export function FixAttempt(props: { attempt: number; of: number; feedback: Recor
   ].join("\n\n");
 }
 
-/** The approved plan: summary, numbered steps, the files it touches and its risk. */
 export function Plan(props: { plan: Record<string, any> | null; withRiskReason?: boolean }) {
   const plan = props.plan;
   if (!plan) return "";
@@ -82,7 +77,6 @@ export function Plan(props: { plan: Record<string, any> | null; withRiskReason?:
   );
 }
 
-/** The verifier's verdict: the verdict line, its summary and one line per check. */
 export function Verdict(props: { verdict: Record<string, any> | null }) {
   const verdict = props.verdict;
   if (!verdict) return "";
@@ -104,15 +98,12 @@ export function Verdict(props: { verdict: Record<string, any> | null }) {
   );
 }
 
-/** The first and last `n` characters, counted by code point. */
 const head = (text: string, n: number): string => Array.from(text).slice(0, n).join("");
 const last = (text: string, n: number): string => Array.from(text).slice(-n).join("");
 
-/** Text for a table cell: one line, its pipes escaped. */
 const cell = (text: string): string =>
   text.replaceAll(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replaceAll("|", String.raw`\|`);
 
-/** A verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
 export function ChecksTable(props: { checks: Array<Check> | null | undefined }): string {
   const checks = props.checks ?? [];
   if (checks.length === 0) return "";
@@ -125,7 +116,6 @@ export function ChecksTable(props: { checks: Array<Check> | null | undefined }):
 
 const IMAGE = /\.(png|jpe?g)$/i;
 
-/** Files kept on the evidence branch: images inline, everything else as links. */
 export function Evidence(props: { repo: string; branch: string | null; names: Array<string> }) {
   if (props.branch === null || props.names.length === 0) return "";
   const url = (name: string) =>
@@ -147,11 +137,9 @@ export function Evidence(props: { repo: string; branch: string | null; names: Ar
   );
 }
 
-/** A code fence longer than any run of backticks in `text`, so nothing in it can close the fence. */
 const fenceFor = (text: string): string =>
   "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 
-/** The end of a long log, collapsed. */
 export function TestOutput(props: { text: string; chars?: number }): string {
   if (props.text === "") return "";
   const tail = last(props.text, props.chars ?? 2500);
@@ -159,14 +147,12 @@ export function TestOutput(props: { text: string; chars?: number }): string {
   return `<details><summary>Test output (tail)</summary>\n\n${fence}\n${tail}\n${fence}\n</details>`;
 }
 
-/** A command's output as a fenced code block (empty output prints "(no output)"). */
 export function CommandOutput(props: { text: string }): string {
   const text = props.text.trim() === "" ? "(no output)" : props.text.replace(/\n+$/, "");
   const fence = fenceFor(text);
   return `${fence}\n${text}\n${fence}`;
 }
 
-/** The step contract every agent prompt ends with: the kind of result, where inputs and the result go. */
 export function StepProtocol({ kind, stageOutputs = false }: { kind: string; stageOutputs?: boolean }) {
   return (
     <>
@@ -186,7 +172,6 @@ export function StepProtocol({ kind, stageOutputs = false }: { kind: string; sta
   );
 }
 
-/** The Skills the stage and its Worker name, which the Worker uses for this stage. */
 export function StageSkills(props: { skills: Array<string> }) {
   if (props.skills.length === 0) return "";
   return (
@@ -203,7 +188,6 @@ export function StageSkills(props: { skills: Array<string> }) {
   );
 }
 
-/** The paths the factory refuses to push a change to, so the agent does not edit them. */
 export function ProtectedPaths(props: { paths: Array<string> }) {
   if (props.paths.length === 0) return "";
   return (
@@ -218,13 +202,11 @@ export function ProtectedPaths(props: { paths: Array<string> }) {
   );
 }
 
-/** The rules of the run's enforced attachments, one section per stake. */
 export function EnforcedRules(props: { rules: Array<{ stake: string; rule: string }> }): string {
   if (props.rules.length === 0) return "";
   return ["## Rules for this run", ...props.rules.map((r) => `### ${r.stake}\n\n${r.rule}`)].join("\n\n");
 }
 
-/** The run's lapses: each stake whose unaided attachment was graded Again, with the grader's reason. */
 export function Lapses(props: { lapses: Array<{ stake: string; violation_count: number; reason: string }> }): string {
   if (props.lapses.length === 0) return "";
   const lines = props.lapses.map(
@@ -234,17 +216,14 @@ export function Lapses(props: { lapses: Array<{ stake: string; violation_count: 
   return ["## Stake lapses", lines.join("\n")].join("\n\n");
 }
 
-/** "Factory run `id`": names a run. */
 export function RunRef(props: { id: string }): string {
   return `Factory run \`${props.id}\``;
 }
 
-/** "#42": an issue of the target repo, which GitHub turns into a link. */
 export function IssueRef(props: { number: number }): string {
   return `#${props.number}`;
 }
 
-/** The command the verifier runs; the agent can run it first. */
 export function TestCommand(props: { command: string | null }) {
   if (!props.command) return "";
   return (

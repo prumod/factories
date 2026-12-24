@@ -1,11 +1,3 @@
-/**
- * The registry poller: on the definitions poll interval it reads the registrations, fetches and validates
- * each repository's factory folder on the deployment's definitions branch when the repository has one, else on its default branch (definition-source.ts) and has the process start
- * a valid factory's engine, in the running process. Nothing else stops and no step in progress is
- * interrupted. A new factory that clashes with a running one by name is refused and
- * the running factory keeps both. Registrations are read oldest first, so registration order decides.
- * The poller only decides and remembers what it found of each repository; the process starts the engine.
- */
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,56 +26,39 @@ import { getLogger } from "./log.js";
 
 const log = getLogger("factory.registry");
 
-/** What the poller found of one registered repository. */
 export type RegistrationState = Pick<RegisteredRepository, "status" | "reason">;
 
-/** A valid factory, with what the process needs to run it and to watch its folder for a changed definition. */
 export interface StartingFactory {
   cfg: Config;
-  /** Where its folder came from: the definitions branch, or the repository's default branch. */
   source: DefinitionSource;
-  /** The commit of the folder that loaded. */
   sha: string;
-  /** GitHub, authenticated as the connection that holds the repository. */
   gh: GitHubApi;
   tokens: TokenSource;
 }
 
-/** What the poller needs from the running process. */
 export interface RegistryHost {
-  /** The config of a fetched folder; throws when it cannot load. */
   load(from: FetchedDefinitions): Config;
-  /** Why `cfg` cannot join the factories that run, or null. */
   refusal(cfg: Config): string | null;
-  /** Start the factory's engine in this process. */
   start(factory: StartingFactory): Promise<void>;
 }
 
 export interface RegistryPollerDeps {
   db: RegistryStore;
   app: GitHubApp;
-  /** A GitHub client that authenticates with `tokens`. */
   github: (tokens: TokenSource) => GitHubApi;
-  /** The folder of a default branch that holds the factory (the deployment's FACTORY_DEFINITIONS_PATH). */
   folder: string;
-  /** The branch to read the folder from where a repository has it (the deployment's FACTORY_DEFINITIONS_BRANCH); unset: always the default branch. Only the folder's source: a run still targets the repository's default branch. */
   definitionsBranch?: string;
   pollSeconds: number;
-  /** The data volume the fetched folders live on. */
   dataDir: string;
   host: RegistryHost;
 }
 
 export interface RegistryPoller {
-  /** What the last pass found of each registered repository, by lower-case name. */
   states: ReadonlyMap<string, RegistrationState>;
-  /** One pass over the registrations. Passes run one at a time, and a failure is logged, never thrown. */
   sync: () => Promise<void>;
-  /** Pass now and then every `pollSeconds`, until `signal` aborts. */
   run(signal: AbortSignal): Promise<void>;
 }
 
-/** The first reason in the validator's output, with the temporary folder it ran in named as the factory folder. */
 function firstReason(problems: string, dir: string, folder: string): string {
   const line = problems.split("\n").find((l) => l.startsWith("INVALID ")) ?? problems.split("\n")[0] ?? "invalid";
   return line.replace(/^INVALID /, "").replaceAll(dir, folder);
@@ -104,18 +79,13 @@ export function createRegistryPoller({
   host,
 }: RegistryPollerDeps): RegistryPoller {
   const states = new Map<string, RegistrationState>();
-  /** The repositories whose factory runs, and the commit each runs. */
   const running = new Map<string, string>();
-  /** Where each registration's folder is read from, by registration id; updated in place when GitHub renames the repository. */
   const sources = new Map<string, DefinitionSource>();
-  /** The commit of each repository's folder that was turned down on a source, and why: it is not fetched again from that source until the branch moves. */
   const turnedDown = new Map<string, { source: DefinitionSource; sha: string; state: RegistrationState }>();
-  /** What was turned down on `source`, if anything. */
   const turnedDownOn = (key: string, source: DefinitionSource) => {
     const earlier = turnedDown.get(key);
     return earlier !== undefined && sameSource(earlier.source, source) ? earlier : undefined;
   };
-  /** One client per connection, so each keeps its cached token. */
   const clients = new Map<number, { gh: GitHubApi; tokens: TokenSource }>();
   const clientOf = (connection: CodeHostConnection) => {
     let client = clients.get(connection.id);
@@ -126,12 +96,10 @@ export function createRegistryPoller({
     return client;
   };
 
-  /** Throw away a fetched folder that is not the one the next start loads. */
   const discard = (source: DefinitionSource, from: FetchedDefinitions) => {
     if (currentFetched(source)?.sha !== from.sha) rmSync(from.dir, { recursive: true, force: true });
   };
 
-  /** `selected` is what the watch of a running factory reads; every request of this check names the source as it was when it began. */
   async function check(
     selected: DefinitionSource,
     key: string,
@@ -150,7 +118,6 @@ export function createRegistryPoller({
       if (error instanceof NoFilesError) return NO_CONFIGURATION;
       throw error;
     }
-    // The commit turned down last time: the same verdict.
     if (fetched === null) return earlier!.state;
     const turnDown = (from: FetchedDefinitions, state: RegistrationState) => {
       turnedDown.set(key, { source, sha: from.sha, state });
@@ -160,12 +127,10 @@ export function createRegistryPoller({
     if (!existsSync(join(fetched.dir, "factory.yaml"))) return turnDown(fetched, NO_CONFIGURATION);
 
     let candidate = fetched;
-    /** The head's verdict when it is broken but a last good commit starts in its place. */
     let broken: RegistrationState | null = null;
     const problems = validationProblems(fetched.dir);
     if (problems !== null) {
       const reason = firstReason(problems, fetched.dir, folder);
-      // A factory that ran before keeps running on its last good configuration, and the head shows the reason.
       const lastGood = currentFetched(source);
       if (lastGood === null) return turnDown(fetched, invalid(reason));
       log.warning(
@@ -201,10 +166,6 @@ export function createRegistryPoller({
     return RUNNING;
   }
 
-  /**
-   * A running factory keeps running on its commit. When the branch has moved, the new head is checked in a
-   * scratch folder and its verdict is reported; the watch restarts the factory on a valid head, not this poll.
-   */
   async function checkRunning(
     gh: GitHubApi,
     source: DefinitionSource,
@@ -240,19 +201,16 @@ export function createRegistryPoller({
       }
       try {
         const client = clientOf(connection);
-        // Ask by id: a renamed repository keeps it. A registration older than the id is asked by name once, and gets its id.
         const now = await client.gh.json("GET", repo_id === null ? `/repos/${repo}` : `/repositories/${repo_id}`);
         if (now.full_name !== repo || now.id !== repo_id) {
           if (now.full_name !== repo) log.info(`${repo} is now ${now.full_name}; the registration follows it`);
           await db.updateRegistration(id, { id: now.id, name: now.full_name });
           states.delete(repo.toLowerCase());
         }
-        // Asked on every pass, so creating or deleting the definitions branch takes effect without a restart.
         const branch =
           definitionsBranch !== undefined && (await hasBranch(client.gh, now.full_name, definitionsBranch))
             ? definitionsBranch
             : now.default_branch;
-        // One source per registration, kept current: the watch of a running factory reads it on every poll.
         const key = String(id);
         const source = sources.get(key) ?? {
           repo: now.full_name,
@@ -266,7 +224,6 @@ export function createRegistryPoller({
         sources.set(key, source);
         states.set(now.full_name.toLowerCase(), await check(source, key, client));
       } catch (error) {
-        // One repository GitHub cannot be asked about does not stop the others.
         states.set(repo.toLowerCase(), { status: "unreachable", reason: errorMessage(error) });
       }
     }

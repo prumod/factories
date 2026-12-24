@@ -1,7 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-/** The core directory (apps/backend): the closest parent of this module that holds package.json (src/ or dist/src/ below it). */
 export function findCoreDir(): string {
   let dir = import.meta.dirname;
   for (;;) {
@@ -12,7 +11,6 @@ export function findCoreDir(): string {
   }
 }
 
-/** The repo root: the closest parent of the core directory (FACTORY_HOME, else findCoreDir()) that holds the workspace's bun.lock. */
 export function repoRoot(coreDir: string = process.env.FACTORY_HOME ?? findCoreDir()): string {
   let dir = resolve(coreDir);
   for (;;) {
@@ -23,7 +21,6 @@ export function repoRoot(coreDir: string = process.env.FACTORY_HOME ?? findCoreD
   }
 }
 
-/** The directory of factory definitions, one per subdirectory: FACTORY_DEFINITIONS_DIR, else definitions/ in the repo root. */
 export function defaultDefinitionsDir(): string {
   return process.env.FACTORY_DEFINITIONS_DIR || join(repoRoot(), "definitions");
 }
@@ -44,10 +41,6 @@ export function isFile(path: string): boolean {
   }
 }
 
-/**
- * Entries of `base` that a shell `*` matches (no dotfiles), as full paths sorted like Python's
- * sorted(glob.glob(...)). With `suffix` the paths are base/<name>/suffix, like Python glob of base, star, suffix.
- */
 export function globStar(
   base: string,
   names: Array<string>,

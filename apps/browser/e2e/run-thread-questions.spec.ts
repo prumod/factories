@@ -1,10 +1,3 @@
-/**
- * Answering a Worker's Question (AWAIT_ANSWER, spec #178 ticket #189) from its Run Thread: the thread shows the redacted
- * Question with one button per choice and a free-text box, an answer returns the run to the asking Stage, a stale answer
- * is refused, and a run that escalated at a Stage's Rework limit after an answer shows why. Real backend, real Postgres,
- * the compiled dashboard. The suite owns the runs' state (seed.ts): the engine never runs their steps, so the Worker's
- * route-back after an answer is seeded; the engine's own round trip is tested in question-waits.test.ts.
- */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -12,7 +5,6 @@ import { Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
@@ -31,7 +23,6 @@ const question = (choices?: Array<string>) => ({
   ...(choices ? { choices } : {}),
 });
 
-/** A run whose triage Worker asked a Question and waits in AWAIT_ANSWER. */
 const questionRun = (number: number, title: string, choices?: Array<string>) => ({
   number,
   title,
@@ -54,7 +45,6 @@ const questionRun = (number: number, title: string, choices?: Array<string>) => 
   ],
 });
 
-/** Signs in and opens the thread the engine opened for the run; returns the thread's id. */
 async function openThread(page: Page, runId: string): Promise<string> {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
@@ -99,7 +89,7 @@ test("a Question with choices shows its redacted prompt and a button per choice;
   await expect(prompt(page)).toContainText("Which API version should the change target? The old key was [REDACTED].");
   const box = answerBox(page);
   await expect(box.getByRole("button", { name: "v1" })).toBeEnabled();
-  await expect(box.getByRole("button", { name: "Send answer" })).toBeDisabled(); // nothing typed yet
+  await expect(box.getByRole("button", { name: "Send answer" })).toBeDisabled();
 
   await box.getByRole("button", { name: "v2" }).click();
 
@@ -115,7 +105,7 @@ test("a free-text answer is sent redacted, and the run returns to the asking Sta
   const id = await seed.add(questionRun(602, "Free text"));
   await openThread(page, id);
   const box = answerBox(page);
-  await expect(box.getByRole("button")).toHaveText(["Send answer"]); // no choices: free text only
+  await expect(box.getByRole("button")).toHaveText(["Send answer"]);
 
   await box.getByRole("textbox", { name: "Reply" }).fill(`Use v2, and keep the v1 route working with ${LEAKED_TOKEN}`);
   await box.getByRole("button", { name: "Send answer" }).click();
@@ -170,7 +160,6 @@ test("an answer from a tab that saw an older stateSeq is refused and the run kee
   const box = answerBox(page);
   await expect(box.getByRole("button", { name: "v2" })).toBeEnabled();
   const seen = await seqOf(page, id);
-  // The page keeps showing the Question it already has, while the run waits on a newer one.
   await page.route(`**/api/dashboard/factories/${FACTORY_NAME}/threads/${threadId}`, (route) => route.abort());
   await seed.move(id, "AWAIT_ANSWER", "triage asked again");
 
@@ -181,7 +170,6 @@ test("an answer from a tab that saw an older stateSeq is refused and the run kee
   const stale = await page.request.post(actionUrl(threadId, id), { data: { answer: "v1", stateSeq: seen } });
   expect(stale.status()).toBe(409);
   expect(await stateOf(page, id)).toBe("AWAIT_ANSWER");
-  // An answer must name the state it answers.
   expect((await page.request.post(actionUrl(threadId, id), { data: { answer: "v1" } })).status()).toBe(400);
   expect(await stateOf(page, id)).toBe("AWAIT_ANSWER");
 });

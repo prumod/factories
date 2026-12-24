@@ -1,4 +1,3 @@
-/** After sign-out. It does not sign in again by itself: GitHub would let the same account straight back in. */
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@ui-sdk/react/button";
 import { LogOut } from "lucide-react";

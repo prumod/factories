@@ -1,10 +1,3 @@
-/**
- * Secondary code review pass inside VERIFY using Open Code Review (`ocr`) rule
- * delegation and batched headless `agy` runs.
- *
- * In `shadow` mode, failures are captured in the returned `ShadowReviewResult`
- * and never alter or fail the primary VERIFY verdict.
- */
 import { existsSync, readFileSync } from "node:fs";
 
 import { shellQuote } from "./claude.js";
@@ -88,7 +81,6 @@ export interface ReviewSandbox {
   remainingS(): number;
 }
 
-/** Parse `git diff --numstat` into changed line counts (added + deleted) per file path. */
 export function parseNumstat(output: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const rawLine of output.split(/\r?\n/)) {
@@ -98,7 +90,6 @@ export function parseNumstat(output: string): Map<string, number> {
     const added = parts[0] === "-" ? 0 : Number.parseInt(parts[0]!, 10) || 0;
     const deleted = parts[1] === "-" ? 0 : Number.parseInt(parts[1]!, 10) || 0;
     let filePath = parts.slice(2).join("\t").trim();
-    // Handle rename notation: `dir/{old => new}/file` or `old => new`.
     if (filePath.includes(" => ")) {
       filePath = filePath.replaceAll(/\{[^{}]* => ([^{}]*)\}/g, "$1");
       if (filePath.includes(" => ")) filePath = filePath.split(" => ").pop()!.trim();
@@ -108,7 +99,6 @@ export function parseNumstat(output: string): Map<string, number> {
   return counts;
 }
 
-/** Parse `ocr delegate rule --format json` stdout into rule groups; falls back to a single default group. */
 export function parseOcrRuleGroups(jsonText: string, fallbackFiles: ReadonlyArray<string>): Array<OcrRuleGroup> {
   const parsed = JSON.parse(jsonText) as {
     groups?: Array<{ source?: string; pattern?: string; rule?: string; files?: Array<string> }>;
@@ -133,10 +123,6 @@ export function parseOcrRuleGroups(jsonText: string, fallbackFiles: ReadonlyArra
   return groups;
 }
 
-/**
- * Split each OCR rule group into batches bounded by BOTH `maxFiles` and `maxLines`.
- * A single file larger than `maxLines` runs alone in its own batch.
- */
 export function buildBatches(
   groups: ReadonlyArray<OcrRuleGroup>,
   lineCounts: ReadonlyMap<string, number>,
@@ -230,7 +216,6 @@ export interface ParsedAgyOutput {
   error?: string;
 }
 
-/** Parse `agy --output-format json` stdout/stderr into a structured batch result. */
 export function parseAgyOutput(stdout: string, stderr: string, exitCode: number): ParsedAgyOutput {
   const lines = stdout
     .split(/\r?\n/)
@@ -245,7 +230,7 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
         break;
       }
     } catch {
-      // Ignore non-JSON diagnostic lines.
+      continue;
     }
   }
 
@@ -290,7 +275,6 @@ export function parseAgyOutput(stdout: string, stderr: string, exitCode: number)
   };
 }
 
-/** Merge per-batch results into a single ShadowReviewResult. */
 export function mergeBatchResults(
   cfg: CodeReviewConfig,
   results: ReadonlyArray<BatchRunResult>,
@@ -349,7 +333,6 @@ export function mergeBatchResults(
   };
 }
 
-/** Build the shell command to run one `agy` review batch inside the sandbox. */
 export function agyBatchCommand(model: string, prompt: string, printTimeoutS: number): string {
   const args = [
     "agy",
@@ -367,7 +350,6 @@ export function agyBatchCommand(model: string, prompt: string, printTimeoutS: nu
   return `cd /workspace/repo && ${args.map(shellQuote).join(" ")}`;
 }
 
-/** Resolve the host path to the agy OAuth token file, if present. */
 export function resolveAgyAuthFile(): string | null {
   const configured = process.env.FACTORY_AGY_AUTH_FILE;
   if (configured !== undefined) return configured && existsSync(configured) ? configured : null;
@@ -425,8 +407,6 @@ export async function runOcrReview(
   const tokenBytes = readFileSync(authPath);
   await sb.restoreRepo(headSha);
 
-  // Stage auth token into the sandbox user's own $HOME with 0600 permissions, then always remove it.
-  // OpenSandbox execd expects decimal-encoded octal (644), not JS octal (0o644 === 420).
   await sb.upload(SANDBOX_AUTH_STAGE, tokenBytes, 644);
   const setupAuth = await sb.sh(
     `mkdir -p "$HOME/.gemini/antigravity-cli" ${shellQuote(SANDBOX_DIFF_DIR)} && ` +
@@ -454,7 +434,6 @@ export async function runOcrReview(
   }
 
   try {
-    // 1. Collect per-file changed line counts so batches respect maxLinesPerBatch.
     const numstat = await sb.sh(
       `cd /workspace/repo && git --no-pager diff --numstat ${shellQuote(`${baseSha}..${headSha}`)}`,
       null,
@@ -462,7 +441,6 @@ export async function runOcrReview(
     );
     const lineCounts = numstat.exitCode === 0 ? parseNumstat(numstat.stdout) : new Map<string, number>();
 
-    // 2. Resolve OCR rule groups (using repo's rule_file if present, else built-in rules).
     const ruleCheck = await sb.sh(`test -f ${shellQuote(`/workspace/repo/${cfg.ruleFile}`)}`, null, 30);
     const ocrArgs = [
       "ocr",

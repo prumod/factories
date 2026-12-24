@@ -45,7 +45,6 @@ test("each automation shows its trigger, its filters and the instruction the for
   await expect(filter(main, "Labels")).toHaveText("e2e-label");
   await expect(main).toContainText("A maintainer assigned an issue carrying this factory's routing label");
   await expect(main).not.toContainText("MIT License");
-  // The instruction reflows: the source's hard line breaks are not drawn.
   const paragraph = main.getByText("A maintainer assigned an issue carrying this factory's routing label");
   expect(await paragraph.innerText()).not.toContain("\n");
 
@@ -63,7 +62,6 @@ test("each automation shows its trigger, its filters and the instruction the for
   expect(await page.content()).not.toContain(SECRET_VALUE);
 });
 
-// Filter exclusions come from the endpoint.
 test("an automation's excluded values show apart from the values it matches", async ({ page }) => {
   await page.route("**/api/dashboard/factories/e2e-factory/automations", async (route) => {
     const response = await route.fetch();

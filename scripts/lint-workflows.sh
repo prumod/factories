@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Lints the GitHub Actions workflows in .github/workflows:
-#   actionlint  syntax, expressions, runner labels (.github/actionlint.yaml), and shellcheck when it is on PATH
-#   zizmor      security findings: untrusted input in scripts, risky triggers, credential persistence, unpinned actions
-# Both binaries are pinned and downloaded once (scripts/pinned-tool.sh).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

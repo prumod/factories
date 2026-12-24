@@ -5,7 +5,6 @@ import { prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, LEAKED_TOKEN, SECOND_FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
@@ -18,7 +17,6 @@ const MIN = 60_000;
 const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
-/** A run that went through the pipeline and opened a PR. */
 const shippedRun = (number: number, title: string, factory?: string) => ({
   number,
   title,
@@ -102,7 +100,6 @@ test("the get-or-create endpoint answers every call, even simultaneous ones, wit
   expect(new Set(ids).size).toBe(1);
 });
 
-/** The run's thread id, through the endpoint the run page calls. */
 const createThread = (page: Page, factory: string, runId: string) =>
   page.evaluate(
     async ({ factory, runId }) =>

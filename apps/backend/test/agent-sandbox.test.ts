@@ -1,4 +1,3 @@
-/** The sandbox plumbing every step shares (src/steps.ts): Claude result handling, execute, AgentSandbox and the input tarball. The world they run in is in step-harness.ts. */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +33,7 @@ describe("Claude result handling", () => {
     await expect(doTriage(w.ctx, w.run, stepFor(w))).rejects.toThrow(
       "triage: no result file (claude exit 1; error_max_turns ran out; stderr: boom\n)",
     );
-    expect(w.sb.deleted).toEqual(["sb-1"]); // the sandbox goes even when the step fails
+    expect(w.sb.deleted).toEqual(["sb-1"]);
   });
 
   test("a raw U+2028 inside the final result's text does not lose the result", async () => {
@@ -213,7 +212,6 @@ describe("AgentSandbox", () => {
   });
 
   test("doTriage short-circuits on a Worker wait request with snapshot and single release", async () => {
-    // state verification
     const wTriage = await world("triage");
     wTriage.results.triage = () => ({ skill: "question", prompt: "Clarify scope?" });
     const triageOut = await doTriage(wTriage.ctx, wTriage.run, stepFor(wTriage));
@@ -223,7 +221,6 @@ describe("AgentSandbox", () => {
   });
 
   test("doVerify short-circuits on a Worker wait request before evidence collection", async () => {
-    // state verification
     const wVerify = await world("implement", { plan: PLAN_OK });
     await doImplement(wVerify.ctx, wVerify.run, stepFor(wVerify));
     const verifyRun = moveRun(wVerify, "verify", { head_sha: wVerify.mem.runs.get("run-1")!.head_sha });

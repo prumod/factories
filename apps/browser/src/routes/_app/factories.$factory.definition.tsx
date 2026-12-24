@@ -48,7 +48,6 @@ function tree(files: Array<DefinitionFile>): Array<TreeItemData> {
   });
 }
 
-/** Marks a file whose feature the factory loads but does not run yet; `title` names the feature. */
 function NotRunningYet({ feature, className }: { feature: string | undefined; className: string }) {
   if (feature === undefined) return null;
   return (

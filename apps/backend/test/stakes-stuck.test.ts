@@ -182,14 +182,12 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
       s.w.clock.t = at + 10 * MINUTE_MS;
       expect(await nextRun(s, "stuck-1")).toEqual({ kinds: [], ruleInPrompt: false });
 
-      // Toggling suspended true -> false without changing rule or check leaves the stake stuck.
       editStakes(s, { "no-any.md": NEW_STAKE.replace("suspended: false", "suspended: true") });
       expect(await nextRun(s, "susp-on")).toEqual({ kinds: [], ruleInPrompt: false });
       editStakes(s, { "no-any.md": NEW_STAKE });
       s.w.clock.t += 10 * DAY_MS;
       expect(await nextRun(s, "susp-off")).toEqual({ kinds: [], ruleInPrompt: false });
 
-      // Editing the rule text restarts the stake at learning immediately, with fresh learning steps, ease 250%, and 0 lapses.
       const rewritten = "Use unknown instead of any in new code.";
       editStakes(s, { "no-any.md": NEW_STAKE.replace(RULE, rewritten) });
       await s.newRun("restarted-1");
@@ -199,7 +197,6 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
       await openPr(s, "restarted-1");
       const first = s.w.clock.now();
 
-      // Still has its 10-minute second learning step.
       s.w.clock.t = first + 10 * MINUTE_MS - 1;
       await s.newRun("restarted-early");
       await implemented(s, "restarted-early");
@@ -212,9 +209,7 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
       await openPr(s, "restarted-2");
       const graduated = s.w.clock.now();
 
-      // Graduates to 10d with starting ease 250% (not 210% from the old lapses): Good -> 25d (not 21d).
       const rev1 = await dueAfter(s, graduated, 10, "after-reset-1", "good");
-      // Lapse count was cleared: one lapse after reset still relearns; a second lapse makes it stuck again.
       const l1 = await dueAfter(s, rev1, 25, "after-reset-lapse-1", "again");
       s.w.clock.t = l1 + 10 * MINUTE_MS;
       await s.newRun("after-reset-relearn-1");
@@ -230,7 +225,6 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
   );
 
   storeTest("editing a stuck stake's check (criterion or command) restarts it at learning", async () => {
-    // Criterion check edited.
     const c = await start({ "no-any.md": NEW_STAKE }, { learning_steps_minutes: [1], stuck_threshold_lapses: 2 });
     const cat = await lapseTimes(c, 2);
     c.w.clock.t = cat + 10 * MINUTE_MS;
@@ -239,7 +233,6 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
     editStakes(c, { "no-any.md": `---\ncheck: Never write explicit any.\nsuspended: false\n---\n${RULE}\n` });
     expect(await nextRun(c, "crit-reset")).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
 
-    // Command check edited.
     const cmd = await start(
       { "no-any.md": `---\ncheck:\n  run: "false"\nsuspended: false\n---\n${RULE}\n` },
       { learning_steps_minutes: [1], stuck_threshold_lapses: 2 },
@@ -272,19 +265,15 @@ describe.each(STORES)("stakes: stuck stakes (%s)", (_store, storeTest, start) =>
         { learning_steps_minutes: [1], graduating_interval_days: 10, stuck_threshold_lapses: 2 },
       );
       let at = await graduate(s);
-      // One lapse (not stuck yet): ease 230%, relearns -> review 1d -> Good -> review 3d.
       at = await dueAfter(s, at, 10, "ns-lapse-1", "again");
       s.w.clock.t = at + 10 * MINUTE_MS;
       at = await memorized(s, "ns-relearn-1");
       at = await dueAfter(s, at, 1, "ns-good-1", "good");
 
-      // Edit both rule text and check while in the 3-day review gap (non-stuck).
       const reworded = "Avoid the any type everywhere.";
       editStakes(s, { "no-any.md": `---\ncheck: Zero uses of any.\nsuspended: false\n---\n${reworded}\n` });
 
-      // Schedule is kept: stays in its 3-day gap (not restarted at learning), returns unaided, Good -> 7d at 230% ease.
       at = await dueAfter(s, at, 3, "ns-good-2", "good");
-      // A second lapse reaches stuck_threshold_lapses (2) and sticks (the earlier non-stuck edit does not reset it).
       at = await dueAfter(s, at, 7, "ns-lapse-2", "again");
       s.w.clock.t = at + 10 * MINUTE_MS;
       expect(await nextRun(s, "ns-stuck")).toEqual({ kinds: [], ruleInPrompt: false });

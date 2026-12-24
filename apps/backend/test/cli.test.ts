@@ -1,4 +1,3 @@
-/** The command line (src/cli.ts): argument handling and the wiring of `serve`, with fakes for every outside service. */
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -26,12 +25,10 @@ import { LocalSandboxes } from "./fakes/local-sandboxes.js";
 import { ROOT } from "./helpers.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
-// ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = addFormatsModule.default;
 
 type Dict = Record<string, any>;
 
-/** A folder of two factories: the factory-test definition, and a copy of it named `second`. The repo ships one factory. */
 function twoDefinitions(): string {
   const dir = tmp("two-definitions-");
   cpSync(ENGINE_DEF, join(dir, "factory-test"), { recursive: true });
@@ -41,7 +38,6 @@ function twoDefinitions(): string {
   return dir;
 }
 
-/** The store as the CLI uses it: a MemDb with the calls `serve` and `run-record` add. */
 class CliDb extends MemDb {
   events: Array<string> = [];
   async migrate(): Promise<void> {
@@ -217,9 +213,7 @@ describe("serve", () => {
     };
     const { svc, calls } = services({ order, db, abort });
     expect(await cmdServe(svc, abort.signal)).toBe(0);
-    // The first tick polls the intake (which lists open runs) and then advances the open runs.
     expect(order).toEqual(["migrate", "api", "recover", "tick", "tick", "api closed"]);
-    // The GitHub client gets the App's token source, not a token string.
     expect(calls.github).toHaveLength(1);
     expect(typeof calls.github[0]).toBe("function");
     expect(calls.apis[0].ready.isSet()).toBe(true);
@@ -262,7 +256,6 @@ describe("serve", () => {
     const { svc, gh } = services({ order, db, abort, cfgs });
     const polled = new Set<string>();
     const real = gh.paged.bind(gh);
-    // The fake GitHub holds one repo's issues; the other factories' repos have none.
     gh.paged = async (path: string, params?: any) => {
       polled.add(path);
       return path.startsWith(`/repos/${load(ENGINE_DEF).targetRepo}/`) ? real(path, params) : [];
@@ -297,11 +290,9 @@ describe("serve", () => {
     };
     await cmdServe(svc, abort.signal);
     expect(started).toEqual([settings]);
-    // The dashboard listens after recovery: an operator action cannot race a re-attached step (ADR 0005).
     expect(order).toEqual(["api", "recover", "dashboard", "dashboard closed", "api closed"]);
   });
 
-  /** Serve once with the dashboard on, its data in `dataDir`; the services the dashboard got. */
   async function servedDashboard(
     dataDir = tmp("factory-data-"),
     over: { db?: CliDb; cfgs?: Array<Config> } = {},
@@ -385,7 +376,6 @@ describe("the repository registry", () => {
     else process.env.FACTORY_DEFINITIONS_PATH = saved;
   });
 
-  /** Serve once, stopped at once, with the dashboard on; the services the dashboard got. */
   async function served(over: { cfgs: () => Array<Config> }) {
     const db = new CliDb();
     const registrationsRead = vi.spyOn(db, "registrations");

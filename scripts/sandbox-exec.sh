@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Usage: scripts/sandbox-exec.sh [--factory NAME] -- CMD [ARGS...]
-# Runs CMD in a fresh OpenSandbox sandbox with the agent image, user and egress
-# policy of factory NAME (default: the first definition), prints its output,
-# exits with its exit code, and destroys the sandbox.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 factory=()

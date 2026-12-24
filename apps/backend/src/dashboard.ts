@@ -1,7 +1,3 @@
-/**
- * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
- * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
- */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -94,13 +90,9 @@ import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 
 const log = getLogger("factory.dashboard");
 
-/** One loaded factory as the dashboard shows it. */
 export interface DashboardFactory {
-  /** `name` in factory.yaml: the factory's key in URLs and on its runs. */
   name: string;
-  /** The definition's redaction policy: recorded text (state reasons, step outcomes and errors) passes through it before it leaves the factory. */
   redactor: Pick<Redactor, "text">;
-  /** The loaded definition: a Worker sub-lane is named after the Worker that has the step's role; the Workers, Automations and Stakes screens show the rest. */
   definition: Pick<
     Config,
     | "workers"
@@ -116,46 +108,30 @@ export interface DashboardFactory {
   > &
     DefinitionSource &
     SettingsSources["definition"];
-  /** The definition's files, read and redacted when it loaded (snapshotDefinition). */
   definitionFiles: DefinitionSnapshot;
 }
 
-/** Everything the dashboard needs from the deployment. Built by dashboardFromDeployment. */
 export interface DashboardSettings {
-  /** Every factory the process runs, in definition order. */
   factories: Array<DashboardFactory>;
-  /** The dashboard's public origin, e.g. https://factory.example.com: GitHub sends the browser back to it. */
   publicUrl: string;
-  /** The one GitHub login that may sign in. */
   allowedLogin: string;
-  /** The GitHub App's OAuth client. */
   clientId: string;
   clientSecret: string;
-  /** Signs the session cookie. */
   sessionSecret: string;
-  /** github.com, or a fake in tests. */
   githubWebUrl: string;
-  /** api.github.com, or a fake in tests. */
   githubApiUrl: string;
-  /** The built browser app (apps/browser/dist/client). */
   staticDir: string;
-  /** The GitHub App's id (app-id in the App's settings directory); null when there is none. */
   githubAppId: string | null;
-  /** Whether the deployment sets the notifier's webhook URL. Only this, never the URL, reaches the screens. */
   notifierConfigured: boolean;
-  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
-  /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
 }
 
 export interface Deployment {
   env: NodeJS.ProcessEnv;
-  /** The GitHub App's settings directory (github-app.ts): client-id and client-secret sit next to app-id. */
   appDir?: string;
 }
 
-/** The session cookie's signing secret: the deployment secret deploy/init.sh generates. */
 export const SESSION_SECRET_FILE = "dashboard-session-secret";
 
 function readTrimmed(path: string): string | null {
@@ -167,7 +143,6 @@ function readTrimmed(path: string): string | null {
   }
 }
 
-/** A URL setting as an origin-like base without a trailing slash; throws on anything but http(s). */
 function baseUrl(name: string, value: string): string {
   let u: URL;
   try {
@@ -179,16 +154,6 @@ function baseUrl(name: string, value: string): string {
   return u.toString().replace(/\/+$/, "");
 }
 
-/**
- * The dashboard's settings from the deployment, or the names of the missing ones. Values never
- * appear in the result's errors.
- *   FACTORY_PUBLIC_URL        the dashboard's public origin
- *   FACTORY_DASHBOARD_LOGIN   the one GitHub login allowed to sign in
- *   FACTORY_GITHUB_WEB_URL    default https://github.com
- *   FACTORY_GITHUB_API_URL    default https://api.github.com
- *   <app dir>/client-id, <app dir>/client-secret: the GitHub App's OAuth client
- *   <FACTORY_SECRETS_DIR>/dashboard-session-secret: at least 32 characters
- */
 export function dashboardFromDeployment(
   cfgs: Array<Config>,
   dep: Deployment,
@@ -209,7 +174,6 @@ export function dashboardFromDeployment(
   if (!sessionSecret || sessionSecret.length < 32)
     missing.push(`${join(secretsDir, SESSION_SECRET_FILE)} (at least 32 characters)`);
   if (missing.length > 0) return { missing };
-  // The dashboard's own secrets are redacted wherever the definition's text is shown, even though no policy lists them.
   const privateKey = readTrimmed(join(appDir, "private-key.pem"));
   const factories = cfgs.map((cfg): DashboardFactory => {
     const redactor = new Redactor(cfg.redactionPolicyPath, [
@@ -241,25 +205,15 @@ export function dashboardFromDeployment(
   };
 }
 
-/** Where the dashboard's JSON API lives. */
 export const DASHBOARD_API = "/api/dashboard";
-/** The SPA's shell: TanStack Start's SPA build writes it next to the assets. */
 const SHELL = "_shell.html";
-/** How long a session lasts. */
 export const SESSION_TTL_S = 7 * 24 * 3600;
-/** How long the browser may take on GitHub's sign-in page. */
 const SIGN_IN_TTL_S = 10 * 60;
-// __Host-: Secure, Path=/ and no Domain, so no other host can set or read them.
 const SESSION = "factory_session";
 const SIGN_IN = "factory_signin";
 const HOST_PREFIX = { prefix: "host" } as const;
-/** Options that address (and so delete) a __Host- cookie. */
 const HOST_COOKIE = { path: "/", secure: true, ...HOST_PREFIX } as const;
 
-/**
- * The path to send the browser to after sign-in: `next` when it is a path on this site, else "/".
- * Rejects absolute and scheme-relative URLs, backslashes and control characters (open redirects).
- */
 export function safeNext(next: string | undefined | null, origin: string): string {
   if (
     !next ||
@@ -274,15 +228,12 @@ export function safeNext(next: string | undefined | null, origin: string): strin
   } catch {
     return "/";
   }
-  // Check what is returned, not only what came in: URL() collapses dot segments, so
-  // "/a/..//evil.com" becomes the scheme-relative "//evil.com".
   const path = u.pathname + u.search + u.hash;
   if (u.origin !== origin || u.pathname.startsWith("/auth/") || path.startsWith("//") || path.startsWith("/\\"))
     return "/";
   return path;
 }
 
-/** GitHub logins are case-insensitive. */
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -297,7 +248,6 @@ function decode<T>(v: string): T | null {
 const nowS = () => Math.floor(Date.now() / 1000);
 
 interface Session extends CurrentUser {
-  /** Expiry, seconds since the epoch. */
   exp: number;
 }
 
@@ -307,18 +257,11 @@ interface SignIn {
   state: string;
   next: string;
   exp: number;
-  /** Set when returning from GitHub's install page or syncing existing installations: the sign-in proves who owns them. */
   connect?: PendingConnect;
 }
 
-/** The dashboard's own port in the container; compose publishes it (FACTORY_DASHBOARD_PORT). The health check keeps 8080. */
 export const DASHBOARD_PORT = 8081;
 
-/**
- * The dashboard's server, on its own listener: the browser app, sign-in and the JSON API, and
- * nothing else. The health check stays on the internal listener (api.ts), so a
- * tunnel to this port exposes only the dashboard.
- */
 export function serveDashboard(
   settings: DashboardSettings,
   services: DashboardServices,
@@ -328,7 +271,6 @@ export function serveDashboard(
   return listen(createDashboardApp(settings, services), port, host);
 }
 
-/** What the dashboard reads from the database. */
 export type DashboardDb = Pick<
   Db,
   | "listRuns"
@@ -347,7 +289,6 @@ export type DashboardDb = Pick<
   | "followUps"
 >;
 
-/** The run's state sequence when the operator saw the wait. */
 const gateSchema = z.number().int().min(0);
 const GATE_BODY = 'it must carry "stateSeq", the run\'s stateSeq when the operator saw the Gate';
 
@@ -375,10 +316,6 @@ const stepActionBodySchema = z.object({
   revert: z.boolean().optional(),
 }) satisfies z.ZodType<RewindRunRequest & RerunRunRequest>;
 
-/**
- * The HTTP status of each kind of refused operator action. revert_failed is 409: GitHub refused or could not
- * take the branch reset, and the run is unchanged, so the operator can retry.
- */
 const ACTION_REFUSAL = {
   not_found: 404,
   wrong_state: 409,
@@ -400,23 +337,18 @@ function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): S
   };
 }
 
-/** What the dashboard reads and acts through. */
 export interface DashboardServices {
   db: DashboardDb & AccessStore;
   actions: RunActions;
-  /** The owner's registry of repositories; without it the registry's routes answer 404. */
   registry?: Registry;
-  /** The owner's connect flow for GitHub accounts; without it its routes answer 404. */
   connector?: Connector;
 }
 
-/** The Blueprint Stages assigned to this Worker, in declaration order. */
 function workerSteps(definition: DashboardFactory["definition"], worker: Worker): Array<string> {
   const stages = definition.blueprint?.stages.values() ?? [];
   return Array.from(stages).flatMap((stage) => (stage.worker === worker.name && !stage.scopeStart ? [stage.id] : []));
 }
 
-/** The foreman first, then the Workers in blueprint order (a Worker that runs no step goes last). */
 function workerSummaries(
   definition: DashboardFactory["definition"],
   redact: (text: string) => string,
@@ -473,22 +405,15 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     maxAge,
   });
 
-  /** The owner, an approved member, or null. */
   async function roleOf(login: string): Promise<Session["role"] | null> {
     if (sameLogin(login, settings.allowedLogin)) return "owner";
     return (await db.accessRequest(login))?.status === "approved" ? "member" : null;
   }
 
-  /**
-   * The signed-in user (owner or approved member), or null. A script has no browser: a GET that carries no session
-   * cookie may send a GitHub user token (`Authorization: Bearer`, such as `gh auth token`). GitHub says whose it is,
-   * and the same owner or approved-member rule applies. A token never authorizes a change.
-   */
   async function session(c: Context): Promise<Session | null> {
     const raw = await getSignedCookie(c, settings.sessionSecret, SESSION, HOST_PREFIX.prefix);
     if (!raw) return tokenSession(c);
     const s = decode<Session>(raw);
-    // Both cookies share the secret: a sign-in cookie's value moved into the session cookie has no login.
     if (!s || typeof s.login !== "string" || typeof s.exp !== "number" || s.exp <= nowS()) return null;
     const role = await roleOf(s.login);
     return role ? { ...s, role } : null;
@@ -516,7 +441,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return { session: s };
   }
 
-  /** Run an operator action and answer with the run as it is now, or with the engine's refusal. */
   async function act(c: Context, action: () => Promise<RunActionOutcome>, status: 200 | 201 = 200) {
     try {
       const { run, recorded } = await action();
@@ -537,12 +461,10 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   const views = runViews(settings, db);
   const disclosure = disclosureOf(settings);
   const threads = runThreads(settings, db);
-  /** The factory a /factories/:factory/... request names, or null. Read live: a factory that starts while the process runs joins settings.factories. */
   const factoryOf = (c: Context) => settings.factories.find((f) => f.name === c.req.param("factory")) ?? null;
   const noFactory = (c: Context) => c.json({ error: "no such factory" }, 404);
   const F = `${DASHBOARD_API}/factories/:factory`;
 
-  // No other site may frame the dashboard (its sign-out button) or learn its URLs (the OAuth code).
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Frame-Options", "DENY");
@@ -551,7 +473,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     c.header("X-Content-Type-Options", "nosniff");
   });
 
-  /** Send the browser to GitHub's sign-in; `connect` makes the sign-in also prove who owns the installation. */
   async function beginSignIn(c: Context, next: string, connect?: SignIn["connect"]) {
     const state = randomBytes(24).toString("base64url");
     await setSignedCookie(
@@ -571,9 +492,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
 
   app.get("/auth/signin", (c) => beginSignIn(c, safeNext(c.req.query("next"), settings.publicUrl)));
 
-  // The App's Setup URL: GitHub sends the owner here after the install page, with the installation and the draft's id as `state`.
-  // The browser arrives from another site, so the session cookie (SameSite=Strict) is not sent: the draft says who started the
-  // flow, and a sign-in with GitHub (the callback below) proves who the owner is and that GitHub lets them access the installation.
   app.get("/auth/github-app/setup", async (c) => {
     if (!connector) return c.text("not found", 404);
     const installation = Number(c.req.query("installation_id"));
@@ -586,7 +504,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return beginSignIn(c, connectResult("done"), { kind: "install", draft: draft.id, installation });
   });
 
-  // Sync accounts where the App is already installed on GitHub (when GitHub's install page redirects to existing settings).
   app.get("/auth/github-app/sync", async (c) => {
     if (!connector) return c.text("not found", 404);
     const draft = await connector.draft(c.req.query("state") ?? "");
@@ -600,7 +517,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const pending = raw ? decode<SignIn>(raw) : null;
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
-    // A cookie of another kind (a session moved into this one) has no string state.
     if (
       !pending ||
       typeof pending.state !== "string" ||
@@ -653,15 +569,11 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.redirect(safeNext(pending.next, settings.publicUrl), 302);
   });
 
-  // A form POST from the dashboard itself: csrf() refuses one whose Origin is another site.
   app.post("/auth/signout", csrf({ origin: settings.publicUrl }), (c) => {
     deleteCookie(c, SESSION, HOST_COOKIE);
     return c.redirect("/signed-out", 303);
   });
 
-  // Every state-changing API route (including operator actions): a form
-  // POST from another site carries the operator's cookie, so csrf() refuses one whose Origin is not ours.
-  // A JSON POST from another site needs a CORS preflight, which only this origin passes.
   app.use(`${DASHBOARD_API}/*`, csrf({ origin: settings.publicUrl }));
 
   app.get(`${DASHBOARD_API}/me`, async (c) => {
@@ -670,7 +582,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return c.json({ login: s.login, name: s.name, avatarUrl: s.avatarUrl, role: s.role } satisfies CurrentUser);
   });
 
-  /** Store the connection(s) that GitHub lists for the signed-in owner who started the draft; the draft is single-use. */
   async function finishConnect(
     connector: Connector,
     connect: PendingConnect,
@@ -720,7 +631,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return "done";
   }
 
-  // Starting a connect or sync is the owner's; a member is refused with 403.
   app.post(`${DASHBOARD_API}/connections`, async (c) => {
     const auth = await ownerSession(c);
     if ("response" in auth) return auth.response;
@@ -750,7 +660,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     } satisfies FactoryList);
   });
 
-  // The registry's routes are the owner's; a member is refused with 403.
   app.get(`${DASHBOARD_API}/repositories`, async (c) => {
     const auth = await ownerSession(c);
     if ("response" in auth) return auth.response;
@@ -787,7 +696,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     }
   });
 
-  // Access requests: only the owner can see the list and approve or deny each pending request.
   const accessView = (r: AccessRequestRow): AccessRequest => ({
     login: r.login,
     name: r.name,
@@ -899,7 +807,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     }
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
     const transcript = await read(files.transcript);
-    // The events come from the text this response carries: the stored, already-redacted file.
     const { events, lineCount } =
       transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
     return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
@@ -921,7 +828,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       return act(c, () => actions.replyRun(id, parsed.data.stateSeq, parsed.data.reply));
     },
     retry: async (c, id) => {
-      // The note is optional: no body is no note.
       const parsed = retryBodySchema.safeParse(await jsonBody(c, {}));
       if (!parsed.success) return badRequest(c, 'the body must be {"note"?: string}');
       return act(c, () => actions.retryRun(id, parsed.data.note));
@@ -932,7 +838,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       if (!(await session(c))) return unauthorized(c);
       return run(c, c.req.param("id"));
     });
-    // A Run Thread's cards: the action reaches only the run the thread is bound to.
     app.post(`${F}/threads/:threadId/runs/:runId/${action}`, async (c) => {
       if (!(await session(c))) return unauthorized(c);
       const factory = factoryOf(c);
@@ -957,7 +862,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     });
   }
 
-  // Restart also says where the new run starts.
   app.post(`${DASHBOARD_API}/runs/:id/restart`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const parsed = restartBodySchema.safeParse(await jsonBody(c, {}));
@@ -966,7 +870,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return act(c, () => actions.restartRun(c.req.param("id"), parsed.data.stateSeq, parsed.data.workspace));
   });
 
-  // Rewind and Rerun: each names the reached step to go back to. The engine refuses an unreached step (invalid).
   for (const [action, invoke] of [
     [
       "rewind",
@@ -1035,7 +938,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     return lookup ? c.json(lookup satisfies RunThreadLookup) : c.json({ error: "no such run" }, 404);
   });
 
-  // Idempotent: a run has at most one thread, so this answers with the existing one when there is one.
   app.post(`${F}/runs/:runId/thread`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
     const factory = factoryOf(c);
@@ -1070,7 +972,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       reasoningLevelIsDefault: worker.inherits.effort,
       runner: worker.runner,
       runnerIsDefault: worker.inherits.runner,
-      // A Worker's own skill replaces the factory skill of its name in the sandbox (steps.ts loadInputs).
       skills: [
         ...factory.definition.skills
           .filter((s) => !worker.skills.some((own) => own.name === s.name))
@@ -1080,7 +981,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
       mcpServers: [],
       secrets: [...factory.definition.sandboxSecrets],
       prompt: redact(worker.prompt),
-      // Another Worker of the same kind records the same role: only the steps of this Worker's own stages are its tries.
       tries: (await db.recentSteps(factory.name, roles, base.steps, RECENT_TRIES)).map((step) =>
         recentTry(step, redact),
       ),
@@ -1162,22 +1062,18 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   const notFound = (c: Context) => c.json({ error: "not found" }, 404);
   app.notFound(notFound);
   app.onError((e, c) => {
-    // A middleware's refusal (csrf() on sign-out) keeps its own status.
     if (e instanceof HTTPException) return c.json({ error: e.message || "refused" }, e.status);
     log.exception(`dashboard: ${c.req.method} ${c.req.path} failed`, e);
     return c.json({ error: "internal error" }, 500);
   });
-  // Paths that are never pages: the shell must not answer them.
   for (const prefix of ["/api", "/auth", "/healthz"]) app.all(`${prefix}/*`, notFound).all(prefix, notFound);
 
-  // Retired pages return 404 before the SPA shell can claim them.
   app
     .get("/chat", notFound)
     .get("/chat/*", notFound)
     .get("/factories/:factory/chat", notFound)
     .get("/factories/:factory/chat/*", notFound);
 
-  // The browser app: its files, and the shell for every other page (the SPA routes it).
   const { staticDir } = settings;
   if (!existsSync(join(staticDir, SHELL))) {
     log.warning(`dashboard: no built browser app in ${staticDir} (bun run build)`);
@@ -1199,10 +1095,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
   return app;
 }
 
-/** Where GitHub sends the browser back: the GitHub App's Callback URL (docs/running.md, "Dashboard"). */
 const callbackUrl = (settings: DashboardSettings) => `${settings.publicUrl}/auth/callback`;
 
-/** How the connect flow ended; the dashboard opens with the add dialog showing it (`?connect=`). */
 type ConnectResult = "done" | "none" | "expired" | "refused" | "error";
 const connectResult = (result: ConnectResult) => `/runs?connect=${result}`;
 
@@ -1212,7 +1106,6 @@ const GITHUB_HEADERS = {
   "User-Agent": "factory-dashboard",
 } as const;
 
-/** Exchange the OAuth code for the user's token. The session keeps none: the caller uses it and drops it. */
 async function exchangeCode(settings: DashboardSettings, code: string): Promise<string> {
   const signal = AbortSignal.timeout(15_000);
   const r = await fetch(`${settings.githubWebUrl}/login/oauth/access_token`, {
@@ -1232,7 +1125,6 @@ async function exchangeCode(settings: DashboardSettings, code: string): Promise<
   return token.access_token;
 }
 
-/** The installations of the App that GitHub lets the token's user access. */
 async function userInstallations(settings: DashboardSettings, token: string): Promise<Array<number>> {
   const ids: Array<number> = [];
   for (let page = 1; ; page++) {
@@ -1248,7 +1140,6 @@ async function userInstallations(settings: DashboardSettings, token: string): Pr
   }
 }
 
-/** Read who the token belongs to. */
 async function githubUser(settings: DashboardSettings, token: string): Promise<Omit<CurrentUser, "role">> {
   const u = await fetch(`${settings.githubApiUrl}/user`, {
     headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
