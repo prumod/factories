@@ -1,7 +1,3 @@
-/**
- * The events outbox against a real Postgres (test/with-postgres.sh): a fact lands in the same transaction as the
- * change that caused it, and the dispatcher delivers it at least once to idempotent subscribers.
- */
 import { describe, expect } from "vitest";
 
 import type { Ticket } from "../src/adapters/intake.js";

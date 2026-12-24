@@ -1,4 +1,3 @@
-/** The push broker (src/gitops.ts) against real local git repositories. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -33,7 +32,6 @@ function ws(remote: string, opts: { protected?: Array<string>; author?: Record<s
   );
 }
 
-/** Commit files on top of `start` in a scratch clone and return a bundle of start..HEAD. */
 function agentBundle(remote: string, start: string, files: Record<string, string | null>): Buffer {
   const d = tmp("factory-agent-");
   sh(d, `git clone --quiet ${remote} repo && cd repo && git checkout --quiet ${start}`);
@@ -49,7 +47,6 @@ function agentBundle(remote: string, start: string, files: Record<string, string
   return readFileSync(join(d, "out.bundle"));
 }
 
-/** The config the push broker reads: the target repo, its protected paths and the commit author. */
 const BROKER_CFG = {
   currentTargetRepo: "acme/app",
   baseBranch: "main",
@@ -57,10 +54,6 @@ const BROKER_CFG = {
   gitAuthorEnv: AUTHOR,
 };
 
-/**
- * A run on BRANCH in a MemDb, with a push broker over `remote`. `workspace` is the broker's workspace for the run: the
- * test commits through it, and the broker reverts the same clone.
- */
 function brokerRun(remote: string) {
   const mem = new MemDb();
   const broker = createPushBroker({
@@ -78,7 +71,6 @@ function brokerRun(remote: string) {
   return { mem, broker, run, workspace: broker.workspace(run) };
 }
 
-/** A Revert to `baseline`, named by the step IMPLEMENT. With no baseline the run's base sha is the target. */
 function revertTo(baseline: string | null): RevertRequest {
   const states: Array<RunState> =
     baseline === null ? [] : [{ state: "IMPLEMENT", at: new Date(), reason: null, attempt: 1, baseline_sha: baseline }];
@@ -174,7 +166,6 @@ describe("the token source", () => {
       authorEnv: AUTHOR,
     });
     expect(await w.checkoutWorkBranch()).toBe(base);
-    // clone, fetch, rev-parse (remote branch), rev-parse (base), checkout, clean: each asks for a token.
     expect(asked).toBeGreaterThanOrEqual(6);
   });
 });
@@ -190,7 +181,6 @@ describe("Workspace", () => {
     const head = await w.applyBundle(agentBundle(remote, base, { "src/new.js": "1\n" }), base);
     await w.push(head);
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(head);
-    // A later attempt continues from the pushed branch, and clean removes untracked files.
     expect(await w.checkoutWorkBranch()).toBe(head);
     expect(existsSync(join(w.path, "junk.txt"))).toBe(false);
     expect(await w.remoteBranchSha()).toBe(head);
@@ -320,7 +310,6 @@ describe("Workspace", () => {
       `${author.GIT_AUTHOR_NAME} <${author.GIT_AUTHOR_EMAIL}> ${author.GIT_COMMITTER_NAME} <${author.GIT_COMMITTER_EMAIL}>||Evidence for factory run run-x`,
     );
     expect(sh(remote, `git show refs/heads/${b}:a.txt`)).toBe("A");
-    // Pushing again replaces the branch (force).
     await w.pushEvidence(new Map([["b.txt", Buffer.from("B")]]));
     expect(sh(remote, `git ls-tree --name-only refs/heads/${b}`)).toBe("b.txt");
   });
@@ -330,7 +319,6 @@ describe("Workspace", () => {
     const evidence = `${BRANCH}-evidence`;
     const w = ws(remote);
     await w.pushEvidence(new Map([["a.txt", Buffer.from("A")]]));
-    // The read the next push makes returns the head as it was before the person's push (the read came first).
     const readBeforePerson = remoteSha(remote, `refs/heads/${evidence}`);
     const stale = vi.spyOn(Workspace.prototype, "remoteEvidenceSha").mockResolvedValueOnce(readBeforePerson);
     try {
@@ -352,7 +340,6 @@ describe("Workspace", () => {
   });
 
   test("revert resets the factory/ branch to a baseline commit or the base sha and records the new head", async () => {
-    // state verification
     const { remote, base } = makeRemote();
     const { mem, broker, run, workspace: w } = brokerRun(remote);
     await w.checkoutWorkBranch();
@@ -363,19 +350,16 @@ describe("Workspace", () => {
     await mem.updateRun(run.id, { head_sha: second });
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(second);
 
-    // Reset back to the first commit.
     expect(await broker.revert((await mem.getRun(run.id))!, revertTo(first))).toBe(true);
     expect((await mem.getRun(run.id))!.head_sha).toBe(first);
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(first);
 
-    // Null target falls back to the base branch SHA. The run has no base_sha, so the target is the base branch's head.
     expect(await broker.revert((await mem.getRun(run.id))!, revertTo(null))).toBe(true);
     expect((await mem.getRun(run.id))!.head_sha).toBe(base);
     expect(remoteSha(remote, `refs/heads/${BRANCH}`)).toBe(base);
   });
 
   test("revert refuses a target commit that touches protected paths and leaves the remote branch unchanged", async () => {
-    // state verification
     const { remote, base } = makeRemote();
     const { mem, broker, run, workspace: w } = brokerRun(remote);
     await w.checkoutWorkBranch();
@@ -391,7 +375,6 @@ describe("Workspace", () => {
   });
 
   test("a refused revert leaves the local factory/ branch at its old sha, not at the refused target", async () => {
-    // state verification
     const { remote, base } = makeRemote();
     const { mem, broker, run, workspace: w } = brokerRun(remote);
     await w.checkoutWorkBranch();
@@ -399,7 +382,6 @@ describe("Workspace", () => {
     await w.push(clean);
     const bad = await w.applyBundle(agentBundle(remote, clean, { ".github/workflows/ci.yml": "changed\n" }), clean);
     await mem.updateRun(run.id, { head_sha: clean });
-    // Put the local branch back on the pushed commit, so a reset to `bad` would be visible.
     sh(w.path, `git checkout --quiet --force -B ${BRANCH} ${clean}`);
     expect(sh(w.path, `git rev-parse refs/heads/${BRANCH}`)).toBe(clean);
 
@@ -421,7 +403,6 @@ describe("Workspace", () => {
   test("push leases the remote to the head checkout saw: a branch created by a person since then is not overwritten", async () => {
     const { remote, base } = makeRemote();
     const w = ws(remote);
-    // The branch is absent at checkout, so the lease expects it absent.
     await w.checkoutWorkBranch();
     const head = await w.applyBundle(agentBundle(remote, base, { "src/a.js": "1\n" }), base);
     const person = tmp("factory-person-");
@@ -450,7 +431,6 @@ describe("the push broker at shutdown", () => {
       setTimeout(resolve, ms);
     });
 
-  /** A push that holds the run's lock until `finish()`: `started` resolves once it holds the lock. */
   function holdPush(broker: ReturnType<typeof brokerRun>["broker"], run: { id: string }) {
     let finish!: () => void;
     let started!: () => void;

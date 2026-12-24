@@ -1,4 +1,3 @@
-/** AgentSandbox's creation fences and its provider credentials (src/sandbox-runner.ts). The world they run in is in step-harness.ts. */
 import { describe, expect, test } from "vitest";
 
 import { AgentSandbox, LiveSandbox, StepFailure, Superseded } from "../src/sandbox-runner.js";
@@ -22,7 +21,7 @@ describe("AgentSandbox's creation fences", () => {
     const create = w.ctx.sandboxes.create.bind(w.ctx.sandboxes);
     w.ctx.sandboxes.create = async (opts) => {
       const id = await create(opts);
-      moveRun(w, "STOPPED", { resume_state: "triage" }); // a Stop lands during the creation
+      moveRun(w, "STOPPED", { resume_state: "triage" });
       return id;
     };
 
@@ -86,7 +85,6 @@ describe("AgentSandbox's provider credentials", () => {
 
 describe("LocalSandboxes filesystem-copy snapshots", () => {
   test("snapshot copies files, delete preserves the snapshot, restoreFrom copies them into a fresh isolated sandbox, and deleteSnapshot removes it", async () => {
-    // state verification
     const w = await world();
     const baseOpts = {
       image: "img:1",
@@ -115,7 +113,6 @@ describe("LocalSandboxes filesystem-copy snapshots", () => {
       '{"id":"sess-1"}',
     );
 
-    // Mutating the restored sandbox does not mutate the stored snapshot.
     await w.sb.upload(restoredId, "/workspace/repo/wip.txt", Buffer.from("mutated"));
     const restoredAgainId = await w.sb.create({ ...baseOpts, restoreFrom: snapshotId });
     expect((await w.sb.download(restoredAgainId, "/workspace/repo/wip.txt"))?.toString("utf8")).toBe("in progress");
@@ -128,7 +125,6 @@ describe("LocalSandboxes filesystem-copy snapshots", () => {
 
 describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
   test("LiveSandbox exposes non-null sid, releases idempotently, snapshots and releases once, and rejects use after release", async () => {
-    // state verification
     const w = await world();
     const sid = await w.sb.create({
       image: "img:1",
@@ -152,17 +148,14 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
     expect(w.sb.snapshots).toEqual([{ sandbox: sid, snapshot: snapshotId }]);
     expect(w.sb.deleted).toEqual([sid]);
 
-    // Second release is an idempotent no-op (no double delete).
     await live.release();
     expect(w.sb.deleted).toEqual([sid]);
 
-    // Using or snapshotting after release fails explicitly.
     await expect(live.snapshotAndRelease()).rejects.toBeInstanceOf(StepFailure);
     await expect(live.download("/workspace/note.txt")).rejects.toBeInstanceOf(StepFailure);
   });
 
   test("AgentSandbox.enter releases the sandbox and throws Superseded when the step is no longer running", async () => {
-    // state verification
     const w = await world();
     const step = stepFor(w);
     await w.ctx.db.interruptStep(step.id, "stopped before enter");
@@ -173,7 +166,6 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
   });
 
   test("AgentSandbox.claude returns typed StepAgentOutcome (Result | Wait), snapshots-and-releases on Wait, and resumes with --continue from restoreFrom", async () => {
-    // communication verification
     const w = await world("triage");
     const step1 = stepFor(w);
     w.sb.agent = (call) => {
@@ -198,10 +190,8 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
       snapshotId: "snap-sb-1-1",
     });
     expect(w.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
-    // Deleted exactly once: snapshotAndRelease released it, and AgentSandbox.use's finally was idempotent.
     expect(w.sb.deleted).toEqual(["sb-1"]);
 
-    // Restore from the snapshot into a new step: files survive, create env stays token-free, and claude automatically runs with --continue.
     let sawRestoredFile = "";
     let sawContinue = false;
     let sawToken = "";
@@ -229,7 +219,6 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
     expect(sawRestoredFile).toBe("turn 1 work");
     expect(sawContinue).toBe(true);
     expect(sawToken).not.toBe("");
-    // CLAUDE_CODE_OAUTH_TOKEN never appears in sandbox create-time env.
     expect(w.sb.created[1]?.restoreFrom).toBe("snap-sb-1-1");
     expect(w.sb.created[1]?.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
     expect(w.sb.restores).toEqual([{ snapshot: "snap-sb-1-1", sandbox: "sb-2" }]);
@@ -237,7 +226,6 @@ describe("LiveSandbox handle and AgentSandbox lifecycle", () => {
   });
 
   test("AgentSandbox.claude rejects invalid wait requests and GRADE wait requests without snapshotting", async () => {
-    // result verification
     const w = await world("triage");
     w.sb.agent = (call) => {
       writeIn(call.root, "workspace/.factory/result.json", JSON.stringify({ skill: "question", prompt: 123 }));

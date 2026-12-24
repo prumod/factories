@@ -1,8 +1,3 @@
-/**
- * The stake schedule: SM-2 as Anki's v3 scheduler implements it (https://docs.ankiweb.net/deck-options.html),
- * without fuzz. Takes a stake's schedule, a grade and the scheduler settings, and returns the new schedule.
- * Pure: the caller reads and stores the schedule and supplies the time.
- */
 import type { SchedulerSettings } from "./config.js";
 
 export type Phase = "learning" | "review" | "relearning";
@@ -11,9 +6,7 @@ export type AttachmentKind = "enforced" | "unaided";
 
 export interface Schedule {
   phase: Phase;
-  /** In learning or relearning: the index of the step the stake is on. */
   step_index: number;
-  /** In review: the gap in whole days. */
   gap_days: number;
   ease_percent: number;
   lapses: number;
@@ -22,17 +15,13 @@ export interface Schedule {
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
-/** Anki's floor on ease. */
 const MINIMUM_EASE_PERCENT = 130;
-/** Ease change per grade in a review, in percentage points. */
 const EASE_DELTA: Readonly<Record<Grade, number>> = { again: -20, hard: -15, good: 0, easy: 15 };
 
-/** The attachment a due stake gets: enforced while it is learning or relearning, unaided (an active recall) in review. */
 export function attachmentKind(phase: Phase): AttachmentKind {
   return phase === "review" ? "unaided" : "enforced";
 }
 
-/** The schedule after `grade`, answered at `at`. */
 export function next(s: Schedule, grade: Grade, settings: SchedulerSettings, at: Date): Schedule {
   if (s.phase === "learning" && (grade === "good" || grade === "easy")) return learn(s, grade, settings, at);
   if (s.phase === "review") return grade === "again" ? lapse(s, settings, at) : review(s, grade, settings, at);
@@ -40,7 +29,6 @@ export function next(s: Schedule, grade: Grade, settings: SchedulerSettings, at:
   return s;
 }
 
-/** A stake on its learning steps (Anki's learning card). */
 function learn(s: Schedule, grade: "good" | "easy", settings: SchedulerSettings, at: Date): Schedule {
   const steps = settings.learning_steps_minutes;
   const i = Math.min(s.step_index, steps.length - 1);
@@ -58,7 +46,6 @@ function learn(s: Schedule, grade: "good" | "easy", settings: SchedulerSettings,
   };
 }
 
-/** A stake in review passed its recall: Anki's passing intervals for a review that is on time or late. */
 function review(s: Schedule, grade: "hard" | "good" | "easy", settings: SchedulerSettings, at: Date): Schedule {
   const current = s.gap_days;
   const daysLate = Math.max(0, Math.floor((at.getTime() - s.due_at.getTime()) / DAY_MS));
@@ -78,7 +65,6 @@ function review(s: Schedule, grade: "hard" | "good" | "easy", settings: Schedule
   };
 }
 
-/** A stake in review lapsed (graded Again): drop ease, compute the post-relearning gap, and enter relearning. */
 function lapse(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
   const gap_days = Math.max(
     Math.round(s.gap_days * (settings.new_interval_percent / 100)),
@@ -110,7 +96,6 @@ function lapse(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
   };
 }
 
-/** A stake on its relearning steps: advance to the next step, or return to review with the lapsed gap. */
 function relearn(s: Schedule, settings: SchedulerSettings, at: Date): Schedule {
   const steps = settings.relearning_steps_minutes;
   const i = Math.min(s.step_index, steps.length - 1);

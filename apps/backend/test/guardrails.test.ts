@@ -1,7 +1,3 @@
-/**
- * The hard core guardrails (src/guardrails.ts) as pure checks. No route choice may bypass them, so each
- * check fails closed: a value it cannot read is a violation, never a pass.
- */
 import { describe, expect, test } from "vitest";
 
 import {

@@ -12,7 +12,6 @@ const CFG = {
   gitAuthorEnv: {},
 };
 
-/** A push lock taken on `broker` in the background: `held` resolves once it is taken, `release` lets it go. */
 function takeLock(broker: PushBroker): { held: Promise<void>; release: () => void; done: Promise<unknown> } {
   let release: () => void = () => undefined;
   let markHeld: () => void = () => undefined;
@@ -32,7 +31,6 @@ function takeLock(broker: PushBroker): { held: Promise<void>; release: () => voi
   return { held, release: () => release(), done };
 }
 
-/** Whether `promise` has settled within `ms`. */
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   const pending = Symbol("pending");
   const first = await Promise.race([
@@ -44,7 +42,6 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
   return first !== pending;
 }
 
-/** `count` brokers over one database that holds the run they lock. */
 function brokersOver(count: number): Array<PushBroker> {
   const db = new MemDb();
   db.addRun({ id: RUN, ticket: { ref: "example-org/example-repo#7", number: 7, title: "Add subtraction" } });
@@ -71,7 +68,6 @@ describe("idleTogether", () => {
     const [first, second] = brokersOver(2);
     const secondLock = takeLock(second!);
     await secondLock.held;
-    // The first broker is idle when the wait starts; it takes a lock afterwards, while the second one is still held.
     const wait = idleTogether([first!, second!], 5000);
     const firstLock = takeLock(first!);
     await firstLock.held;

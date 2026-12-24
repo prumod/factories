@@ -184,13 +184,11 @@ test("the Stakes page shows all six states with schedule fields, grade history l
     `/runs/${run1}`,
   );
 
-  // State filter narrows to one state and persists in the URL.
   await page.getByLabel("Filter by state").selectOption("stuck");
   await expect(page).toHaveURL(/\/stakes\?state=stuck$/);
   await expect(page.getByRole("region", { name: "stuck-rule", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "review-rule", exact: true })).toHaveCount(0);
 
-  // Clear filter and follow a grade history link to the run page.
   await page.getByLabel("Filter by state").selectOption("");
   await reviewRunLink.click();
   await expect(page).toHaveURL(`/runs/${run1}`);

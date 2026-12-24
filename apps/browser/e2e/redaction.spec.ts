@@ -4,7 +4,6 @@ import type { Page } from "@playwright/test";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, CLIENT_SECRET, GITHUB_APP, LEAKED_TOKEN, SECRET_VALUE, SESSION_SECRET, SLACK_WEBHOOK } from "./world";
 
-// The fixture definition's Workers, a repo-wide skill, a Worker-local skill and both automations carry a token (apps/backend/test/e2e/server.ts).
 const WORKERS = ["foreman", "implementer", "planner", "reviewer"];
 
 async function signIn(page: Page) {
@@ -107,7 +106,6 @@ test("the definition's text is redacted on every screen and tab", async ({ page 
   expect(await page.content()).not.toContain(LEAKED_TOKEN);
 });
 
-// Nothing the dashboard sends may hold these: the token planted in the definition, and the deployment's secrets.
 const SECRETS = {
   "the planted token": LEAKED_TOKEN,
   "the GitHub App's private key": GITHUB_APP.privateKey,
@@ -127,7 +125,6 @@ async function signInOn(page: Page, path: string, heading: string) {
   await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
 }
 
-// The fixture's symlink out of the definition and its file over the size limit: the dashboard shows neither.
 const REFUSED = new Set(["policies/stray-link.yaml", "policies/large-notes.txt"]);
 
 const fileUrl = (path: string) =>
@@ -150,7 +147,6 @@ test("the Definition endpoints serve every listed file redacted and no secret", 
   const worker = JSON.parse(await body(page, fileUrl("workers/implementer/worker.md"))) as { content: string };
   expect(worker.content).toContain("The deploy key is [REDACTED].");
 
-  // The redaction patterns are the policy's own text: showing them is fine.
   const policy = JSON.parse(await body(page, fileUrl("policies/redaction.yaml"))) as { content: string };
   expect(policy.content).toContain("gh[pousr]_[A-Za-z0-9]{20,}");
   expect(policy.content).toContain("env_values:");
@@ -179,7 +175,6 @@ test("the Definition file endpoint serves only files the definition lists, and n
 });
 
 test("the Definition screen shows every file redacted and no secret", async ({ page }) => {
-  // One full page load per file: on a loaded CI runner the default 30 s test budget runs out first.
   test.setTimeout(120_000);
   await signInOn(page, "/factories/e2e-factory/definition", "Definition");
 

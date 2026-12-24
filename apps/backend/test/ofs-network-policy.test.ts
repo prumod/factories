@@ -30,7 +30,6 @@ test("a Worker without a policy gets only the core allowlist", async () => {
   const root = flatOfs();
   const spec = await workerSandboxSpec(root);
 
-  // communication verification
   expect(spec.networkPolicy).toEqual({
     defaultAction: "deny",
     egress: coreHosts.map((host) => ({ action: "allow", target: host })),
@@ -50,7 +49,6 @@ test("a Worker's allowedHosts replaces the factory's in its sandbox spec", async
   const workerSpec = await workerSandboxSpec(root);
   const inheritedSpec = await workerSandboxSpec(root, "verify");
 
-  // communication verification
   expect(workerSpec.networkPolicy).toEqual({
     defaultAction: "deny",
     egress: [...coreHosts.filter((host) => host !== "api.github.com"), "worker.example"].map((host) => ({
@@ -75,7 +73,6 @@ test("an empty factory networkPolicy and an omitted policy give the same sandbox
     }),
   );
 
-  // communication verification
   expect(empty).toEqual(omitted);
 });
 
@@ -87,7 +84,6 @@ test("an empty Worker networkPolicy clears the factory policy", async () => {
   writeOfsFile(root, "workers/builder/worker.md", "---\nworkerRole: implement\nnetworkPolicy: {}\n---\nBuild.\n");
   const empty = await workerSandboxSpec(root);
 
-  // communication verification
   expect(empty).toEqual(omitted);
 });
 
@@ -97,7 +93,6 @@ test("networkPolicy hosts match case-insensitively", async () => {
   });
   const spec = await workerSandboxSpec(root);
 
-  // communication verification
   expect(spec.networkPolicy).toEqual({
     defaultAction: "deny",
     egress: [...coreHosts.filter((host) => host !== "github.com"), "example.com"].map((target) => ({

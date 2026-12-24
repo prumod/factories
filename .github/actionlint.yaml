@@ -1,4 +1,3 @@
-# The self-hosted runner labels this repository uses (docs/running.md). actionlint rejects any other label.
 self-hosted-runner:
   labels:
     - factory-host

@@ -37,7 +37,6 @@ const reviews = z.array(
 
 export async function reviewDecision(github: GitHubApi, repo: string, current: Pull) {
   const submitted = reviews.parse(await github.paged(`/repos/${repo}/pulls/${current.number}/reviews`, {}, Infinity));
-  // GitHub returns reviews chronologically. Comments do not revoke an earlier decision.
   const latest = new Map(
     submitted
       .filter(
@@ -102,7 +101,6 @@ function confirmation(current: Pull) {
   };
 }
 
-/** Reconcile before touching the branch. GitHub may have deleted it after a successful merge. */
 export async function previousMerge(ctx: StepCtx, run: Run) {
   if (!run.pr?.merge_action || !run.pr.number || run.pr.head_sha !== run.head_sha) return null;
   const repo = ctx.cfg.currentTargetRepo;
@@ -148,7 +146,6 @@ async function prepareRisk(ctx: StepCtx, step: Step) {
   )
     return { merge_pending: "Required checks have not passed" };
   if ((await workspace.mergeBase(head)) !== base) {
-    // Update only the run branch, with a lease. An old verdict cannot authorize the resulting merge commit.
     return ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
       if ((await workspace.checkoutWorkBranch()) !== head || (await workspace.baseSha()) !== base)
         return { merge_pending: "Refs changed before the branch update" };
@@ -210,7 +207,6 @@ async function riskDecision(ctx: StepCtx, run: Run, current: Pull, report: RiskR
 }
 
 export async function mergePull(ctx: StepCtx, step: Step) {
-  // Sandbox work and its own database fences must finish before taking the push lock.
   const risk = await prepareRisk(ctx, step);
   if (risk && !risk.report) return risk;
   return ctx.pushBroker.fenced(step.run_id, fenceOf(step), async () => {
@@ -231,7 +227,6 @@ export async function mergePull(ctx: StepCtx, step: Step) {
     if (current.merged) return confirmation(current);
     if (current.draft || current.state !== "open") return { merge_error: "Pull request is closed or a draft" };
     const head = current.head.sha;
-    // Root delivery always requires a bound verdict, even for an explicitly empty list.
     if (
       run.verdict?.verdict !== "pass" ||
       run.verdict.tamper_check !== "clean" ||
@@ -283,7 +278,6 @@ export async function mergePull(ctx: StepCtx, step: Step) {
     try {
       await gh.json("PUT", path + "/merge", {
         json: { sha: head },
-        // A transport retry cannot reuse an authorization. Reconcile or let a fresh Step decide.
         landed: async () => {
           const observed = await read();
           if (!observed.merged) throw new Error("Merge outcome uncertain. Recheck before retrying");

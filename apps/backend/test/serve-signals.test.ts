@@ -3,7 +3,6 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { stopOnShutdownSignals } from "../src/cli.js";
 
-/** Poll until `done()`; a test's own bound, not a product timeout. */
 async function until(done: () => boolean, what: string, limitMs = 5000): Promise<void> {
   const end = Date.now() + limitMs;
   while (!done()) {
@@ -14,7 +13,6 @@ async function until(done: () => boolean, what: string, limitMs = 5000): Promise
   }
 }
 
-/** The exit code of a process a signal ends: 128 plus the signal's number. */
 const exitCodeOf = (signal: "SIGTERM" | "SIGINT") => 128 + constants.signals[signal];
 
 describe("stopOnShutdownSignals", () => {

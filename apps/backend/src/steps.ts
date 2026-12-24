@@ -1,8 +1,3 @@
-/**
- * Step handlers (orchestrator/steps.py). Each blueprint stage a run is in, and each core phase (GRADE, OPEN_PR), is one
- * step; agent steps run in a fresh sandbox (sandbox-runner.ts) that is destroyed when the step ends. A stage's handler
- * is the one for the kind of result its Worker's role writes (blueprint.ts ResultKind).
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isTerminalState, QUEUED_STATE } from "@factory/api/run-states";
@@ -63,7 +58,6 @@ const log = getLogger("factory.steps");
 
 type Dict = Record<string, any>;
 
-/** Python's str() of a value that may be None. */
 function pythonStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
@@ -71,12 +65,10 @@ function pythonStr(v: unknown): string {
   return String(v);
 }
 
-/** Python's dict.get(k, default): the default only when the key is missing (a None value stays None). */
 function get(d: Dict, k: string, dflt: unknown): any {
   return Object.hasOwn(d, k) ? d[k] : dflt;
 }
 
-/** The foreman's restated deliverable: the latest accepted triage outcome. */
 export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   const steps = await ctx.db.stepsForRun(run.id);
   for (const s of [...steps].reverse()) {
@@ -87,16 +79,11 @@ export async function deliverable(ctx: StepCtx, run: Run): Promise<Dict> {
   return {};
 }
 
-/** The verification command of a deliverable, or null when its verification is a criterion for the reviewer. */
 export function doneCheckCommand(d: Dict): string | null {
   const v = d.verification;
   return v !== null && typeof v === "object" && typeof v.run === "string" ? v.run : null;
 }
 
-/**
- * The ticket the agents read: the source's current ticket, with the operator's comments the run holds, redacted. The run
- * stores this same value. The raw source ticket is not returned: no step reads it except to store it redacted.
- */
 export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
   const t = redactTicket(withOperatorComments(await ctx.intake.get(run.issue_ref), run.ticket), (text) =>
     ctx.redactor.text(text),
@@ -105,12 +92,6 @@ export async function ticket(ctx: StepCtx, run: Run): Promise<Dict> {
   return t;
 }
 
-// ---- handlers: each returns the step outcome (an object) ----
-
-/**
- * What a Stage's prompt is built from: its Worker's prompt, the Blueprint's Stage instructions, outgoing
- * Transitions, Skills and the run's context.
- */
 export function stageContext(
   ctx: StepCtx,
   a: StageAssignment,
@@ -137,10 +118,6 @@ export function stageContext(
   };
 }
 
-/**
- * The prompt of a step's first turn: in a sandbox restored from a wait, the person's reply to what its Worker asked (the
- * Worker continues its session); otherwise the stage's own prompt.
- */
 function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageContext): string {
   const reply = sb.restored ? waitReplyForStage(run.wait_snapshot_id, run.feedback, run.state) : null;
   if (reply === null) return ctx.cfg.emit("stage-prompt", run, { stage });
@@ -152,19 +129,12 @@ function firstPrompt(ctx: StepCtx, run: Run, sb: AgentSandbox, stage: StageConte
   });
 }
 
-/** What a step's agent is told when it died inside a re-attached sandbox and is relaunched with its session continued. */
 function restartPrompt(ctx: StepCtx, run: Run, stage: StageContext): { restartPrompt: string } {
   return { restartPrompt: ctx.cfg.emit("restart-prompt", run, { stage }) };
 }
 
-/**
- * Where a step's sandbox comes from: the one it had when an Orchestrator restart re-attached it; the one the engine restored for it when the person replied (engine.ts resumeWait);
- * else, for a step of the Stage a wait's reply resumes, the wait's snapshot (a retry, or a restore the engine could not
- * make); else a fresh sandbox.
- */
 export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
   const waitReplied = !step.follow_up_id && waitReplyForStage(run.wait_snapshot_id, run.feedback, step.state) !== null;
-  // An Orchestrator restart re-attached the step: its sandbox is the one it had, restored only if a wait's reply restored it.
   if (step.sandbox_id && step.reattaches.length > 0)
     return { reattach: { sandbox: step.sandbox_id, restored: waitReplied } };
   if (step.sandbox_id) return { adopt: step.sandbox_id };
@@ -172,15 +142,10 @@ export function sandboxEntry(run: Run, step: Step): SandboxEntryOptions {
   return {};
 }
 
-/** Serialize a Worker wait request with its snapshot reference for the step outcome record. */
 export function waitStepOutcome(wait: WaitRequest, snapshotId: string): WaitRequest & { snapshot_id: string } {
   return { ...wait, snapshot_id: snapshotId };
 }
 
-/**
- * A stage that only reads: triage, plan and a plain stage. Its sandbox holds the ticket and the repository (the run's head
- * when it has one, else the base branch) and the Worker writes its result from them.
- */
 async function doRead(
   ctx: StepCtx,
   run: Run,
@@ -273,10 +238,6 @@ async function doTransition(ctx: StepCtx, run: Run, step: Step, entry?: SandboxE
 const FOLLOW_UP_REPO = "/workspace/.foreman-repo-before.tar";
 const REPO_ARCHIVE = "tar --sort=name --format=gnu --mtime=@0 -C /workspace";
 
-/**
- * What the repository holds, without git's own bookkeeping: HEAD, the staged and unstaged changes, and the untracked
- * files. Raw `.git` bytes would differ after a plain `git status`, which rewrites the index when files get new inodes.
- */
 const REPO_FINGERPRINT = `(cd /workspace/repo 2>/dev/null && if [ -e .git ]; then
   git rev-parse HEAD 2>/dev/null || echo no-head
   git diff --cached --binary
@@ -374,10 +335,8 @@ export const COMMIT_AND_BUNDLE =
   'if [ "$(git rev-parse HEAD)" = "$STEP_START_SHA" ]; then echo NO_CHANGES; else ' +
   'git bundle create /workspace/.factory/out.bundle "$STEP_START_SHA..HEAD" && echo BUNDLED; fi';
 
-/** Seconds a `--continue` round needs at least: Claude Code's minimum plus the margin `claude()` keeps. */
 const ROUND_MIN_S = 420;
 
-/** The run's attachments. The first IMPLEMENT step takes every due stake that is not suspended or stuck; later steps reuse them. */
 async function runAttachments(ctx: StepCtx, run: Run, step: Step): Promise<Array<StakeAttachment>> {
   await ensureCurrent(ctx, step);
   const redact = (text: string) => ctx.redactor.text(text);
@@ -412,7 +371,6 @@ export interface DoneCheckSummary {
   failing: DoneCheckFailure | null;
 }
 
-/** Explicit outcome of an implement Stage step. */
 export type ImplementOutcome =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
   | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
@@ -445,7 +403,6 @@ export type ImplementOutcome =
 type SandboxImplementResult =
   | { kind: "wait"; wait: WaitRequest; snapshotId: string }
   | { kind: "no_changes"; implement: Dict; doneCheck: DoneCheckSummary | null }
-  /** The Orchestrator that ran the step before an Orchestrator restart already pushed this sandbox's commit as the run's head. */
   | { kind: "pushed"; implement: Dict; doneCheck: DoneCheckSummary | null; head: string }
   | { kind: "bundled"; implement: Dict; bundle: Buffer; doneCheck: DoneCheckSummary | null };
 
@@ -460,7 +417,6 @@ function doneCheckField(doneCheck: DoneCheckSummary | null): Dict {
   };
 }
 
-/** The verification command of a goal-rounds step whose push happened before an Orchestrator restart: it runs once, at the pushed head. */
 async function pushedDoneCheck(sb: AgentSandbox, command: string): Promise<DoneCheckSummary> {
   const checkResult = await sb.doneCheck(command);
   return {
@@ -470,7 +426,6 @@ async function pushedDoneCheck(sb: AgentSandbox, command: string): Promise<DoneC
   };
 }
 
-/** Serialize an ImplementOutcome into the step outcome JSON stored in Postgres and consumed by Engine.onImplement. */
 export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
   switch (outcome.kind) {
     case "wait":
@@ -506,12 +461,6 @@ export function serializeImplementOutcome(outcome: ImplementOutcome): Dict {
   }
 }
 
-/**
- * The head an earlier Orchestrator already pushed for this re-attached step, or null. The step's commit and bundle were made
- * and the run's recorded head is that commit: the sandbox holds the bundle, a clean tree, and a HEAD equal to a fresh read of
- * the run's head. Without the bundle, a HEAD that equals the run's head is the head the step started from, and the agent
- * changed nothing. It is the commit-and-bundle's `start` that the branch has moved past, so only this check tells the two apart.
- */
 async function alreadyPushed(ctx: StepCtx, run: Run, sb: AgentSandbox): Promise<string | null> {
   const read = await sb.sh(
     'cd /workspace/repo && test -f /workspace/.factory/out.bundle && status=$(git status --porcelain) && test -z "$status" && git rev-parse HEAD',
@@ -533,7 +482,6 @@ export async function runImplement(
   const ws = ctx.pushBroker.workspace(run);
   const start = await ctx.pushBroker.fenced(run.id, fenceOf(step), () => ws.checkoutWorkBranch());
   const d = await deliverable(ctx, run);
-  // The verification command is a goal loop only in a stage that asks for goal-rounds.
   const check = stageOf(ctx.cfg.blueprint!, step.state).goalRounds ? doneCheckCommand(d) : null;
   const inputs: Dict = {
     "ticket.json": await ticket(ctx, run),
@@ -552,21 +500,17 @@ export async function runImplement(
       if (turn.kind === "wait") return turn;
 
       let implement = turn.result;
-      // A re-attached step whose push already happened ends here: no goal round runs beside the pushed head.
       const pushedHead = sb.reattached ? await alreadyPushed(ctx, run, sb) : null;
       if (pushedHead !== null) {
         log.info(
           `step ${step.id}: its commit ${pushedHead} was pushed before the Orchestrator restart; recorded as bundled`,
         );
-        // A goal-rounds step's verification command still runs once at the pushed head, with no agent turn: a failing check
-        // fails the step as it does when no Orchestrator restart happened.
         const pushedCheck = check === null ? null : await pushedDoneCheck(sb, check);
         return { kind: "pushed", implement, doneCheck: pushedCheck, head: pushedHead };
       }
 
       let doneCheck: DoneCheckSummary | null = null;
       if (check !== null) {
-        // The goal loop: continue the session while the verification command fails, up to max_goal_rounds sessions.
         const of = ctx.cfg.limit("max_goal_rounds");
         const rounds: Array<DoneCheckRound> = [];
         let failing: DoneCheckFailure | null = null;
@@ -616,9 +560,7 @@ export async function runImplement(
   else {
     const { bundle } = sandboxResult;
     try {
-      // The apply, the push, and the run's head update with its pushed event happen under the push lock, fenced to this step.
       head = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
-        // Shutdown waits for this step to record its end after the push (PushBroker.awaitingEnd).
         ctx.pushBroker.awaitingEnd(step.id);
         const sha = await ws.applyBundle(bundle, start);
         const baseSha = run.base_sha ?? (run.branch ? await ws.mergeBase(sha) : start);
@@ -674,15 +616,10 @@ export async function doImplement(ctx: StepCtx, run: Run, step: Step, entry?: Sa
   return serializeImplementOutcome(await runImplement(ctx, run, step, entry));
 }
 
-/** The exit code of the factory test command, kept beside its output (see DONE_CHECK_EXIT). */
 const TEST_COMMAND_EXIT = "/workspace/.factory/evidence/test-command-exit.txt";
 
 const MEDIA = [".png", ".jpg", ".jpeg", ".webm", ".mp4"];
 
-/**
- * Runs the factory test command in /workspace/repo: its output goes to the evidence folder, its exit code to TEST_COMMAND_EXIT.
- * The exit-code file is removed first, so a run that never finishes leaves no code behind for a later read to take as its own.
- */
 async function runTestCommand(sb: AgentSandbox, command: string): Promise<number> {
   const r = await sb.sh(
     `rm -f ${TEST_COMMAND_EXIT}; cd /workspace/repo && (${command}) > /workspace/.factory/evidence/test-command-output.txt 2>&1; ` +
@@ -700,7 +637,6 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   const base = await ws.mergeBase(head);
   const nameStatus = await ws.nameStatus(base, head);
   const found = tamper.findings(nameStatus, await ws.diff(base, head));
-  // A commit that landed outside the implement push (an external commit) is checked here, so no head is delivered unchecked.
   const protectedHits = await ws.protectedViolations(head);
   const context = {
     base_sha: base,
@@ -730,8 +666,6 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
           "verify-context.json": context,
         });
       }
-      // A re-attached step whose agent already began ran these checks before it: their exit codes are read, not run again
-      // beside the agent, which may still work and read their output. A code that is missing is settled after the agent's turn.
       const began = sb.agentBegan();
       if (ctx.cfg.testCommand) {
         testExit = began ? await sb.recordedExit(TEST_COMMAND_EXIT) : await runTestCommand(sb, ctx.cfg.testCommand);
@@ -742,7 +676,6 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
       const stage = stageContext(ctx, sb.assignment);
       const turn = await sb.claude(firstPrompt(ctx, run, sb, stage), restartPrompt(ctx, run, stage));
       if (turn.kind === "wait") return turn;
-      // A check whose code was missing runs now, after the agent's turn has ended: the verdict never drops a check.
       if (ctx.cfg.testCommand && testExit === null) testExit = await runTestCommand(sb, ctx.cfg.testCommand);
       if (check !== null && checkExit === null) checkExit = (await sb.doneCheck(check)).exitCode;
       const gate = await sb.completionGate(turn.result);
@@ -796,7 +729,6 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   if (outcome.kind === "wait") return waitStepOutcome(outcome.wait, outcome.snapshotId);
   const verdict = outcome.result;
   await ctx.db.updateStep(step.id, { evidence: stored });
-  // The factory's facts override the agent where they disagree.
   let reasons: Array<string> = [...(verdict.tamper_reasons || [])];
   if (found.length > 0) {
     verdict.tamper_check = "suspicious";
@@ -866,18 +798,10 @@ export async function doVerify(ctx: StepCtx, run: Run, step: Step, entry?: Sandb
   return verdict;
 }
 
-/**
- * The redacted transcript of the coder's work on the run's head: the coder Steps of the attempt that produced it. A Gate or
- * a Question ends a Step and the reply resumes the Stage in a new Step, so the attempt is the final succeeded coder Step and
- * the Steps before it that asked and were answered: in the same Stage, which the run resumed from its wait by a reply and
- * not by a Rewind, Rerun or Continue. The run's state history says how each wait ended. Any other earlier Step belongs to an
- * earlier attempt.
- */
 async function implementTranscript(run: Run, steps: Array<Step>, states: Array<RunState>): Promise<string> {
   const coders = steps
     .filter((step) => step.role === "coder" && step.status === "succeeded")
     .sort((first, second) => first.state_seq - second.state_seq || first.try - second.try);
-  // The history ends at the run's current state_seq.
   const stateAt = (seq: number): RunState | undefined => states[states.length - 1 - (run.state_seq - seq)];
   const answeredBy = (asking: Step, resumed: Step): boolean =>
     asking.state === resumed.state &&
@@ -899,13 +823,11 @@ async function implementTranscript(run: Run, steps: Array<Step>, states: Array<R
   return readSessionTranscript(attempt);
 }
 
-/** What the factory saw when it ran a stake's command check. */
 interface StakeCommand {
   exit_code: number;
   output: string;
 }
 
-/** Check the grader's result against the run's unaided attachments: exactly one result each. */
 function gradesFor(
   result: Dict,
   unaided: Array<StakeAttachment>,
@@ -924,7 +846,6 @@ function gradesFor(
         throw new StepFailure(`grade: ${g.stake}: a criterion violation needs cited lines`);
       return g;
     }
-    // The factory's exit code decides a command check, in both directions.
     if (command.exit_code === 0) {
       if (g.grade === "again")
         throw new StepFailure(`grade: ${g.stake}: the command check passed, so its grade cannot be again`);
@@ -941,7 +862,6 @@ function gradesFor(
   });
 }
 
-/** GRADE: grade the run's unaided attachments against its change. The grades go on the attachments. */
 export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict> {
   const unaided = (await ctx.db.attachmentsForRun(run.id)).filter((a) => a.kind === "unaided");
   if (unaided.length === 0) throw new StepFailure("GRADE: the run has no unaided attachment");
@@ -991,7 +911,6 @@ export async function doGrade(ctx: StepCtx, run: Run, step: Step): Promise<Dict>
   return { commit_sha: head, grades };
 }
 
-/** The PR description: plan, verdict, checks, evidence links and the test output tail; redacted. */
 export function prBody(
   ctx: StepCtx,
   run: Run,
@@ -1042,17 +961,13 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
   const repo = ctx.cfg.currentTargetRepo;
   const owner = repo.split("/")[0]!;
   const title = ctx.redactor.text(`${run.ticket.title} (factory #${run.ticket.number})`);
-  // The evidence push and the PR write happen under the push lock, fenced to this step.
   const { pr, existing } = await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
-    // Shutdown waits for this step to record its end after the push (PushBroker.awaitingEnd).
     ctx.pushBroker.awaitingEnd(step.id);
     const evidenceBranch = await ws.pushEvidence(evidence);
     const body = prBody(ctx, run, evidenceBranch, [...evidence.keys()].sort(codepointCompare), lapses);
     const onBranch: Array<Dict> = await ctx.gh.json("GET", `/repos/${repo}/pulls`, {
       params: { head: `${owner}:${ws.branch}`, state: "all" },
     });
-    // A PR closed without merging is over: its head may have been force-pushed, which GitHub will not reopen, so the
-    // change gets a new PR. An open PR (a retry or a restart) or a merged one (the change already landed) is reused.
     const existing = onBranch.find((p) => p.state === "open") ?? onBranch.find((p) => p.merged_at);
     let pr: Dict;
     if (existing) {
@@ -1064,15 +979,11 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     }
     return { pr, existing };
   });
-  // The PR carries the routing label(s) that started the run: the issue's labels that are in
-  // the automation's `labels` filter (adding a label the PR already has is a no-op).
   const filterLabels = ctx.cfg.routingLabels(run.automation);
   const routing = ((run.ticket.labels ?? []) as Array<string>).filter((x) => filterLabels.includes(x));
   if (routing.length > 0)
     await ctx.gh.json("POST", `/repos/${repo}/issues/${pr.number}/labels`, { json: { labels: routing } });
   if (!existing) {
-    // GitHub timestamps have one-second resolution; post the link comment in a later second
-    // than the PR so the issue's history orders them correctly.
     await clock(ctx.clock).sleep(1500);
   }
   const info = {
@@ -1086,7 +997,6 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     done: false,
   };
   await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
-  // The push and the PR are recorded: shutdown stops waiting for this step now, not after the checks, which can take minutes.
   ctx.pushBroker.endRecorded(step.id);
   try {
     await ctx.intake.comment(
@@ -1095,7 +1005,6 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
       ctx.redactor.text(ctx.cfg.emit("pr-opened", { ...run, pr: info }, {})),
     );
   } catch (error) {
-    // The PR exists: a link the Code host refuses for good must not fail the step and escalate the run.
     if (!(error instanceof CommentRejectedError)) throw error;
     const reason = ctx.redactor.text(error.message);
     log.warning(`run ${run.id}: the pull request comment was refused for good: ${reason}`);
@@ -1140,10 +1049,6 @@ async function finishMerge(ctx: StepCtx, run: Run, step: Step, ci: string): Prom
   return { ci, ...result };
 }
 
-/**
- * The run's change reached its PR: move the schedule of each stake it carried, once per run. An enforced attachment
- * passes its learning or relearning step as Good; an unaided attachment moves its stake by its grade.
- */
 async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void> {
   const settings = ctx.cfg.scheduler;
   const at = new Date(clock(ctx.clock).now());
@@ -1154,13 +1059,8 @@ async function scheduleStakes(ctx: StepCtx, run: Run, step: Step): Promise<void>
   if (!moved) throw new Superseded(`run ${run.id} left OPEN_PR`);
 }
 
-/** The last lines of each failed job's log that a fix attempt gets. */
 const CI_LOG_TAIL_LINES = 200;
 
-/**
- * One failed workflow run, with the redacted tail of each failed job's log. The core holds the GitHub App token and the
- * coder's sandbox holds none, so a fix attempt can only see what failed if the log comes through here.
- */
 async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<Dict> {
   const base = { name: run.name, conclusion: run.conclusion, url: run.html_url };
   const jobs: Array<Dict> = [];
@@ -1177,7 +1077,6 @@ async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<D
   } catch (error) {
     return { ...base, log: logUnavailable(ctx, `the jobs of ${run.name}`, error) };
   }
-  // Every concluded job that does not pass, as waitForChecks counts runs: a timed-out or cancelled job has a log too.
   const failed = jobs.filter((j) => j.conclusion && !["success", "neutral", "skipped"].includes(j.conclusion));
   if (failed.length === 0) return base;
   const logs = await Promise.all(
@@ -1197,7 +1096,6 @@ async function failedRunDetail(ctx: StepCtx, repo: string, run: Dict): Promise<D
   return { ...base, log: logs.join("\n") };
 }
 
-/** The stand-in for a log GitHub would not give, with the reason redacted. The fix attempt still runs and sees that the log is missing. */
 function logUnavailable(ctx: StepCtx, what: string, error: unknown): string {
   const reason = error instanceof Error ? error.message : String(error);
   return `(${what} unavailable: ${cut(ctx.redactor.text(reason), 300)})`;
@@ -1209,7 +1107,6 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
   const deadline = c.now() + Math.max(300, ctx.cfg.timeoutS("OPEN_PR") - 300) * 1000;
   const firstSeen = c.now() + 180_000;
   while (c.now() < deadline) {
-    // GitHub Actions workflow runs, not check runs: fine-grained tokens can read them (Actions: Read).
     const runs: Array<Dict> = (
       await ctx.gh.json("GET", `/repos/${repo}/actions/runs`, { params: { head_sha: sha, per_page: 100 } })
     ).workflow_runs;
@@ -1226,7 +1123,6 @@ export async function waitForChecks(ctx: StepCtx, sha: string): Promise<[string,
 
 export type Handler = (ctx: StepCtx, run: Run, step: Step, entry?: SandboxEntryOptions) => Promise<Dict>;
 
-/** The handler of each kind of result a stage writes. */
 export const STAGE_HANDLERS: Readonly<Record<string, Handler>> = {
   triage: doTriage,
   plan: doPlan,
@@ -1235,13 +1131,11 @@ export const STAGE_HANDLERS: Readonly<Record<string, Handler>> = {
   stage: doStage,
 };
 
-/** The handler of each core phase, by its state. A stage ID is lower case, so none can name a phase. */
 export const PHASE_HANDLERS: Readonly<Record<string, Handler>> = {
   GRADE: doGrade,
   OPEN_PR: doOpenPr,
 };
 
-/** The handler of the step's state: a core phase's own, else the one for the kind of its stage. */
 function handlerOf(ctx: StepCtx, state: string): Handler {
   const handler = Object.hasOwn(PHASE_HANDLERS, state)
     ? PHASE_HANDLERS[state]!
@@ -1250,17 +1144,12 @@ function handlerOf(ctx: StepCtx, state: string): Handler {
   return handler;
 }
 
-/**
- * Record how a claimed step ended. The write holds only while the step is still running: a step that Stop, Cancel,
- * Rewind, Rerun or the sweep already interrupted keeps that ending, and this worker's outcome is dropped.
- */
 async function endStep(ctx: StepCtx, stepId: string, end: StepEnd): Promise<boolean> {
   if (await ctx.db.completeStep(stepId, end)) return true;
   log.info(`step ${stepId} is no longer running; its ${end.status} outcome is not recorded`);
   return false;
 }
 
-/** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the step. */
 async function discardSnapshot(ctx: StepCtx, snapshot: string): Promise<void> {
   try {
     await ctx.sandboxes.deleteSnapshot(snapshot);
@@ -1269,7 +1158,6 @@ async function discardSnapshot(ctx: StepCtx, snapshot: string): Promise<void> {
   }
 }
 
-/** Run one claimed step to completion and record its outcome. Never throws. */
 export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
   const step = (await ctx.db.getStep(stepId))!;
   const run = (await ctx.db.getRun(step.run_id))!;
@@ -1278,7 +1166,6 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
     await using sessionSnapshot = new SessionSnapshot(ctx.sandboxes);
     const transition = isTransitionRole(step.role);
     const handler = step.follow_up_id ? doFollowUp : transition ? doTransition : handlerOf(ctx, step.state);
-    // The run may have moved on since the step was claimed: a step that no longer counts does no work.
     await ensureCurrent(ctx, step);
     let outcome = await handler(ctx, run, step, {
       ...sandboxEntry(run, step),
@@ -1289,7 +1176,7 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       if (reply?.gates) outcome = { ...outcome, gates: reply.gates };
       outcome = await recordChildRun(ctx, run, step, outcome);
     }
-    outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict; // agent text is stored redacted
+    outcome = redactJson(outcome, (text) => ctx.redactor.text(text)) as Dict;
     const snapshot = sessionSnapshot.id;
     if (
       await endStep(ctx, stepId, {
@@ -1332,7 +1219,6 @@ export async function execute(ctx: StepCtx, stepId: string): Promise<void> {
       log.exception(`step ${stepId}: could not record its failure`, error);
     }
   } finally {
-    // The end is recorded, or was dropped: shutdown no longer waits for a push's step (PushBroker.awaitingEnd).
     ctx.pushBroker.endRecorded(stepId);
   }
 }

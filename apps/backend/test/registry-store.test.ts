@@ -1,4 +1,3 @@
-/** The registry's tables: one contract, run against the in-memory store and real Postgres. */
 import { describe, expect, test } from "vitest";
 
 import type { RegistryStore } from "../src/db.js";

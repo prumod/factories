@@ -5,9 +5,7 @@ import { issueUrl, prUrl, REPO, Seed } from "../../backend/dist/test/e2e/seed.js
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
-// Times on screen are the viewer's: pin the viewer's zone and locale so the expected text is known.
 test.use({ timezoneId: "UTC", locale: "en-US" });
 
 test.use({ baseURL: workerBaseUrl() });
@@ -21,7 +19,6 @@ const HOUR = 60 * MIN;
 const ago = (ms: number) => new Date(Date.now() - ms);
 const after = (from: Date, ms: number) => new Date(from.getTime() + ms);
 
-/** Open the Runs list, signing in on the way, and click the run's title. */
 async function openFromRunsList(page: Page, title: string, id: string) {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
@@ -58,7 +55,6 @@ test("opening a run from the Runs list shows its header with state, timing and l
   await expect(header).toContainText("ESCALATED");
   await expect(header.locator("time")).toHaveAttribute("datetime", start.toISOString());
   await expect(header.locator("time")).toHaveText("Mar 4, 09:07");
-  // Ended when it escalated: the duration no longer grows.
   await expect(header).toContainText("47m 30s");
   await expect(header).toContainText("2 fix attempts");
   await expect(header).toContainText("tests still fail (after 2 fix attempts)");
@@ -68,7 +64,6 @@ test("opening a run from the Runs list shows its header with state, timing and l
     `https://github.com/${REPO}/tree/factory/101-health-check`,
   );
   await expect(header.getByRole("link", { name: "PR #140" })).toHaveAttribute("href", prUrl(140));
-  // A run with a branch can be followed by a new run in that branch.
   await expect(header.getByRole("button", { name: "New run on this branch" })).toBeEnabled();
 });
 
@@ -140,7 +135,6 @@ test("an unknown run says so", async ({ page }) => {
 });
 
 const phases = (page: Page) => page.getByRole("list", { name: "Phases" }).getByRole("listitem");
-// Stay bars only: a phase's Rewind and Rerun buttons sit in the same list but are not bars.
 const bars = (page: Page) => page.getByRole("list", { name: "Phases" }).locator("[data-start]");
 
 test("a run's phases show in pipeline order, each bar starting where the previous ended, labelled with its duration", async ({
@@ -157,7 +151,6 @@ test("a run's phases show in pipeline order, each bar starting where the previou
 
   await openFromRunsList(page, "Rework the cache", id);
 
-  // Queued is the time between the issue's arrival (RECEIVED) and triage.
   await expect(phases(page)).toHaveText([
     /^Queued/,
     /^Triage/,
@@ -171,7 +164,6 @@ test("a run's phases show in pipeline order, each bar starting where the previou
   await expect(phases(page).nth(3)).toContainText("30m 0s");
   await expect(phases(page).nth(4)).toContainText(/1h 2\dm/);
 
-  // Each bar spans its stay: from the run_states row that entered it to the next one.
   await expect(bars(page)).toHaveCount(5);
   const starts = [start, ...moves.map((m) => m.at)];
   for (const [i, at] of starts.entries()) {
@@ -181,7 +173,6 @@ test("a run's phases show in pipeline order, each bar starting where the previou
   }
   await expect(bars(page).nth(4)).not.toHaveAttribute("data-end");
 
-  // On screen, each bar starts where the previous one ended.
   const boxes = await Promise.all([0, 1, 2, 3, 4].map(async (i) => (await bars(page).nth(i).boundingBox())!));
   for (let i = 1; i < boxes.length; i++) {
     expect(boxes[i]!.x, `bar ${i} starts where bar ${i - 1} ends`).toBeCloseTo(
@@ -190,7 +181,6 @@ test("a run's phases show in pipeline order, each bar starting where the previou
     );
     expect(boxes[i]!.x).toBeGreaterThan(boxes[i - 1]!.x);
   }
-  // The longest stay is the widest bar: lengths follow durations.
   expect(boxes[3]!.width).toBeGreaterThan(boxes[2]!.width * 3);
 });
 
@@ -209,7 +199,6 @@ test("a phase still going grows up to now", async ({ page }) => {
   await expect(label).toContainText(/5m \d+s/);
   const text = await label.textContent();
   await expect(label).not.toHaveText(text!, { timeout: 5000 });
-  // The axis ends at now, and the running bar reaches it.
   const lane = (await page.getByRole("list", { name: "Phases" }).getByTestId("lane").nth(1).boundingBox())!;
   const bar = (await triage.boundingBox())!;
   expect(bar.x + bar.width).toBeCloseTo(lane.x + lane.width, 0);
@@ -267,13 +256,11 @@ test("waits on a human are drawn as waits, unlike agent work", async ({ page }) 
       .getByRole("listitem", { name: phase, exact: true })
       .locator("[data-start]")
       .first();
-  // Background: a hatched fill for waits, a plain one for work (bar colours differ per phase, so compare the pattern).
   const fill = (phase: string) => bar(phase).evaluate((el) => getComputedStyle(el).backgroundImage);
   const waits = ["Awaiting Gate reply", "Awaiting answer"];
   const work = ["Triage", "Plan", "Implement"];
   for (const phase of waits) await expect(bar(phase)).toHaveAccessibleName(/waiting on a human/);
   for (const phase of work) await expect(bar(phase)).not.toHaveAccessibleName(/waiting/);
-  // Waits share one fill that no work bar has.
   const waitFills = new Set(await Promise.all(waits.map(fill)));
   const workFills = new Set(await Promise.all(work.map(fill)));
   expect(waitFills.size).toBe(1);
@@ -304,10 +291,8 @@ test("an escalated run ends its timeline with a marker carrying the reason", asy
   const end = timeline.getByRole("group", { name: "End" });
   await expect(end).toContainText("Escalated");
   await expect(end).toContainText(reason);
-  // A terminal state is an end, not a phase.
   await expect(phases(page)).toHaveText([/^Queued/, /^Triage/, /^Plan/, /^Implement/, /^Verify/]);
 
-  // The marker stands where the last bar ends: the moment the run escalated.
   const marker = end.getByRole("img", { name: "Escalated" });
   await expect(marker).toHaveAttribute("data-at", escalatedAt.toISOString());
   const last = (await bars(page).last().boundingBox())!;
@@ -357,7 +342,6 @@ test("hovering a bar shows its phase, duration, reason and attempt", async ({ pa
   await expect(tip).toContainText("fix attempt 1: the upload test fails");
   await expect(tip).toContainText("Attempt 2");
 
-  // Another bar shows its own: VERIFY records no attempt.
   await page
     .getByRole("list", { name: "Phases" })
     .getByRole("listitem", { name: "Verify" })
@@ -388,7 +372,6 @@ test("a bar reached with the keyboard shows its tooltip, and Escape hides it", a
     .getByRole("list", { name: "Phases" })
     .getByRole("listitem", { name: "Triage" })
     .locator("[data-start]");
-  // From the Queued bar, Tab passes Triage's Rewind and Rerun buttons, which sit before its bar, then reaches the bar.
   await bars(page).first().focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Rewind to Triage" })).toBeFocused();
@@ -400,7 +383,6 @@ test("a bar reached with the keyboard shows its tooltip, and Escape hides it", a
   await expect(tip).toContainText("Triage");
   await expect(tip).toContainText("3m 0s");
   await expect(tip).toContainText("labelled issue");
-  // The tooltip describes the bar it belongs to.
   await expect(triage).toHaveAccessibleDescription(/labelled issue/);
 
   await page.keyboard.press("Escape");
@@ -429,7 +411,6 @@ test("on a narrow screen the timeline scrolls sideways on its own, not the page"
   expect((await marker.boundingBox())!.x).toBeGreaterThan(420);
   await marker.scrollIntoViewIfNeeded();
   expect((await marker.boundingBox())!.x).toBeLessThan(420);
-  // Only the timeline moved: the rest of the page stays where it was.
   expect((await heading.boundingBox())!.x).toBe(headingX);
 });
 
@@ -446,7 +427,6 @@ test("the time axis has readable ticks at round offsets from the start", async (
   });
   await openFromRunsList(page, "Cache the avatars", id);
 
-  // A 90-minute run: a tick every quarter hour, from the start to the end.
   const ticks = page.getByRole("group", { name: "Time axis" }).getByRole("listitem");
   await expect(ticks).toHaveText(["0", "15m", "30m", "45m", "1h", "1h 15m", "1h 30m"]);
   const xs = await Promise.all((await ticks.all()).map(async (t) => (await t.boundingBox())!.x));
@@ -454,7 +434,6 @@ test("the time axis has readable ticks at round offsets from the start", async (
 });
 
 test("a secret in a recorded reason never reaches the browser", async ({ page }) => {
-  // Shaped like a GitHub token: the definition's redaction policy matches it (its policies/redaction.yaml).
   const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
   const start = ago(1 * HOUR);
   const id = await seed.add({
@@ -490,7 +469,6 @@ test("phases follow the order the run first entered them, a wait among them", as
     history: [
       { state: "triage", at: after(start, 1 * MIN) },
       { state: "plan", at: after(start, 3 * MIN) },
-      // The planner asked a question: the blueprint fixes no order, so AWAIT_ANSWER stands where the run first entered it, after PLAN.
       { state: "AWAIT_ANSWER", at: after(start, 9 * MIN), reason: "which tabs stay?" },
       { state: "plan", at: after(start, 30 * MIN), reason: "the author answered" },
       { state: "implement", at: after(start, 40 * MIN), attempt: 1 },
@@ -531,20 +509,16 @@ test("each duration label sits on its bar: inside when it fits, right beside it 
     const label = bar.getByText(text, { exact: true });
     const b = (await bar.boundingBox())!;
     const l = (await label.boundingBox())!;
-    // Level with its bar.
     expect(l.y + l.height / 2, text).toBeGreaterThan(b.y);
     expect(l.y + l.height / 2, text).toBeLessThan(b.y + b.height);
     if (l.x >= b.x && l.x + l.width <= b.x + b.width) {
       inside.push(text);
       continue;
     }
-    // Beside: starts right where the bar ends, because the bar is too narrow to hold it.
     expect(l.x - (b.x + b.width), `${text} sits right after its bar`).toBeGreaterThanOrEqual(0);
     expect(l.x - (b.x + b.width), `${text} sits right after its bar`).toBeLessThan(10);
     expect(b.width, `${text} would not fit in its bar`).toBeLessThan(l.width + 16);
   }
-  // With the bundled Inter font at this width, the 13m bar and longer hold their labels;
-  // 2m, 4m, 5m and 12m sit beside their bars.
   expect(inside).toEqual(["28m 0s", "13m 0s", "32m 0s", "38m 0s", "26m 0s", "43m 0s"]);
 });
 
@@ -640,7 +614,6 @@ test("Continue resumes an ESCALATED run, and terminal runs disable both Stop and
 });
 
 test("Continue is disabled on ESCALATED and STOPPED runs when resumeState is null", async ({ page }) => {
-  // state verification
   const start = ago(25 * MIN);
   const escalatedNoTarget = await seed.add({
     number: 215,
@@ -686,7 +659,6 @@ test("clicking Stop after a concurrent state move surfaces inline conflict feedb
   const header = summary(page);
   await expect(header).toContainText("triage");
 
-  // Simulate a concurrent scheduler tick advancing the run before the click.
   await seed.move(id, "plan", "triage accepted");
   await header.getByRole("button", { name: "Stop", exact: true }).click();
 
@@ -770,7 +742,6 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
   await expect(summary(page)).toContainText("Restart active run");
   expect(await seed.issueComments(221)).toEqual([]);
 
-  // The original active run is now CANCELLED with Cancel disabled and Restart enabled.
   await page.goto(`/runs/${activeId}`);
   await expect(summary(page).locator('[data-state-class="cancelled"]')).toBeVisible();
   await expect(summary(page).getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
@@ -782,7 +753,6 @@ test("Restart navigates to a new TRIAGE run from an active or terminal run, and 
     await expect(summary(page).getByRole("button", { name: "Restart", exact: true })).toBeEnabled();
   }
 
-  // Restarting a DONE run also navigates to a fresh TRIAGE run.
   await summary(page).getByRole("button", { name: "Restart", exact: true }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/runs/") && !url.pathname.endsWith(`/${doneId}`));
   await expect(summary(page)).toContainText("triage");

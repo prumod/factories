@@ -1,7 +1,3 @@
-/**
- * Stakes: stakes/<name>.md in a definition. The file name without extension is the stake's identity,
- * the front matter holds `check` and `suspended`, and the body is the rule text.
- */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -21,10 +17,8 @@ Read grade-context.json, change.diff and implement-transcript.jsonl in /workspac
 Write one grade per attachment. Use the command's recorded exit code for command checks and cite the evidence for criterion violations.
 Leave the code untouched and write only the grading result.`;
 
-/** A stake's check, in the same two forms as a deliverable's verification: a command or a criterion. */
 export type StakeCheck = string | { run: string };
 
-/** Redact secrets from a stake's check (criterion text or command string). */
 export function redactStakeCheck(check: StakeCheck, redact: (text: string) => string): StakeCheck {
   return typeof check === "string" ? redact(check) : { run: redact(check.run) };
 }
@@ -33,11 +27,9 @@ export interface Stake {
   name: string;
   check: StakeCheck;
   suspended: boolean;
-  /** The body of the file: the rule as the agent reads it. */
   rule: string;
 }
 
-/** Content hash of a stake's rule text and check (ignoring `suspended` and YAML formatting). */
 export function stakeContentHash(stake: Pick<Stake, "rule" | "check">): string {
   const check = typeof stake.check === "string" ? ["criterion", stake.check] : ["run", stake.check.run];
   return createHash("sha256")
@@ -45,15 +37,12 @@ export function stakeContentHash(stake: Pick<Stake, "rule" | "check">): string {
     .digest("hex");
 }
 
-/** A stake's display/lifecycle state, derived from its file, stored schedule, and scheduler settings. */
 export type StakeState = Phase | "suspended" | "stuck" | "ready_to_throw_out";
 
-/** The stored schedule fields needed to derive a stake's state and summary. */
 export interface StoredStakeSchedule extends Schedule {
   content_hash: string | null;
 }
 
-/** A stake's derived state together with its effective schedule fields (for the dashboard and operators). */
 export interface StakeSummary {
   name: string;
   rule: string;
@@ -65,11 +54,9 @@ export interface StakeSummary {
   gap_days: number;
   ease_percent: number;
   lapses: number;
-  /** Next due time, or null when the stake is stuck (waits until edited) or has not been scheduled yet (attaches on the next run). */
   due_at: Date | null;
 }
 
-/** True when a stored schedule row reached the stuck threshold and the stake's rule or check has since changed, so it restarts at learning. */
 export function isStuckReset(
   stake: Pick<Stake, "rule" | "check">,
   stored: Pick<StoredStakeSchedule, "lapses" | "content_hash">,
@@ -82,10 +69,6 @@ export function isStuckReset(
   );
 }
 
-/**
- * Derive a stake's lifecycle state from its file, its stored schedule (null before its first run),
- * and the factory's scheduler settings.
- */
 export function deriveStakeState(
   stake: Pick<Stake, "suspended" | "rule" | "check">,
   stored: StoredStakeSchedule | null,
@@ -98,7 +81,6 @@ export function deriveStakeState(
   return stored.phase;
 }
 
-/** Combine an active stake definition with its stored schedule (if any) into its derived state and effective schedule summary. */
 export function stakeSummary(
   stake: Stake,
   stored: StoredStakeSchedule | null,
@@ -121,7 +103,6 @@ export function stakeSummary(
   };
 }
 
-/** Build summaries for every active stake in a definition, ordered by stake name. */
 export function summarizeStakes(
   stakes: ReadonlyMap<string, Stake>,
   schedules: ReadonlyArray<StoredStakeSchedule & { stake: string }>,
@@ -176,15 +157,11 @@ function describeSchemaError(e: ErrorObject): string {
 
 export interface ReadStakesResult {
   stakes: Map<string, Stake>;
-  /** Relative paths (`stakes/<file>`) of files whose front matter was schema-checked. */
   checked: Array<string>;
-  /** Relative paths (`stakes/<file>`) of files whose front matter passed schema validation. */
   ok: Array<string>;
-  /** Errors formatted as `stakes/<file>: <message>`. */
   errors: Array<string>;
 }
 
-/** Walk and validate every file under stakes/ in a definition directory. Shared by config loading and validate.ts. */
 export function readStakes(definitionDir: string, coreDir: string = findCoreDir()): ReadStakesResult {
   const dir = join(definitionDir, STAKES_DIR);
   const stakes = new Map<string, Stake>();
@@ -233,7 +210,6 @@ export function readStakes(definitionDir: string, coreDir: string = findCoreDir(
   return { stakes, checked, ok, errors };
 }
 
-/** Load every stakes/<name>.md under a definition directory; throws one error that names each bad file. */
 export function loadStakes(definitionDir: string, coreDir: string = findCoreDir()): Map<string, Stake> {
   const { stakes, errors } = readStakes(definitionDir, coreDir);
   if (errors.length > 0) throw new Error(`stakes: ${errors.join("; ")}`);

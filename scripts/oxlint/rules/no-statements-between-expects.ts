@@ -2,7 +2,6 @@ import { defineRule } from "@oxlint/plugins";
 
 import type { ESTree } from "@oxlint/plugins";
 
-/** The identifier at the root of a call chain: `expect` in `expect(x).toBe(1)`, `expect.poll(f).toBe(1)` and `await expect(x).resolves.toBe(1)`. */
 function rootOfCallChain(expression: ESTree.Expression): ESTree.Expression {
   let current = expression;
   for (;;) {
@@ -24,7 +23,6 @@ function isExpectStatement(statement: ESTree.Statement | ESTree.Directive | ESTr
   return root.type === "Identifier" && root.name === "expect";
 }
 
-/** Keep a test's assertions together: setup runs before the first `expect`, so each assertion reads against the same state. */
 export const noStatementsBetweenExpectsRule = defineRule({
   meta: {
     type: "suggestion",

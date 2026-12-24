@@ -1,5 +1,3 @@
-# Patterns redacted from every stored transcript, log and evidence text file.
-# Exact values of these environment variables are always redacted too.
 kind: redaction
 env_values:
   - CLAUDE_CODE_OAUTH_TOKEN

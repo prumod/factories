@@ -24,7 +24,6 @@ export interface OfsDefinition {
   workers: Map<string, OfsMarkdown>;
   runners: Map<string, Dict>;
   scorers: Map<string, OfsMarkdown>;
-  /** Files of features that load but do not run yet, by feature. */
   notRunningYet: NotRunningYet;
   automations: Map<string, Automation>;
   blueprint: Blueprint;
@@ -258,7 +257,6 @@ export function ofsWorkerSettings(defaults: Dict, defaultRunner: string, worker:
 }
 
 const supportedHarnesses = new Set(["claude-code", "agy"]);
-/** The empty string clears an inherited level (the schema allows it on an override). */
 const supportedReasoningLevels = new Set(["", "low", "medium", "high", "xhigh", "max"]);
 
 function checkHarness(harness: Dict | undefined, source: string): void {
@@ -424,7 +422,6 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     ]),
   );
   checkScorerNames(root, [...scorers.values()]);
-  // Read before the forge rejection, as the Workers are: M6 and M7 explain a bad reference before an unsupported forge hides it.
   const automations = new Map(
     listDefinitionFiles(root, "automations", "automation.md").map((file) => [
       basename(dirname(file)),

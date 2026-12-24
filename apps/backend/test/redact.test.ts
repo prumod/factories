@@ -62,12 +62,10 @@ describe("gaps", () => {
   });
 });
 
-// Expected values come from running orchestrator/redact.py (`python3 -I`) on the same inputs.
-// Bytes cases are hex strings.
 interface Case {
   name: string;
   env: Record<string, string>;
-  kind: "text" | "bytes" | "policy"; // "policy": text redacted with CUSTOM_POLICY
+  kind: "text" | "bytes" | "policy";
   input: string;
   expected: string;
 }
@@ -510,7 +508,6 @@ describe("matches the Python redactor", () => {
 });
 
 test("redactJson redacts every string of a value, keys too, even when a pattern eats a quote or a backslash", () => {
-  // A pattern that runs to the end of the string: on the escaped JSON text it would remove the closing quote.
   const redact = (s: string) => s.replace(/secret.*$/s, REDACTED);
   const value = { summary: String.raw`the secret is "x" \ y`, nested: [1, null, true, { "secret-key": "ok" }] };
   expect(redactJson(value, redact)).toEqual({

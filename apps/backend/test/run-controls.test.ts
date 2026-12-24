@@ -1,11 +1,3 @@
-/**
- * The run lifecycle controls on a nested blueprint (issue #154), as an operator sees them: the real Engine, real Postgres and a real
- * git remote that is a bare repository on disk. Only the outside world is fake: GitHub (counted, so a test can show it was never
- * written to), OpenSandbox and the step handlers.
- *
- * Every push in this file goes to a throwaway bare repository in os.tmpdir() (makeRemote): a test asserts that before it acts.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { isAbsolute, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test, vi } from "vitest";
@@ -51,7 +43,6 @@ function makeTicket(): Ticket {
   };
 }
 
-/** A remote the factory may push to in a test: an absolute path to a bare repository under os.tmpdir(), never a URL. */
 function assertLocalRemote(remote: string): void {
   expect(remote).not.toMatch(/^[a-z][a-z0-9+.-]*:\/\//i);
   expect(remote).not.toMatch(/^[^/\s]+@[^/\s]+:/);
@@ -60,20 +51,16 @@ function assertLocalRemote(remote: string): void {
   expect(sh(remote, "git rev-parse --is-bare-repository")).toBe("true");
 }
 
-/** The outside world of a factory whose blueprint nests implement and verify in `work`. */
 class World {
   readonly cfg: Config = load(variant(nested));
-  /** Everything the factory would have written to the Code host or a notifier. */
   readonly writes: Array<string> = [];
   sandboxes: Array<{ id: string }> = [];
   deletedSandboxes: Array<string> = [];
-  /** The ticket intake returns for a restart. */
   readonly tickets = new Map<string, Ticket>();
 
   ctx(db: PgDb, remote: string, dataDir: string): EngineCtx {
     assertLocalRemote(remote);
     const gitRemote = (repo: string) => {
-      // The factory builds its workspace from this URL: it must be the local remote or nothing.
       expect(repo).toBeTruthy();
       return remote;
     };
@@ -96,7 +83,6 @@ class World {
         delete: async (id: string) => {
           this.deletedSandboxes.push(id);
         },
-        // No run of this world waits on a Worker's request: none takes or restores a snapshot.
         snapshot: async (id: string) => {
           throw new Error(`unexpected snapshot of ${id}`);
         },
@@ -112,7 +98,6 @@ class World {
   }
 }
 
-/** Commit `file` on `branch` in `seed` and push it to its (local) origin; the new commit's sha. */
 function pushCommit(seed: string, branch: string, file: string, text: string): string {
   sh(
     seed,
@@ -128,16 +113,10 @@ interface Seeded {
   seed: string;
   base: string;
   branch: string;
-  /** The change pushed during the first implement. */
   commit1: string;
-  /** The change pushed during the second implement: the head the run was verified at. */
   commit2: string;
 }
 
-/**
- * A run that went triage -> plan -> implement (pushed commit1) -> verify -> implement (pushed commit2) -> verify
- * (a passing verdict for commit2) -> `final`. `bad` makes the first change touch a protected path.
- */
 async function seedRun(
   db: PgDb,
   id: string,
@@ -186,14 +165,12 @@ describe("Rewind and Rerun reach nested leaf Stages", () => {
       const eng = engineFor(db, w, s);
       expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
 
-      // The latest implement entry began from commit1: that is its baseline.
       const { run: atImplement } = await eng[action](s.run.id, IMPLEMENT, s.run.state_seq, true);
       expect(atImplement.state).toBe(action === "rewindRun" ? "STOPPED" : IMPLEMENT);
       expect(atImplement.resume_state).toBe(action === "rewindRun" ? IMPLEMENT : null);
       expect(atImplement.head_sha).toBe(s.commit1);
       expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit1);
 
-      // plan ran before any commit: its baseline is the run's base_sha.
       const { run: atPlan } = await eng[action](atImplement.id, "plan", atImplement.state_seq, true);
       expect(atPlan.head_sha).toBe(s.base);
       expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.base);
@@ -253,7 +230,6 @@ describe("Revert respects the protected-path check", () => {
     async (action) => {
       const { db } = await freshDb();
       const w = new World();
-      // The first change touched .github/workflows/ci.yml, so the implement entry that began from commit1 has a protected baseline.
       const s = await seedRun(db, `run-${action}-protected`, { bad: true, final: "OPEN_PR", open: true });
       expect(w.cfg.protectedPaths.some((p) => fnmatch(".github/workflows/ci.yml", p))).toBe(true);
       const eng = engineFor(db, w, s);
@@ -355,7 +331,6 @@ describe("Cancel stays off the branch", () => {
 });
 
 describe("Revert is a lease on the run's head", () => {
-  /** A Revert a crash left pending: the run at its head (commit2) claimed a reset to commit1, and nothing was pushed yet. */
   async function claimCrashed(db: PgDb, s: Seeded, token: string, sha = s.commit1): Promise<void> {
     const run = (await db.getRun(s.run.id))!;
     const pending: RevertPending = {
@@ -431,7 +406,6 @@ describe("Revert is a lease on the run's head", () => {
             reason: "rewound by operator",
             fields: { resume_state: IMPLEMENT, fix_attempts: 0 },
           },
-          // After the claim, before the push: a person pushes a commit to the branch.
           beforePush: async () => {
             person = pushCommit(s.seed, s.branch, "person.txt", "person");
           },
@@ -502,7 +476,6 @@ describe("Revert is a lease on the run's head", () => {
     const w = new World();
     const s = await seedRun(db, "run-lease-landed", { final: "OPEN_PR", open: true });
     await claimCrashed(db, s, "landed");
-    // The push went through before the crash: the branch is already at the pinned sha.
     sh(s.seed, `git push --quiet --force origin ${s.commit1}:refs/heads/${s.branch}`, AUTHOR);
     const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
     const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
@@ -589,7 +562,6 @@ describe("Revert is a lease on the run's head", () => {
     async () => {
       const { db } = await freshDb();
       const w = new World();
-      // commit1 touches .github/workflows/ci.yml, a protected path.
       const s = await seedRun(db, "run-lease-refused", { bad: true, final: "OPEN_PR", open: true });
       await claimCrashed(db, s, "refused");
       const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
@@ -628,7 +600,6 @@ describe("Revert is a lease on the run's head", () => {
       const broker = w.ctx(db, s.remote, tmp("factory-controls-")).pushBroker;
       const beforePush = vi.fn(async () => {});
       const pushRevert = vi.spyOn(Workspace.prototype, "pushRevert");
-      // The network is down for the first fetch only.
       const sync = vi
         .spyOn(Workspace.prototype, "sync")
         .mockRejectedValueOnce(new Error("fetch failed: network is down"));
@@ -637,7 +608,6 @@ describe("Revert is a lease on the run's head", () => {
           "fetch failed: network is down",
         );
 
-        // A failed fetch is transient: the claim stays, and nothing is pushed or stopped.
         expect(await db.getRun(s.run.id)).toMatchObject({
           state: "OPEN_PR",
           revert_pending: { token: "transient", sha: s.commit1, expected_head: s.commit2 },
@@ -646,7 +616,6 @@ describe("Revert is a lease on the run's head", () => {
         expect(pushRevert).not.toHaveBeenCalled();
         expect(remoteSha(s.remote, `refs/heads/${s.branch}`)).toBe(s.commit2);
 
-        // The next tick retries, and the fetch works: the Revert finishes.
         expect(await broker.recover((await db.getRun(s.run.id))!, beforePush)).toBe(true);
         expect(pushRevert).toHaveBeenCalledWith(s.commit1, s.commit2);
       } finally {
@@ -729,7 +698,6 @@ describe("Revert keeps the PR head binding", () => {
 });
 
 describe("Stop, Continue, Cancel and Restart on a nested blueprint", () => {
-  /** A run parked in `state`, as the engine leaves it. */
   async function parked(db: PgDb, w: World, id: string, state: string): Promise<Seeded> {
     const s = await seedRun(db, id);
     w.tickets.set(s.run.issue_ref, makeTicketFor(s.run));

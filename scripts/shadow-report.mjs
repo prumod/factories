@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-/**
- * Summarize shadow-mode OCR + agy code review artifacts stored under
- * <dataDir>/runs/<runId>/shadow-review/<stepId>.json.
- *
- * Usage: node scripts/shadow-report.mjs [--data-dir PATH]
- */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -31,9 +25,7 @@ for (const runId of readdirSync(runsDir).sort()) {
     try {
       const data = JSON.parse(readFileSync(join(srDir, file), "utf8"));
       rows.push(data);
-    } catch {
-      // Ignore malformed files.
-    }
+    } catch {}
   }
 }
 

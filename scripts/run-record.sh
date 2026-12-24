@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Usage: scripts/run-record.sh --issue OWNER/REPO#N
-# Prints the latest run record for the issue as JSON (apps/backend/schemas/run-record.schema.json).
-# Exit 3 when no run exists. Transcript and evidence paths are rewritten from the
-# container's data directory to the host directory that backs it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE=(docker compose -f "$ROOT/deploy/docker-compose.yml")

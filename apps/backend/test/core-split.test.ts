@@ -1,7 +1,3 @@
-/**
- * Code holds no organization or person data (scripts/check-core.sh), proven on a scratch copy.
- * Ports tests/test_core_split.py 1:1, on the TypeScript core (apps/backend/src/).
- */
 import { execFileSync, spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -24,16 +20,13 @@ function gitAddAll(cwd: string): void {
   execFileSync("git", ["add", "-A"], { cwd });
 }
 
-/** A git copy of the code and the definition; violations go here, never into the branch. */
 function scratch(): string {
   const dest = tmpPath();
-  // Tracked files only: never deploy/.env or run data.
   const tracked = execFileSync("git", ["ls-files", "-z", "--", ...TREE], { cwd: REPO, encoding: "utf8" }).split("\0");
   for (const rel of tracked.filter(Boolean)) {
     mkdirSync(dirname(join(dest, rel)), { recursive: true });
     copyFileSync(join(REPO, rel), join(dest, rel));
   }
-  // check-core.sh reads the definition with the "yaml" package.
   symlinkSync(join(REPO, "node_modules"), join(dest, "node_modules"));
   execFileSync("git", ["init", "-q"], { cwd: dest });
   gitAddAll(dest);
@@ -45,7 +38,6 @@ test("repo code is generic", () => {
   expect(r.status, r.stderr).toBe(0);
 });
 
-// One violation per kind the rule names; each is read from the definition or is a fixed pattern.
 const VIOLATIONS: Record<string, string> = {
   "target repo": 'export const REPO = "prumod/factory-test";\n',
   owner: 'export const OWNER = "prumod";\n',
@@ -89,7 +81,6 @@ test("shell env read fails", () => {
 });
 
 test("literal list follows the definition", () => {
-  // A value is found because the definition sets it, not because the script names it.
   const dir = scratch();
   writeFileSync(join(dir, "apps", "backend", "src", "adapters", "leak.ts"), 'export const ASSIGNEE = "acme-bot";\n');
   gitAddAll(dir);

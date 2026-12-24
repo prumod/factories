@@ -1,12 +1,3 @@
-/**
- * Factory configuration: Open Factory Spec 0.1 definitions.
- *
- * factory.yaml, workers/<name>/worker.md, stages/<name>.md, automations/<name>/automation.md,
- * runners/<name>.yaml, skills/<name>/SKILL.md, policies/, and optional stakes/.
- * Code host messages, PR bodies, and Worker prompts
- * are owned by the core (src/core-templates.tsx). The definition is the only input
- * that carries organization or person data; nothing here overrides it.
- */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -28,9 +19,7 @@ import { neutralizeMentions } from "./mentions.js";
 import { HOST_EVENTS } from "./templates.js";
 import type { EventData, EventName } from "./templates.js";
 
-/** A folder of a GitHub repo at one commit: where a fetched definition came from. `path` is the folder in the repo, "" for the root. */
 export interface GitHubFolder {
-  /** The fetched folder when this factory lives in one of its subdirectories. */
   registryPath?: string;
   repo: string;
   path: string;
@@ -39,10 +28,6 @@ export interface GitHubFolder {
 
 export type Dict = Record<string, any>;
 
-// The core (this code and schemas/: apps/backend in the repo) lives in FACTORY_HOME. The factory
-// definitions (each a directory with factory.yaml, workers/, stages/, automations/, runners/, skills/, policies/)
-// live in FACTORY_DEFINITIONS_DIR, by default definitions/ in the repo root.
-// One process runs one engine per definition.
 export const HOME: string = process.env.FACTORY_HOME ?? findCoreDir();
 export const DEFINITIONS_DIR: string = defaultDefinitionsDir();
 export const DATA_DIR: string = process.env.FACTORY_DATA_DIR ?? "/var/lib/factory";
@@ -57,14 +42,10 @@ export const DEFINITION_FILES = [
   "policies",
   "stakes",
 ];
-/** Every top-level entry a definition may hold: the files the version hashes and the folders of features that do not run yet. */
 const DEFINITION_ROOTS = [...DEFINITION_FILES, "scorers", "benchmarks", "webhooks"];
 
-/** A glob that matches `path` literally: `*`, `?` and `[` each become a one-character class. */
 const globLiteral = (path: string): string => path.replaceAll(/[*?[]/g, "[$&]");
 
-// The TypeScript core (dist/ is built from src/) and what it runs on: the schemas, defaults and dependencies,
-// locked in the repo root's bun.lock (LOCK_FILE).
 export const CORE_FILES = ["src", "schemas", "defaults", "package.json"];
 export const LOCK_FILE = "bun.lock";
 export const EGRESS_POLICY = "policies/egress.yaml";
@@ -76,18 +57,15 @@ export const TRIGGER = ["github", "issue_assigned"] as const;
 export const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const HTML_COMMENT = /<!--[\s\S]*?-->\n?/g;
 
-/** Minutes a fixed wait for a person may last when timeouts_minutes does not list its state (spec #178: 7 days). */
 const WAIT_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
   AWAIT_ANSWER: 7 * 24 * 60,
   AWAIT_GATE: 7 * 24 * 60,
 };
 
-/** yaml.safe_load: duplicate keys are allowed (the last wins), as in PyYAML. */
 export function loadYaml(text: string): unknown {
   return parseYaml(text, { uniqueKeys: false });
 }
 
-/** [front matter, body] of a Markdown file; [null, text] when it has none. */
 export function splitFrontMatter(text: string): [Dict | null, string] {
   const m = FRONT_MATTER.exec(text);
   if (!m) return [null, text];
@@ -102,7 +80,6 @@ function walk(dir: string, out: Array<string>): void {
   }
 }
 
-/** The definition's files, as the version hashes them: factory.yaml and everything under the definition's directories. Paths are relative, with `/`, in code point order. */
 export function definitionFiles(definitionDir: string): Array<string> {
   const out: Array<string> = [];
   for (const top of DEFINITION_FILES) {
@@ -118,7 +95,6 @@ export function definitionFiles(definitionDir: string): Array<string> {
   return out;
 }
 
-/** Content hash of the definition and the core code: the factory_version of a run. */
 function computeVersion(definitionDir: string, coreDir: string, extraFiles: Array<string> = []): string {
   const h = createHash("sha256");
   const parts: Array<[string, string]> = [
@@ -163,7 +139,6 @@ interface NetworkPolicy {
   deniedHosts?: Array<string>;
 }
 
-/** workers/<name>/worker.md: who does a stage's work. Its settings default to `workerDefaults` in factory.yaml. */
 export interface Worker {
   name: string;
   description: string;
@@ -204,10 +179,8 @@ export interface FlatStage {
   outputs?: string;
   skills: Array<string>;
   goalRounds: boolean;
-  /** The Stage's own rework limit (factory-extensions.schema.json); null when it sets none. */
   reworkLimit: number | null;
   unconditionalTransition?: boolean;
-  /** 0.1: the name of the result output the core posts on the issue once per visit (our addition to the spec). */
   comment?: string;
   scopeStart?: { routes: Array<BlueprintRoute>; unconditional: boolean };
   gates?: Array<StageGate>;
@@ -234,36 +207,28 @@ export interface Blueprint {
 
 export type GitHubEvent = "issue_assigned" | "issue_labeled" | "issue_comment" | "pr_comment";
 
-/** The kind of a 0.1 definition's GitHub event, which Warp spells `issue_commented` and `pull_request_commented`. */
 const GITHUB_EVENT_KINDS: Readonly<Record<string, GitHubEvent>> = {
   issue_commented: "issue_comment",
   pull_request_commented: "pr_comment",
 };
 
-/** The values a github trigger's filters exclude (`not_in`): each list is empty when the filter excludes nothing. */
 export interface GitHubExclusions {
   assignees: Array<string>;
   labels: Array<string>;
   authors: Array<string>;
 }
 
-/** One github trigger of an automation, its filters resolved: each list is empty when the filter is absent. */
 export interface GitHubTrigger {
-  /** The automation's name. */
   name: string;
   event: GitHubEvent;
   assignees: Array<string>;
   labels: Array<string>;
   authors: Array<string>;
   exclude: GitHubExclusions;
-  /** Warp's `skip_bots`: `none` lets a bot's assignment or labeling start a run; `all` (the default) does not. */
   skipBots: "all" | "none";
-  /** A 0.1 trigger: logins compare without case, absent filters are wildcards, and only declared filters apply. */
 }
 
-/** One schedule trigger of an automation: a five-field cron in an IANA timezone (UTC unless the trigger names one). */
 export interface ScheduleTrigger {
-  /** The automation's name. */
   name: string;
   cron: string;
   timezone: string;
@@ -296,7 +261,6 @@ export interface CodeReviewConfig {
   ruleFile: string;
 }
 
-/** Python's int(): numbers truncate, integer strings parse, anything else throws. */
 function toInt(v: unknown): number {
   if (typeof v === "boolean") return v ? 1 : 0;
   if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
@@ -304,7 +268,6 @@ function toInt(v: unknown): number {
   throw new Error(`invalid integer: ${String(v)}`);
 }
 
-/** Python's bool(): empty containers, empty strings, zero and null are false. */
 function truthy(v: unknown): boolean {
   if (Array.isArray(v)) return v.length > 0;
   if (v !== null && typeof v === "object") return Object.keys(v).length > 0;
@@ -316,7 +279,6 @@ function req(raw: Dict, key: string): any {
   return raw[key];
 }
 
-/** Stake scheduler settings (`scheduler` in factory.yaml), every one resolved. */
 export interface SchedulerSettings {
   learning_steps_minutes: Array<number>;
   graduating_interval_days: number;
@@ -332,7 +294,6 @@ export interface SchedulerSettings {
   max_gap_days: number;
 }
 
-/** Anki's defaults: what a setting takes when `scheduler` leaves it out. */
 export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
   learning_steps_minutes: [1, 10],
   graduating_interval_days: 1,
@@ -348,7 +309,6 @@ export const SCHEDULER_DEFAULTS: Readonly<SchedulerSettings> = {
   max_gap_days: 60,
 };
 
-/** `workerDefaults` in factory.yaml, every setting resolved. */
 export interface WorkerDefaults {
   model: string;
   runner: string;
@@ -356,7 +316,6 @@ export interface WorkerDefaults {
   effort?: string;
 }
 
-/** The workerRoles each run-record role stands for (what a step's `role` column holds). */
 const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, ReadonlyArray<string>>> = {
   triage: ["foreman", "triage"],
   planner: ["spec"],
@@ -366,34 +325,18 @@ const RECORD_ROLE_WORKER_ROLES: Readonly<Record<string, ReadonlyArray<string>>> 
 };
 
 export class Config {
-  /** workers/<name>/worker.md, by name */
   workers = new Map<string, Worker>();
-  /** The blueprint graph: its Stages by name, and its start. Null when factory.yaml declares no stages. */
   blueprint: Blueprint | null = null;
-  /** by name */
   automations = new Map<string, Automation>();
-  /** OFS scorer declarations with effective defaults, by directory slug. */
   scorers = new Map<string, OfsMarkdown>();
-  /** Files of spec features that load but do not run yet (scorers, benchmarks, webhooks, integrations): path to feature name. */
   notRunningYet: ReadonlyMap<string, string> = new Map();
-  /** stakes/<name>.md, by name */
   stakes = new Map<string, Stake>();
-  /** by name */
   runners = new Map<string, Dict>();
-  /** event -> handler (pre-populated with core-owned .tsx templates) */
   handlers = coreHandlers();
   egressAllow: Array<string> = [];
-  /** skills/<name>: every worker has them */
   skills: Array<SkillInfo> = [];
-  /** The files of the loaded definition (definitionFiles), relative to its directory. */
   files: Array<string> = [];
-  /** Names of the environment variables that may enter a sandbox (policies/agent-permissions.yaml). */
   sandboxSecrets: Array<string> = [];
-  /**
-   * The deployment's environment (FACTORY_ENVIRONMENT), e.g. "staging"; null for production. Factories
-   * in different environments share the target repo, so each automation label `L` becomes `L@<environment>`
-   * outside production: an issue reaches only the factory whose environment its label names.
-   */
   environment: string | null = null;
 
   constructor(
@@ -401,7 +344,6 @@ export class Config {
     readonly definitionDir: string,
     readonly coreDir: string = HOME,
     readonly version: string = "",
-    /** The GitHub folder this definition was fetched from, at its commit; null when it was loaded from a local folder. */
     readonly githubFolder: GitHubFolder | null = null,
   ) {}
 
@@ -413,10 +355,6 @@ export class Config {
     return String(req(this.raw, "description")).trim();
   }
 
-  /**
-   * One entry per automation with a github issue_assigned trigger, ordered by automation
-   * name: {name, filter, instruction}. An issue is handled by the first one it matches.
-   */
   issueTriggers(): Array<Trigger> {
     const out: Array<Trigger> = [];
     const names = [...this.automations.keys()].sort(codepointCompare);
@@ -438,10 +376,6 @@ export class Config {
     return out;
   }
 
-  /**
-   * Every github trigger of every automation that applies to the target repository, ordered by automation name and then
-   * by declaration: an issue goes to the first one it matches. `labels` carry the deployment's environment suffix.
-   */
   githubTriggers(): Array<GitHubTrigger> {
     const env = this.environment;
     const withEnvironment = (labels: ReadonlyArray<string>) =>
@@ -458,7 +392,6 @@ export class Config {
     );
   }
 
-  /** A 0.1 github trigger: filters parsed as matchers (`in` and `not_in`), logins folded to lower case. */
   private githubTrigger(
     name: string,
     t: Dict,
@@ -482,7 +415,6 @@ export class Config {
     };
   }
 
-  /** Every schedule trigger of every automation, ordered by automation name and then by declaration. */
   scheduleTriggers(): Array<ScheduleTrigger> {
     const out: Array<ScheduleTrigger> = [];
     for (const name of [...this.automations.keys()].sort(codepointCompare)) {
@@ -493,7 +425,6 @@ export class Config {
     return out;
   }
 
-  /** The labels the automation's github triggers route by: a PR it opens carries those the ticket has. Empty for a schedule. */
   routingLabels(automation: string | null): Array<string> {
     return [
       ...new Set(
@@ -504,10 +435,6 @@ export class Config {
     ];
   }
 
-  /**
-   * Emit `event` for `run` with its data; returns the text its handler renders. What goes to the Code host leaves here
-   * with every mention defused: model and sandbox text reach a comment or a description through no other way.
-   */
   emit<N extends EventName>(event: N, run: Run, data: EventData[N]): string {
     const handler = this.handlers.get(event);
     if (handler === undefined) throw new Error(`no handler for event "${event}"`);
@@ -515,7 +442,6 @@ export class Config {
     return HOST_EVENTS.has(event) ? neutralizeMentions(text) : text;
   }
 
-  /** `workerDefaults` in factory.yaml: what a worker (or a stage with none) takes where it sets nothing itself. */
   get workerDefaults(): WorkerDefaults {
     const defaults = this.raw.workerDefaults;
     if (!defaults) throw new Error("factory.yaml lacks workerDefaults");
@@ -524,12 +450,10 @@ export class Config {
     return ofsWorkerSettings(defaults, runner);
   }
 
-  /** The model workers run on unless their worker.md names another: workerDefaults.model. */
   get defaultModel(): string {
     return this.workerDefaults.model;
   }
 
-  /** The OFS Stake judge's model and runner. An empty model lets Claude Code choose its default. */
   get scorerDefaults(): Pick<WorkerDefaults, "model" | "runner"> {
     return {
       model: this.raw.scorerDefaults?.model ?? "",
@@ -537,23 +461,19 @@ export class Config {
     };
   }
 
-  /** The issue_assigned trigger of one automation: its filter, and its instruction for the foreman. */
   issueTrigger(automation: string): Trigger {
     const t = this.issueTriggers().find((x) => x.name === automation);
     if (!t) throw new Error(`no issue_assigned trigger in automation ${automation}`);
     return t;
   }
 
-  /** The repository the factory works on, as factory.yaml names it: the first in repositories. */
   get targetRepo(): string {
     const r = req(this.raw, "repositories")[0];
     return `${r.owner}/${r.name}`;
   }
 
-  /** What GitHub calls the target repository now, set by the engine; null before its first read. */
   private currentName: string | null = null;
 
-  /** The name to read, clone and push the target repository under: GitHub's current name for it, else `targetRepo`. */
   get currentTargetRepo(): string {
     return this.currentName ?? this.targetRepo;
   }
@@ -566,28 +486,21 @@ export class Config {
     return req(this.raw, "base_branch");
   }
 
-  /** Where a new run starts when the person starting it does not say: runs.new.workspace, `new-worktree` when unset. */
   get newRunWorkspace(): RunWorkspace {
     return this.raw.runs?.new?.workspace ?? "new-worktree";
   }
 
-  /**
-   * The paths a run may not change: `protected_paths`, plus the definition's own folder when it was fetched from the target
-   * repository. A run must not change the rules that run it, so the core adds the folder whatever the definition lists.
-   */
   get protectedPaths(): Array<string> {
     const workflows = this.blueprint?.mergeActions?.size ? [".github/workflows/**", ".github/CODEOWNERS"] : [];
     return [...new Set([...req(this.raw, "protected_paths"), ...this.ownDefinitionPaths(), ...workflows])];
   }
 
-  /** Globs for the definition's folder in the target repository: none when it came from another repository or a local folder. */
   private ownDefinitionPaths(): Array<string> {
     const folder = this.githubFolder;
     const sameRepo = (name: string) => folder?.repo.toLowerCase() === name.toLowerCase();
     if (folder === null || ![this.targetRepo, this.currentTargetRepo].some(sameRepo)) return [];
     const path = globLiteral(folder.registryPath || folder.path);
     if (path !== "") return [path, `${path}/**`];
-    // At the repository root the folder is the whole repository: protect the definition's entries, not everything.
     return [
       ...DEFINITION_ROOTS.flatMap((top) => [globLiteral(top), `${globLiteral(top)}/**`]),
       ...this.files.map(globLiteral),
@@ -598,12 +511,10 @@ export class Config {
     return this.raw.test_command ?? null;
   }
 
-  /** The stake scheduler settings: the `scheduler` block over Anki's defaults. */
   get scheduler(): SchedulerSettings {
     return { ...structuredClone(SCHEDULER_DEFAULTS), ...(this.raw.scheduler ?? {}) };
   }
 
-  /** Optional secondary code review pass inside VERIFY (factory.yaml `code_review`). */
   get codeReview(): CodeReviewConfig | null {
     const cr = this.raw.code_review;
     if (!cr || cr.enabled !== true) return null;
@@ -628,10 +539,6 @@ export class Config {
     return toInt(req(this.raw, name));
   }
 
-  /**
-   * Seconds a step or a fixed wait may stay in `state`, from timeouts_minutes. A state not listed gets 60 minutes, except the
-   * waits for a person (AWAIT_GATE, AWAIT_ANSWER), which get 7 days (spec #178).
-   */
   timeoutS(state: string): number {
     const t = req(this.raw, "timeouts_minutes");
     const unlisted = Object.hasOwn(WAIT_DEFAULT_MINUTES, state) ? WAIT_DEFAULT_MINUTES[state]! : 60;
@@ -647,11 +554,6 @@ export class Config {
     return req(req(this.raw, "notify"), "events");
   }
 
-  /**
-   * Where incident issues go (`incidents`), or null when the factory files none: the repository, and the labels each
-   * issue carries, with the deployment's environment suffix (as automation labels have) so the factory of the same
-   * environment picks the issue up.
-   */
   get incidents(): { repository: string; labels: Array<string> } | null {
     const incidents = this.raw.incidents as Dict | undefined;
     if (typeof incidents?.repository !== "string") return null;
@@ -669,14 +571,12 @@ export class Config {
     return { name: String(a.name), email: String(a.email) };
   }
 
-  /** Minutes a step may stay in a state, by state; a state not listed gets its default (timeoutS). */
   get timeoutsMinutes(): Record<string, number> {
     return Object.fromEntries(
       Object.entries(req(this.raw, "timeouts_minutes") as Dict).map(([state, minutes]) => [state, toInt(minutes)]),
     );
   }
 
-  /** Bind authorization to the content hash, excluding the registry commit suffix. */
   get mergeVersion(): string {
     return this.version.split("@")[0]!;
   }
@@ -693,10 +593,6 @@ export class Config {
     return truthy(this.raw.wait_for_ci_checks ?? true);
   }
 
-  /**
-   * The one worker whose workerRole belongs to a run record's role (`triage`, `planner`, `coder`, `verifier`,
-   * `worker`), or null when no worker or several have it: a step names its worker only when the definition makes it unambiguous.
-   */
   workerForRole(role: string): Worker | null {
     if ((role === RECORD_ROLE.transition || role === RECORD_ROLE.followup) && this.blueprint) {
       return this.workers.get(this.blueprint.worker) ?? null;
@@ -707,7 +603,6 @@ export class Config {
     return found.length === 1 ? found[0]! : null;
   }
 
-  /** The stage a run starts at: its automation's `entryStage`, else the blueprint's `entry`. */
   entryStage(automation: string | null): string {
     const bp = this.blueprint;
     if (bp === null) throw new Error("factory.yaml declares no blueprint stages");
@@ -722,7 +617,6 @@ export class Config {
     return this.blueprint?.startTransitions;
   }
 
-  /** The OpenSandbox spec for a Runner using the assigned Worker's policy when present. */
   runner(name: string, workerName: string | null = null): SandboxSpec {
     const r = this.runners.get(name);
     if (r === undefined) throw new Error(`no runner ${name}`);
@@ -750,7 +644,6 @@ export class Config {
     return this.workerDefaults.runner;
   }
 
-  /** Name and email on every commit the factory makes. */
   get gitAuthorEnv(): Record<string, string> {
     const a = req(this.raw, "git_author");
     return {
@@ -783,7 +676,6 @@ function read(path: string): string {
   return readFileSync(path, "utf8");
 }
 
-/** The skills under `dir` (<name>/SKILL.md), ordered by name. */
 function loadSkills(dir: string): Array<SkillInfo> {
   const out: Array<SkillInfo> = [];
   for (const name of dirNames(dir).sort(codepointCompare)) {
@@ -799,23 +691,19 @@ function dirNames(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
-/** A folder holds no factory definition. */
 export class NoDefinitionsError extends Error {
   override name = "NoDefinitionsError";
 }
 
-/** The definition directories under `dir`: `dir` itself when it holds factory.yaml, else its subdirectories that do, by name. */
 export function definitionDirs(dir: string = DEFINITIONS_DIR): Array<string> {
   if (isFile(join(dir, "factory.yaml"))) return [dir];
   return globStar(dir, dirNames(dir), (n) => isFile(join(dir, n, "factory.yaml")));
 }
 
-/** Load every definition under `dir` (default FACTORY_DEFINITIONS_DIR). Factory names must be unique. */
 export function loadAll(dir: string = DEFINITIONS_DIR, coreDir: string = HOME): Array<Config> {
   return loadFolders([{ dir, githubFolder: null }], coreDir);
 }
 
-/** The GitHub folder of the definition at `d`, found under `dir` (which was fetched from `githubFolder`): the subfolder of `dir` that holds `d`. */
 function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null): GitHubFolder | null {
   const rel = relative(dir, d).split(sep).join("/");
   if (githubFolder === null || rel === "") return githubFolder;
@@ -826,7 +714,6 @@ function factoryFolder(dir: string, d: string, githubFolder: GitHubFolder | null
   };
 }
 
-/** Load every definition under each folder, each folder fetched from its `githubFolder` (null: not fetched). Factory names must be unique across all of them. */
 export function loadFolders(
   folders: ReadonlyArray<{ dir: string; githubFolder: GitHubFolder | null }>,
   coreDir: string = HOME,
@@ -875,7 +762,6 @@ function loadOfsStages(cfg: Config, ofs: OfsDefinition): void {
   }
 }
 
-/** Load the definition in root. `githubFolder` is the GitHub folder it was fetched from: the version carries its commit. */
 export function load(root: string, coreDir: string = HOME, githubFolder: GitHubFolder | null = null): Config {
   const path = join(root, "factory.yaml");
   const text = read(path);

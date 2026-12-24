@@ -1,14 +1,9 @@
-/** How the timeline names and colours the core's states; a blueprint Stage is named by its label and coloured by its kind. Waits on a human are amber, as in the state badge. */
 import type { PhaseKind, TimelinePhase, TryResult } from "@factory/api";
 
 export interface PhaseLook {
-  /** The phase's name where one name must tell phases apart (button and row names): `work / implement` for a nested Stage. */
   label: string;
-  /** The phase's own name, as the row's title shows it. */
   title: string;
-  /** The parent Stage a nested Stage's row is badged with. */
   group: string | null;
-  /** Classes for a bar of this phase: fill, border and text. */
   bar: string;
 }
 
@@ -21,7 +16,6 @@ const LOOKS: Record<string, { label: string; bar: string }> = {
   STOPPED: { label: "Stopped", bar: "bg-orange-400/15 border-orange-400/60 text-orange-200" },
 };
 
-/** A state the dashboard does not know yet: coloured by its kind, which the backend gives it. */
 const BY_KIND: Record<PhaseKind, string> = {
   queued: LOOKS.RECEIVED!.bar,
   historical: LOOKS.RECEIVED!.bar,
@@ -29,7 +23,6 @@ const BY_KIND: Record<PhaseKind, string> = {
   wait: LOOKS.AWAIT_GATE!.bar,
 };
 
-/** A blueprint Stage reads as its label and, when nested, its parent's ID; a core state as its fixed name; any other state as itself. */
 export function phaseLook({
   state,
   kind,

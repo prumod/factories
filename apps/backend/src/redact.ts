@@ -1,22 +1,12 @@
-/** Redaction of secret values from everything the factory stores or posts. */
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 
 export const REDACTED = "[REDACTED]";
 
-// Python's str.isspace() characters, as the content of a regex character class.
 export const PY_SPACE = String.raw`\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`;
-// Python's \w for str patterns: alphanumeric (L*, N*) and underscore.
 const PY_WORD = String.raw`\p{L}\p{N}_`;
 const PY_BOUNDARY = `(?:(?<=[${PY_WORD}])(?![${PY_WORD}])|(?<![${PY_WORD}])(?=[${PY_WORD}]))`;
 
-/**
- * Compile a regex written for Python's `re` (str patterns) into a JS RegExp that matches the
- * same text. Translates the leading inline flag group `(?i)` / `(?s)`, `\w \s \d \b` (Unicode
- * aware in Python, ASCII in JS), `.` (Python excludes only \n) and `$` (Python also matches
- * before a trailing \n). Python-only syntax that is not translated (`(?m)`, `\B`, `\A`, `(?P<n>`)
- * makes RegExp or this function throw, so an unsupported policy pattern fails loudly.
- */
 export function pythonRegex(pattern: string, extraFlags = ""): RegExp {
   const flags = new Set(extraFlags);
   const m = /^\(\?([a-z]+)\)/.exec(pattern);
@@ -64,7 +54,6 @@ export function pythonRegex(pattern: string, extraFlags = ""): RegExp {
   return new RegExp(out, [...flags].join(""));
 }
 
-/** Python's len(str) counts code points; JS counts UTF-16 units. */
 function codePoints(s: string): number {
   let n = 0;
   for (const _ of s) n++;
@@ -72,7 +61,6 @@ function codePoints(s: string): number {
 }
 
 function replaceBytes(b: Buffer, from: Buffer, to: Buffer): Buffer {
-  // latin1 maps every byte to one character and back, so a string replace is a byte replace.
   return Buffer.from(b.toString("latin1").replaceAll(from.toString("latin1"), to.toString("latin1")), "latin1");
 }
 
@@ -80,8 +68,6 @@ export class Redactor {
   readonly envNames: Array<string>;
   readonly patterns: Array<RegExp>;
 
-  /** `extra`: secret values that are not in the environment, like files the deployment mounts. */
-  /** `path`: the redaction policy selected for the factory. */
   constructor(
     path: string,
     private readonly extra: Array<string> = [],
@@ -94,7 +80,6 @@ export class Redactor {
     this.patterns = policy.patterns.map((p) => pythonRegex(p, "g"));
   }
 
-  /** The secret values currently in the environment and the extra ones (8+ characters), longest first. */
   values(): Array<string> {
     const vals = [...this.envNames.map((n) => process.env[n] ?? ""), ...this.extra];
     return [...new Set(vals.filter((v) => codePoints(v) >= 8))].sort((a, b) => codePoints(b) - codePoints(a));
@@ -110,7 +95,6 @@ export class Redactor {
     const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
     let decoded: string;
     try {
-      // ignoreBOM keeps a leading BOM in the text, as Python's utf-8 decode does.
       decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf);
     } catch {
       let out = buf;
@@ -121,10 +105,6 @@ export class Redactor {
   }
 }
 
-/**
- * A stored JSON value with every string in it (keys too) passed through `redact`. It walks the parsed
- * value, so a pattern that removes a quote or a backslash cannot break the JSON.
- */
 export function redactJson(value: unknown, redact: (text: string) => string): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map((v) => redactJson(v, redact));
@@ -133,11 +113,6 @@ export function redactJson(value: unknown, redact: (text: string) => string): un
   return value;
 }
 
-/**
- * An intake ticket with every text it holds passed through `redact`, for storing it: its title, body, author and labels,
- * and each comment's body and author. The other fields (refs, URLs, numbers, comment ids and timestamps) keep their
- * values, so the ticket keeps its shape and its lookups.
- */
 export function redactTicket<
   T extends {
     title: string;

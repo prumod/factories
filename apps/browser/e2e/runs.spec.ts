@@ -5,7 +5,6 @@ import { issueUrl, prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 
 test.use({ baseURL: workerBaseUrl() });
@@ -60,7 +59,6 @@ test("runs appear newest first with issue, state, start time and duration", asyn
   await expect(oldest.locator("time")).not.toBeEmpty();
   await expect(oldest).toContainText("12m 5s");
   await expect(row(page, "Middle run")).toContainText("1m 30s");
-  // A run still going has been going since it started.
   await expect(row(page, "Newest run")).toContainText(/1\dm \d+s|\d+m/);
 });
 
@@ -85,7 +83,6 @@ test("each state class is visually distinct and labelled", async ({ page }) => {
 
   await openRuns(page);
 
-  // What the eye tells apart: the badge's icon and its colour.
   const looks = new Map<string, string>();
   for (const expected of expectations) {
     const badge = row(page, expected.title).getByText(expected.label, { exact: true });
@@ -137,7 +134,6 @@ test("filtering by each state class shows only matching runs, and the filter is 
     await expect(page).toHaveURL(new RegExp(`/runs\\?state=${wanted.filter}$`));
   }
 
-  // The URL is the filter: a reload keeps it.
   await page.reload();
   await expect(row(page, "Failed run")).toBeVisible();
   await expect(rows).toHaveCount(1);
@@ -192,7 +188,6 @@ test("a run that changes state in the database updates on screen without a reloa
   const id = await seed.add({ number: 71, title: "Moving run", state: "AWAIT_ANSWER", startedAt: ago(1 * HOUR) });
   await openRuns(page);
   await expect(row(page, "Moving run")).toContainText("Waiting on a human");
-  // Anything set on the page is gone after a reload.
   await page.evaluate(() => ((window as any).loadedOnce = true));
 
   await seed.move(id, "triage", "the author answered");
@@ -243,7 +238,6 @@ test("clicking anywhere on a row opens the run's page without reloading", async 
   await openRuns(page);
   await page.evaluate(() => ((window as any).loadedOnce = true));
 
-  // The "Started" cell holds no link.
   await row(page, "Clickable run").locator("time").click();
 
   await expect(page).toHaveURL(`/runs/${id}`);

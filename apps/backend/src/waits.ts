@@ -1,13 +1,3 @@
-/**
- * Mid-Stage waits (ADR 0002, spec #178): a Worker's request for a person ends its step, the run waits in the request's
- * state with no sandbox running, and the person's reply resumes the asking Stage in a sandbox restored from a snapshot,
- * where the Worker continues its session (`claude --continue`) with the reply.
- *
- * The request is the asking step's outcome (sandbox-runner.ts WaitRequest, with the `snapshot_id` its handler took); the
- * snapshot reference is `runs.wait_snapshot_id`; the reply is the resumed Stage's `runs.feedback` (WaitReply). This module
- * reads them. The engine makes the moves (engine.ts enterWait, resumeWait) and the step handlers resume the sandbox
- * (steps.ts sandboxEntry, firstPrompt).
- */
 import { z } from "zod";
 
 import { isTerminalState } from "@factory/api/run-states";
@@ -16,37 +6,27 @@ import type { Run, RunFields, Step } from "./db.js";
 
 type Dict = Record<string, any>;
 
-/**
- * The wait snapshot a move spends, or null when it spends none. A move spends the run's snapshot when it ends the run, or when it
- * clears `wait_snapshot_id`: nothing resumes from the snapshot any more. Stop and Continue keep it, answered wait or not.
- * The caller deletes the snapshot the returned id names after the move commits.
- */
 export function spentSnapshot(run: Pick<Run, "wait_snapshot_id">, state: string, fields: RunFields): string | null {
   if (!run.wait_snapshot_id) return null;
   return isTerminalState(state) || fields.wait_snapshot_id === null ? run.wait_snapshot_id : null;
 }
 
-/** The wait state each kind of Worker request puts a run in, by the request's `skill`. */
 export const WAIT_REQUEST_STATES: Readonly<Record<string, string>> = {
   question: "AWAIT_ANSWER",
   gate: "AWAIT_GATE",
 };
 
-/** The wait state a step's outcome asks for, or null when the outcome is a Stage result. */
 export function waitStateOf(outcome: unknown): string | null {
   if (outcome === null || typeof outcome !== "object" || Array.isArray(outcome)) return null;
   const skill = (outcome as Dict).skill;
   return typeof skill === "string" && Object.hasOwn(WAIT_REQUEST_STATES, skill) ? WAIT_REQUEST_STATES[skill]! : null;
 }
 
-/** The reason of the move that resumes a waiting Stage when the operator answers its Question or replies to its Gate. */
 export const waitReplyReason = (verb: "answered" | "replied", text: string): string => `the operator ${verb}: ${text}`;
 
-/** Whether a move's reason is that of an operator's reply to a wait, and not of a Rewind, Rerun or Continue. */
 export const isWaitReplyReason = (reason: string | null): boolean =>
   /^the operator (answered|replied): /.test(reason ?? "");
 
-/** The step whose request a run waiting in `state` waits on: the latest succeeded step whose outcome asks for that wait. */
 export function askingStep(steps: ReadonlyArray<Step>, state: string): Step | undefined {
   return steps
     .filter((s) => s.status === "succeeded" && waitStateOf(s.outcome) === state)
@@ -56,12 +36,10 @@ export function askingStep(steps: ReadonlyArray<Step>, state: string): Step | un
 const strings = (value: unknown): Array<string> =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 
-/** A Worker's Question, as its step's outcome holds it. */
 export function questionOf(outcome: Dict | null | undefined): { prompt: string; choices: Array<string> } {
   return { prompt: typeof outcome?.prompt === "string" ? outcome.prompt : "", choices: strings(outcome?.choices) };
 }
 
-/** What the Worker asked for, in words: the text the resumed Worker is reminded of with the reply. */
 export function requestText(outcome: Dict | null | undefined): string {
   if (outcome?.skill === "gate") return `${outcome.prompt}\n\nExpected reply: ${outcome.outputs}`;
   const { prompt, choices } = questionOf(outcome);
@@ -89,22 +67,16 @@ export interface GateWaitRequest {
 
 export type GateReplies = Record<string, { outputs: string; reply: string }>;
 
-/** A person's reply to a wait, kept as the resumed Stage's `runs.feedback` until that Stage's step ends. */
 export interface WaitReply {
   source: "wait";
-  /** The wait the reply ends. */
   wait: string;
-  /** The resumed Stage: the one that resumes from the wait's snapshot. */
   stage: string;
-  /** What the Worker asked for (requestText), redacted. */
   request: string;
-  /** The person's reply (a chosen option, free text, or approval), redacted. */
   reply: string;
   gate?: { name: string; outputs: string };
   gates?: GateReplies;
 }
 
-/** The reply for a Stage resuming a wait with its snapshot still held. */
 export function waitReplyForStage(
   snapshot: string | null | undefined,
   feedback: Dict | null | undefined,

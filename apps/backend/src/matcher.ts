@@ -1,20 +1,9 @@
-/**
- * Automation filter matchers. A filter key takes a plain list (shorthand for `in`) or `{in, not_in}`: within a field,
- * `in` matches any listed value and `not_in` excludes any listed value. An absent, null or empty matcher restricts
- * nothing.
- *
- * GitHub logins and `owner/repo` names are case-insensitive, so the matcher of such a field is read with
- * `{ ignoreCase: true }`: its values are lower-cased, a value in both lists is found whatever its case, and
- * `allowsValue` is called with the same option.
- */
-
 export interface Matcher {
   in: ReadonlyArray<string>;
   notIn: ReadonlyArray<string>;
 }
 
 export interface MatcherOptions {
-  /** Compare values without regard to case: for GitHub logins and repository names. */
   ignoreCase?: boolean;
 }
 
@@ -28,7 +17,6 @@ const strings = (value: unknown): value is Array<string> =>
 const folded = (values: ReadonlyArray<string>, { ignoreCase }: MatcherOptions): ReadonlyArray<string> =>
   ignoreCase ? values.map((value) => value.toLowerCase()) : values;
 
-/** The matcher a filter value declares, or the reason it is not one. */
 export function parseMatcher(value: unknown, options: MatcherOptions = {}): { matcher: Matcher } | { problem: string } {
   if (value === undefined || value === null) return { matcher: UNRESTRICTED };
   if (Array.isArray(value))
@@ -48,13 +36,11 @@ export function parseMatcher(value: unknown, options: MatcherOptions = {}): { ma
     : { problem: `'${both}' is in both in and not_in` };
 }
 
-/** The matcher of a filter value an earlier load already checked. */
 export function matcherOf(value: unknown, options: MatcherOptions = {}): Matcher {
   const parsed = parseMatcher(value, options);
   return "matcher" in parsed ? parsed.matcher : UNRESTRICTED;
 }
 
-/** Whether a field that holds one value (a comment's author, a repository) passes the matcher. */
 export function allowsValue(matcher: Matcher, value: string, { ignoreCase }: MatcherOptions = {}): boolean {
   const candidate = ignoreCase ? value.toLowerCase() : value;
   return (matcher.in.length === 0 || matcher.in.includes(candidate)) && !matcher.notIn.includes(candidate);

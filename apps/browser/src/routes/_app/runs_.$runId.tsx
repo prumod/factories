@@ -1,4 +1,3 @@
-/** A run's page: its summary on top, then its timeline and the selected try (`?try=<step id>`); refreshed by polling. */
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -21,7 +20,6 @@ export const Route = createFileRoute("/_app/runs_/$runId")({
   component: RunPage,
 });
 
-/** How often the page asks for the run again. */
 const POLL_MS = 3000;
 
 function RunPage() {
@@ -56,7 +54,6 @@ function RunPage() {
               selected={selected}
               now={now}
               onClose={() => {
-                // The panel unmounts with its Close button: focus goes back to the try's bar.
                 document.getElementById(tryBarId(selected.try.id))?.focus();
                 void navigate({ search: {} });
               }}

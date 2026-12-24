@@ -8,7 +8,6 @@ import { ALLOWED, INSTALLATION_ID } from "./world";
 
 const FACTORY = "acme-ofs";
 
-/** Spec features the factory loads but does not run yet (#331) are badged where the dashboard lists them. */
 test.describe("a 0.1 definition's scorer, benchmark, webhook and integrations", () => {
   test.setTimeout(90_000);
   let deployment: Deployment;

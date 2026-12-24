@@ -1,8 +1,3 @@
-/**
- * Dashboard sign-in (src/dashboard.ts) over HTTP: the OAuth state, the session cookie's flags and
- * signature, expiry, the redirect after sign-in and the settings it reads from the deployment.
- * The browser-level behaviour is covered by the Playwright suite (apps/browser/e2e).
- */
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -27,7 +22,6 @@ import { ENGINE_DEF } from "./engine-definition.js";
 const APP = { clientId: "Iv23client", clientSecret: "client-secret-value" };
 const SESSION_SECRET = "session-secret-0123456789abcdef0123456789";
 const TRANSCRIPT_LIMIT = 4096;
-/** A step row that no Orchestrator restart re-attached (the column Postgres fills). */
 const NO_REATTACHES: Array<Date> = [];
 
 let github: HttpFake;
@@ -35,14 +29,10 @@ let server: Server;
 let base: string;
 let stderr: Array<string>;
 let dataDir: string;
-/** The definition the dashboard serves for the factory `f`. */
 let served: Config;
-/** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
 let stepCalls: Array<Array<unknown>> = [];
 let stepRefusal: RunActionError | null = null;
-/** Calls the restart stub received: run id, state_seq gate, Workspace. */
 let restartCalls: Array<Array<unknown>> = [];
-/** What the dashboard's database holds: one run, its steps/attachments, and stake schedules/history. */
 let stored: {
   run: Run | null;
   states: Array<RunState>;
@@ -61,7 +51,6 @@ beforeEach(async () => {
     { login: "bob", name: "Bob" },
     { login: "mallory", name: "Mallory" },
   ]);
-  // The public URL must be known before the app is built: listen first, then build it.
   const listening = await listenFirst();
   ({ server, base } = listening);
   const staticDir = tmpPath();
@@ -184,10 +173,8 @@ afterEach(async () => {
 
 const get = (path: string, cookie = "") =>
   fetch(base + path, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
-/** name=value of each Set-Cookie header. */
 const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(";")[0]!);
 
-/** Start sign-in, pass GitHub's page as `login`, and return the callback's response and the sign-in cookie. */
 async function signIn(
   login: string,
   next = "/runs",
@@ -281,7 +268,6 @@ describe("sign-in", () => {
   test("an approved member gets a session with role member, and the owner cannot be locked out by access_requests", async () => {
     await stored.access.recordAccessRequest({ login: "bob", name: "Bob", avatar_url: "" });
     await stored.access.decideAccessRequest("bob", "approved");
-    // Even if a denied row exists for the owner's login, the owner can still sign in.
     await stored.access.recordAccessRequest({ login: "ada", name: "Ada", avatar_url: "" });
     await stored.access.decideAccessRequest("ada", "denied");
 
@@ -303,7 +289,7 @@ describe("sign-in", () => {
 
   test("a callback whose state does not match the sign-in cookie is refused", async () => {
     const start = await get("/auth/signin?next=/runs");
-    const other = await get("/auth/signin?next=/runs"); // another browser's sign-in
+    const other = await get("/auth/signin?next=/runs");
     const state = new URL(other.headers.get("location")!).searchParams.get("state")!;
     const r = await get(`/auth/callback?code=x&state=${encodeURIComponent(state)}`, cookies(start)[0]);
     expect(r.status).toBe(400);
@@ -377,7 +363,6 @@ describe("sign-in", () => {
   });
 });
 
-/** A GitHub user token, as a script gets one (`gh auth token`): the fake's OAuth flow mints it. */
 async function githubToken(login: string): Promise<string> {
   const grant = new URL(`${github.url}/login/oauth/authorize/grant`);
   grant.searchParams.set("redirect_uri", `${base}/auth/callback`);
@@ -505,7 +490,6 @@ describe("sign-out", () => {
 });
 
 describe("a try's transcript", () => {
-  /** A run with one step that recorded `transcripts`; returns the signed-in session cookie. */
   async function runWithStep(transcripts: Array<string>): Promise<string> {
     stored.run = { id: "run-1" } as Run;
     stored.steps = [{ id: "step-1", run_id: "run-1", transcripts, reattaches: NO_REATTACHES } as Step];
@@ -584,7 +568,6 @@ describe("the run detail", () => {
   const jsonl = (lines: Array<unknown>) =>
     lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n";
 
-  /** A run with one IMPLEMENT try that stored `transcript`; returns the signed-in session cookie. */
   async function seedTry(transcript: string, provider?: Step["provider"]): Promise<string> {
     const dir = join(dataDir, "runs", "run-1", "transcripts");
     mkdirSync(dir, { recursive: true });
@@ -604,7 +587,6 @@ describe("the run detail", () => {
       updated_at: at(0),
     } as unknown as Run;
     stored.states = [{ state: "implement", at: at(0), reason: "plan ready", attempt: 1 }];
-    // A step from before the provider column has none.
     stored.steps = [
       {
         id: "step-1",
@@ -628,14 +610,12 @@ describe("the run detail", () => {
     return cookies(callback).find((c) => c.startsWith("__Host-factory_session="))!;
   }
 
-  /** The tool calls the try's run detail reports. */
   async function toolCallsOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
     const detail = await (await get("/api/dashboard/runs/run-1", session)).json();
     return detail.phases[0].workers[0].tries[0].toolCalls;
   }
 
-  /** The try's transcript response. */
   async function responseOf(transcript: string, provider?: Step["provider"]) {
     const session = await seedTry(transcript, provider);
     const r = await get("/api/dashboard/runs/run-1/tries/step-1/transcript", session);
@@ -1096,7 +1076,6 @@ describe("stakes and run attachments", () => {
         reviewed_at: due("2026-04-02T10:00:00Z"),
         content_hash: null,
       },
-      // Deleted stake without grades: must not appear in stakes or deletedStakes.
       {
         factory: "f",
         stake: "z-deleted-no-grades",
@@ -1356,7 +1335,6 @@ describe("access requests and owner-only administration", () => {
     expect(denied.status).toBe(200);
     expect(await denied.json()).toMatchObject({ login: "mallory", status: "denied", decidedAt: expect.any(String) });
 
-    // Already decided: 409; unknown login: 404.
     expect((await post("/api/dashboard/access-requests/bob/deny", {}, owner)).status).toBe(409);
     expect((await post("/api/dashboard/access-requests/nobody/approve", {}, owner)).status).toBe(404);
   });
@@ -1433,7 +1411,6 @@ describe("the rewind and rerun routes", () => {
     });
 
   test("restart hands the state_seq gate and the Workspace to the engine, and refuses a Workspace it does not know with 400", async () => {
-    // communication verification: the Workspace reaches the engine intact, or as absent.
     stored.run = implementRun();
     const session = await ownerCookie();
     const restart = (body: unknown) =>
@@ -1459,10 +1436,8 @@ describe("the rewind and rerun routes", () => {
   test.each(["rewind", "rerun"] as const)(
     "%s needs a signed-in owner or member: no session and a pending user both get 401",
     async (action) => {
-      // result verification: the route refuses before the engine is called.
       stored.run = implementRun();
       expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
-      // A pending user's sign-in issues no session cookie, so the request has no session to act with.
       const { callback } = await signIn("mallory");
       expect(cookies(callback).find((c) => c.startsWith("__Host-factory_session="))).toBeUndefined();
       expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 })).status).toBe(401);
@@ -1473,7 +1448,6 @@ describe("the rewind and rerun routes", () => {
   test.each(["rewind", "rerun"] as const)(
     "%s hands the step and the state_seq gate to the engine and answers 200 with the run",
     async (action) => {
-      // result verification: the response carries the run as it is now.
       stored.run = implementRun();
       const session = await ownerCookie();
       const r = await postStep(action, "run-1", { step: "PLAN", stateSeq: 3 }, session);
@@ -1484,7 +1458,6 @@ describe("the rewind and rerun routes", () => {
   );
 
   test.each(["rewind", "rerun"] as const)("%s forwards optional revert boolean to the engine", async (action) => {
-    // communication verification: revert true and false reach the engine intact.
     stored.run = implementRun();
     const session = await ownerCookie();
     expect((await postStep(action, "run-1", { step: "PLAN", stateSeq: 3, revert: true }, session)).status).toBe(200);
@@ -1496,7 +1469,6 @@ describe("the rewind and rerun routes", () => {
   });
 
   test.each(["rewind", "rerun"] as const)("%s takes an omitted state_seq as no gate", async (action) => {
-    // communication verification: the engine receives no gate.
     stored.run = implementRun();
     const session = await ownerCookie();
     expect((await postStep(action, "run-1", { step: "PLAN" }, session)).status).toBe(200);
@@ -1506,7 +1478,6 @@ describe("the rewind and rerun routes", () => {
   test.each(["rewind", "rerun"] as const)(
     "%s answers 400 for a body without a string step or with a bad state_seq or revert, and never reaches the engine",
     async (action) => {
-      // result verification: each malformed body is refused before the engine is called.
       stored.run = implementRun();
       const session = await ownerCookie();
       for (const body of [
@@ -1530,7 +1501,6 @@ describe("the rewind and rerun routes", () => {
     ["wrong_state", 409],
     ["revert_failed", 409],
   ] as const)("an engine %s refusal answers %s with its message", async (kind, status) => {
-    // result verification: the route maps the engine's refusal kind to a status.
     stored.run = implementRun();
     stepRefusal = new RunActionError(kind, `refused: ${kind}`);
     const session = await ownerCookie();

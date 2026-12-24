@@ -1,7 +1,3 @@
-/**
- * features/waits/questions.feature (spec #178) as application tests, one per scenario. Red until AWAIT_ANSWER exists: each test fails
- * at the first assertion of the missing behavior, after its setup has run. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh).
- */
 import { afterEach, describe, expect, vi } from "vitest";
 
 import { RunActionError } from "../src/engine-actions.js";
@@ -25,7 +21,6 @@ describe("Questions (features/waits/questions.feature)", () => {
   });
 
   dbTest("Worker asks a question with options and releases the sandbox", async () => {
-    // state verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
 
@@ -40,7 +35,6 @@ describe("Questions (features/waits/questions.feature)", () => {
   });
 
   dbTest("Owner or Member answers a Question with a chosen option", async () => {
-    // communication verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -57,7 +51,6 @@ describe("Questions (features/waits/questions.feature)", () => {
   });
 
   dbTest("Owner or Member answers a Question in free text", async () => {
-    // result verification
     const { db } = await freshDb();
     const w = await startWaits(db, "spec");
     await enterWait(w, "AWAIT_ANSWER", { skill: "question", prompt: "Which API version should the change target?" });
@@ -70,7 +63,6 @@ describe("Questions (features/waits/questions.feature)", () => {
   });
 
   dbTest("Stale stateSeq on a Question answer is refused", async () => {
-    // state verification
     const { db } = await freshDb();
     const w = await startWaits(db, "triage");
     await enterWait(w, "AWAIT_ANSWER", QUESTION);
@@ -81,7 +73,6 @@ describe("Questions (features/waits/questions.feature)", () => {
   });
 
   dbTest("Unanswered Question escalates after 7 days", async () => {
-    // state verification
     const { db } = await freshDb();
     const entered = Date.parse("2026-11-01T09:00:00Z");
     vi.useFakeTimers({ toFake: ["Date"] });

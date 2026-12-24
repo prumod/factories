@@ -1,4 +1,3 @@
-/** The core's templates (core-templates.tsx) against golden Markdown. */
 import { describe, expect, it } from "vitest";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
@@ -9,18 +8,15 @@ import { golden, runWith } from "./fixtures.js";
 import { ENGINE_DEF } from "./engine-definition.js";
 
 const cfg = load(ENGINE_DEF);
-/** This repo's definition, with the members a test fixes (e.g. `limit`) replaced. */
 const factory = (over: Record<string, unknown> = {}): Config =>
   new Proxy(cfg, { get: (t, k) => (Object.hasOwn(over, k) ? over[k as string] : Reflect.get(t, k, t)) });
 const maxThree = { limit: () => 3 };
-/** Run the handler of `event` (as cfg.emit does), with a test run and a test definition. */
 const message = <N extends EventName>(
   event: N,
   fields: Partial<Run>,
   data: EventData[N],
   over: Record<string, unknown> = maxThree,
 ) => render(() => cfg.handlers.get(event)!({ run: runWith(fields), factory: factory(over), ...data }));
-/** A stage of the given kind, with the members a test fixes replaced. */
 const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): StageContext => ({
   id: kind,
   kind,

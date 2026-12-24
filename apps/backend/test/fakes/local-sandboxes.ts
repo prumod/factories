@@ -1,14 +1,4 @@
 import { SANDBOX_HOME } from "../../src/opensandbox.js";
-/**
- * OpenSandbox as the step tests fake it: each sandbox is a local directory that stands in for its filesystem root.
- * Commands run in `sh` with every /workspace path moved under that directory; the Claude command calls the agent
- * callback instead. Records every create, command and upload.
- *
- * Commands reach the fake through the real OpenSandbox client (`src/opensandbox.ts`): the fake answers the HTTP
- * requests that client makes (the execd endpoint lookup, a command, a background command's status and its interrupt).
- * A fault a hook injects (`faultHooks`) fails the way a real server's would, so the client classifies it itself.
- * A background command's status lives in this object, not in the client that started it: a new Orchestrator reads it.
- */
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,56 +24,39 @@ export interface AgentCall {
   sandbox: string;
 }
 
-/** What the fake Claude Code does in the sandbox: write files under call.root; returns its exit code. */
 export type Agent = (call: AgentCall) => number | void;
 
-/** An HTTP request the fake server gets. `command` is the command the call is for (an endpoint lookup is for the call it precedes). */
 export interface ServerRequest {
   kind: "endpoint" | "command" | "status" | "interrupt";
   sandbox: string;
   command: string;
 }
 
-/**
- * How the fake server answers a request instead of serving it: the connection fails, the server answers an HTTP status,
- * or (`drop`) the connection resets after the server took the request, so a background command starts with no id returned.
- */
 export type ServerFault = { unreachable: true } | { status: number; body?: string } | { drop: true };
 
-/** A Claude turn the fake holds mid-run (`holdNextTurn`). */
 export interface AgentTurn {
-  /** Resolves once the agent is running. */
   started: Promise<void>;
-  /** Let the agent do its work and exit; resolves when its command has ended. */
   finish(): Promise<void>;
-  /** The agent's process dies inside the live sandbox (an OOM kill): its status is a signal's, and it never does its work. */
   die(): Promise<void>;
-  /** The sandbox's server forgets the command (an execd restart): its status is unknown (HTTP 404), and the agent never works. */
   lose(): Promise<void>;
 }
 
-/** A hold the fake keeps for a Claude turn: which turn it takes, and how the test lets the turn go on. */
 interface Hold {
-  /** The skill of the turn it takes; any turn when undefined. */
   skill: string | undefined;
   released: Promise<void>;
   started: () => void;
   ended: () => void;
-  /** The command the turn took, once it started. */
   command?: BackgroundCommand;
 }
 
-/** A background command as execd keeps it: its status, and whether it still may run its agent. */
 interface BackgroundCommand {
   id: string;
   sandbox: string;
   command: string;
   status: CommandStatus;
-  /** The server no longer knows it (`AgentTurn.lose`). */
   lost: boolean;
 }
 
-/** The skill a step's prompt names. */
 function skillOf(command: string): string {
   return /`([a-z]+)` step\. Follow the/.exec(command)?.[1] ?? "?";
 }
@@ -91,10 +64,8 @@ function skillOf(command: string): string {
 const SERVER_URL = "http://sandboxes.test";
 const EXECD = /^\/execd\/([^/]+)(\/command(?:\/status\/([^/]+))?)$/;
 const ENDPOINT_PATH = /^\/v1\/sandboxes\/([^/]+)\/endpoints\/\d+$/;
-/** The Claude command (claude.command): its setup, then `exec claude ...` with its output redirected to two files. */
 const CLAUDE_COMMAND = /^(.*?) && exec claude .* > (\S+) 2> (\S+)$/s;
 
-/** The body of a command call: the command, its environment and whether it runs in the background, as OpenSandbox's client sends them. */
 const commandBody = z.object({
   command: z.string(),
   envs: z.record(z.string(), z.string()).nullish(),
@@ -102,21 +73,18 @@ const commandBody = z.object({
 });
 type CommandBody = z.infer<typeof commandBody>;
 
-/** The response a fault stands for. An unreachable server fails the request itself, as a refused connection does. */
 function faultResponse(fault: ServerFault): Response {
   if ("unreachable" in fault) throw new TypeError("fetch failed");
   if ("drop" in fault) return droppedStream();
   return new Response(fault.body ?? "", { status: fault.status });
 }
 
-/** A stream of execd events, one per line. */
 function buildEvents(list: Array<Record<string, unknown>>): Response {
   return new Response(list.map((event) => `${JSON.stringify(event)}\n`).join(""), {
     headers: { "Content-Type": "text/event-stream" },
   });
 }
 
-/** A command's result as the execd event stream: its output, then the completion event with the exit code. */
 function buildEventStream(result: CommandResult): Response {
   const list: Array<Record<string, unknown>> = [];
   if (result.stdout) list.push({ type: "stdout", text: result.stdout });
@@ -125,7 +93,6 @@ function buildEventStream(result: CommandResult): Response {
   return buildEvents(list);
 }
 
-/** A stream that resets before its first event. */
 function droppedStream(): Response {
   const body = new ReadableStream<Uint8Array>({
     pull: (controller) => {
@@ -135,45 +102,28 @@ function droppedStream(): Response {
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 }
 
-/** The status a command has once its exit code is known: execd adds an `error` for any code but 0. */
 function exitedWith(exitCode: number): CommandStatus {
   return exitCode === 0 ? { running: false, exitCode } : { running: false, exitCode, error: `exit status ${exitCode}` };
 }
 
-/**
- * OpenSandbox with each sandbox a local directory that stands in for its filesystem root.
- * Commands run in `sh` with every /workspace path moved under that directory; the Claude
- * command calls the agent callback instead. Records every create, command and upload.
- */
 export class LocalSandboxes implements SandboxClient {
   roots = new Map<string, string>();
   created: Array<CreateSandbox> = [];
   deleted: Array<string> = [];
-  /** Every command sent, foreground or background. */
   commands: Array<{ id: string; command: string; opts: RunOptions }> = [];
   uploads: Array<{ id: string; path: string; size: number }> = [];
-  /** Snapshots taken right after the inputs are extracted: every file's path relative to the root. */
   extracted: Array<Array<string>> = [];
-  /** Hooks run before a command: return a result to replace it (a Claude command then ends with its exit code). */
   before: Array<(id: string, command: string) => CommandResult | void> = [];
-  /** Hooks offered every HTTP request the fake server gets: a hook returns a fault to answer that request instead. */
   faultHooks: Array<(request: ServerRequest) => ServerFault | void> = [];
-  /** Hooks offered each download: an error a hook returns fails that download, as a dropped connection does. */
   downloadFaults: Array<(path: string) => Error | undefined> = [];
-  /** The ids of the background commands interrupted, in order. */
   interrupted: Array<string> = [];
   private counter = 0;
   private commandCounter = 0;
-  /** The real client that runs commands here: it talks to this fake through `serve`. */
   private readonly client: OpenSandbox;
-  /** The command of the call the client is about to make: its endpoint lookup comes first, synchronously, so the lookup is for it. */
   private endpointCommand = "";
-  /** A non-transport error a command raised inside the fake: the client call rethrows it as itself, not as the HTTP error that carried it. */
   private failures = new Map<string, unknown>();
   private background = new Map<string, BackgroundCommand>();
-  /** The holds waiting for a Claude turn, in order: each is taken by the next turn of its skill. */
   private holds: Array<Hold> = [];
-  /** How many held agents run now, and who waits for the next of them to end (`nextTurnEnd`). */
   private heldRunning = 0;
   private turnEndWaiters: Array<() => void> = [];
 
@@ -183,13 +133,11 @@ export class LocalSandboxes implements SandboxClient {
     });
   }
 
-  /** A fresh sandbox, or, when `restoreFrom` names a snapshot, one with a copy of that snapshot's filesystem. */
   async create(opts: CreateSandbox): Promise<string> {
     this.created.push(opts);
     return this.boot(opts);
   }
 
-  /** A new sandbox: a copy of the snapshot's filesystem when `restoreFrom` is set, else empty; either way its workspace and home exist. */
   private boot(opts: RestoreSandbox): string {
     const id = `sb-${++this.counter}`;
     const root = tmp("factory-sandbox-");
@@ -213,7 +161,6 @@ export class LocalSandboxes implements SandboxClient {
     });
   }
 
-  /** Deleting a sandbox ends its commands: an agent still held never does its work. */
   async delete(id: string): Promise<void> {
     this.deleted.push(id);
     for (const command of this.background.values()) {
@@ -222,19 +169,13 @@ export class LocalSandboxes implements SandboxClient {
     }
   }
 
-  /** Snapshots taken, by sandbox, in order (spec #178). */
   snapshots: Array<{ sandbox: string; snapshot: string }> = [];
-  /** Sandboxes restored from a snapshot, in order (spec #178). */
   restores: Array<{ snapshot: string; sandbox: string }> = [];
-  /** The options of each restore, in order: a test checks their create-time environment (spec #178). */
   restoreOpts: Array<RestoreSandbox> = [];
-  /** Snapshots deleted, by id (spec #178). */
   snapshotsDeleted: Array<string> = [];
-  /** Each live snapshot's directory, which holds a copy of the sandbox's filesystem as it was when snapshotted. */
   private snapshotDirs = new Map<string, string>();
   private metadata = new Map<string, Record<string, string>>();
 
-  /** Snapshots a live sandbox: a copy of its filesystem under a new id. A deleted sandbox cannot be snapshotted. */
   async snapshot(id: string): Promise<string> {
     const root = this.root(id);
     const snapshot = `snap-${id}-${this.snapshots.length + 1}`;
@@ -245,7 +186,6 @@ export class LocalSandboxes implements SandboxClient {
     return snapshot;
   }
 
-  /** A new sandbox with a copy of the snapshot's filesystem. Its options carry no image: the snapshot holds it. */
   async restore(snapshot: string, opts: RestoreSandbox): Promise<string> {
     this.restoreOpts.push(opts);
     return this.create({ ...opts, image: "", restoreFrom: snapshot });
@@ -298,12 +238,10 @@ export class LocalSandboxes implements SandboxClient {
     return this.through(id, this.commandOf(commandId), () => this.client.interruptCommand(id, commandId));
   }
 
-  /** The command a background command's id names; "" for an id the fake never gave. */
   commandOf(commandId: string): string {
     return this.background.get(commandId)?.command ?? "";
   }
 
-  /** A call of the real client for `command`; an error a command raised in the fake comes back as itself. */
   private async through<Value>(id: string, command: string, call: () => Promise<Value>): Promise<Value> {
     this.endpointCommand = command;
     try {
@@ -315,7 +253,6 @@ export class LocalSandboxes implements SandboxClient {
     }
   }
 
-  /** The HTTP server of the fake: the execd endpoint lookup, commands, and a background command's status and interrupt. */
   private async serve(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = new URL(String(input));
     const endpoint = ENDPOINT_PATH.exec(url.pathname);
@@ -336,7 +273,6 @@ export class LocalSandboxes implements SandboxClient {
     const body = commandBody.safeParse(JSON.parse(String(init?.body)));
     if (!body.success) return new Response("not a command call", { status: 400 });
     const fault = this.fault({ kind: "command", sandbox, command: body.data.command });
-    // A dropped background call drops after the server took it: the command starts, and its id never reaches the caller.
     if (fault && "drop" in fault && body.data.background) this.startBackground(sandbox, body.data);
     return fault ? faultResponse(fault) : this.serveCommand(sandbox, body.data);
   }
@@ -370,7 +306,6 @@ export class LocalSandboxes implements SandboxClient {
     });
   }
 
-  /** As execd: an interrupt of a command that is not running is refused (HTTP 500), and its status stays. */
   private serveInterrupt(commandId: string): Response {
     const command = this.background.get(commandId);
     if (!command?.status.running) return new Response("command is not running", { status: 500 });
@@ -387,10 +322,6 @@ export class LocalSandboxes implements SandboxClient {
     return undefined;
   }
 
-  /**
-   * Start a background command; returns its id. The Claude command runs its setup in `sh`, truncates its output files as its
-   * redirections do, then calls the agent: at once, or when a test releases the turn it holds (`holdNextTurn`).
-   */
   private startBackground(sandbox: string, body: CommandBody): string {
     const id = `cmd-${++this.commandCounter}`;
     const command: BackgroundCommand = {
@@ -408,7 +339,7 @@ export class LocalSandboxes implements SandboxClient {
     else {
       const root = this.root(sandbox);
       const local = (path: string) => path.replaceAll("/workspace", `${root}/workspace`);
-      mkdirSync(join(root, "workspace/repo"), { recursive: true }); // a test that loaded no inputs has an empty one
+      mkdirSync(join(root, "workspace/repo"), { recursive: true });
       const setup = spawnSync("sh", ["-c", local(claude[1]!)], { cwd: join(root, "workspace"), encoding: "utf8" });
       if (setup.status !== 0) command.status = exitedWith(setup.status ?? 1);
       else {
@@ -439,10 +370,6 @@ export class LocalSandboxes implements SandboxClient {
     hold.ended();
   }
 
-  /**
-   * Resolves when the next held agent ends (finished, died or lost), or at once when none runs: a test clock's sleep that
-   * waits for it keeps an Orchestrator waiting on a held agent from spending the step's time while the test acts.
-   */
   nextTurnEnd(): Promise<void> {
     if (this.heldRunning === 0) return Promise.resolve();
     return new Promise((resolve) => {
@@ -454,13 +381,11 @@ export class LocalSandboxes implements SandboxClient {
     try {
       command.status = exitedWith(this.agent(call) ?? 0);
     } catch (error) {
-      // The fake's own failure (a test's agent threw): the next call on the sandbox raises it.
       this.failures.set(command.sandbox, error);
       command.status = exitedWith(1);
     }
   }
 
-  /** The result a `before` hook gives a command in place of its own; undefined when no hook replaces it. */
   private replaced(id: string, command: string): CommandResult | undefined {
     for (const hook of this.before) {
       const result = hook(id, command);
@@ -474,7 +399,6 @@ export class LocalSandboxes implements SandboxClient {
     if (replaced) return replaced;
     const root = this.root(id);
     if (command.startsWith("tar -xzf /workspace/.factory-input.tgz -C / ")) {
-      // The real command also sets git's safe.directory globally: not on this host.
       const extract = spawnSync(
         "sh",
         [
@@ -510,11 +434,6 @@ export class LocalSandboxes implements SandboxClient {
     return index < 0 ? undefined : this.holds.splice(index, 1)[0];
   }
 
-  /**
-   * Hold the agent of the next Claude turn (of `skill`, when given) mid-run: `started` resolves once the agent is running,
-   * and the agent works and exits only on `finish()`. The Orchestrator that started it may die meanwhile; the agent goes on
-   * in the sandbox, as a real one does. Several holds wait in order, one per turn.
-   */
   holdNextTurn(skill?: string): AgentTurn {
     let release!: () => void;
     let started!: () => void;

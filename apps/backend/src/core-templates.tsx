@@ -1,7 +1,3 @@
-/**
- * Core-owned .tsx templates for Code host messages, PR bodies,
- * and Foreman prompt. Factory repos no longer duplicate these .tsx files.
- */
 import {
   ChecksTable,
   CommandOutput,
@@ -20,7 +16,6 @@ import {
 import { STAKE_GRADING_PROMPT } from "./stakes.js";
 import type { EventName, Handler, On } from "./templates.js";
 
-/** Events whose templates are owned by the core. */
 export const CORE_TEMPLATE_EVENTS: ReadonlyArray<EventName> = [
   "deliverable",
   "output-comment",
@@ -52,7 +47,6 @@ function escapeGateReason(reason: string): string {
     .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`);
 }
 
-/** Register all core-owned templates on `on`. */
 export function registerCoreTemplates(on: On): void {
   on("deliverable", ({ run, deliverable, verification }) => (
     <>
@@ -452,7 +446,6 @@ export function registerCoreTemplates(on: On): void {
   on("grading-prompt", () => <>{STAKE_GRADING_PROMPT}</>);
 }
 
-/** Return a fresh Map of all core-owned template handlers. */
 export function coreHandlers(): Map<EventName, Handler<any>> {
   const handlers = new Map<EventName, Handler<any>>();
   registerCoreTemplates((event, handler) => {

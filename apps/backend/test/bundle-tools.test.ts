@@ -1,4 +1,3 @@
-/** The agent tools bundle script (docker/bundle-tools.sh), which the image builds into /opt/factory-tools. */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +26,6 @@ describe("the agent tools bundle's incident canary", () => {
   });
 
   test("adding an empty marker changes the ID that triggers a tools volume refresh", () => {
-    // Each image build starts with an empty target. Reuse the script's actual ID command.
     const build = (canary: boolean) => {
       const dir = tmpPath();
       mkdirSync(join(dir, "share"));

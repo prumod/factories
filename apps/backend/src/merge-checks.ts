@@ -65,7 +65,6 @@ export async function mergeChecks(
   return { app, current, passed };
 }
 
-/** GitHub enforces the same evidence under the installation's identity. Never accept another App's check. */
 export async function publishChecks(
   github: GitHubApi,
   repo: string,

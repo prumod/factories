@@ -75,7 +75,6 @@ describe("agy runner", () => {
         expect(sawAuth).toBe(true);
         const savedStep = w.mem.steps.get(step.id)!;
         expect(savedStep.models_used).toEqual(["gemini-4-neon-medium"]);
-        // Auth token cleanup command ran after agy
         expect(w.sb.commands.some((c) => c.command.includes(`rm -f ${agy.SANDBOX_AUTH_STAGE}`))).toBe(true);
       } finally {
         foreman.provider = prevProvider;

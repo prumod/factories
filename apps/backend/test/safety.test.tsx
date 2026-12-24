@@ -1,7 +1,3 @@
-/**
- * Every template, rendered against every kind of run, must print clean Markdown:
- * no leaked JavaScript values, no loose HTML tags, no broken spacing.
- */
 import { describe, expect, it } from "vitest";
 import { load } from "../src/config.js";
 import type { Config } from "../src/config.js";
@@ -32,7 +28,6 @@ const verdict = {
   ],
 };
 
-/** The kinds of run a template can meet. */
 const RUNS: Record<string, Record<string, unknown>> = {
   "nothing yet": { ...base },
   "first attempt": { ...base, plan, verdict },
@@ -74,11 +69,9 @@ const prData = {
 };
 
 const cfg = load(ENGINE_DEF);
-/** The definition with no protected paths and no test command. */
 const bare: Config = new Proxy(cfg, {
   get: (t, k) => (k === "protectedPaths" ? [] : k === "testCommand" ? null : Reflect.get(t, k, t)),
 });
-/** A stage for the prompts: its Worker's prompt and the members a test fixes. */
 const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): StageContext => ({
   id: kind,
   kind,
@@ -92,7 +85,6 @@ const stageOf = (kind: StageContext["kind"], over: Partial<StageContext> = {}): 
   ...over,
 });
 
-/** The event data for each message of the core's templates. */
 const PROMPT_EVENTS = [
   "stage-prompt",
   "stage-gates-prompt",
@@ -139,7 +131,6 @@ const MESSAGE_EVENTS: { [N in MessageEvent]: Array<EventData[N]> } = {
   ],
 };
 
-/** Every template with every set of data, by the name the test reports. */
 const TEMPLATES: Record<string, (run: Run) => string> = {};
 const handler = (event: EventName) => cfg.handlers.get(event)!;
 for (const [event, list] of Object.entries(MESSAGE_EVENTS)) {

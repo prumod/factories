@@ -1,11 +1,3 @@
-/**
- * The blueprint interpreter: the run state machine of a factory.
- *
- * A run starts in RECEIVED and follows the Scope driver's Transitions. Gates and Questions pause a
- * Stage and release its sandbox until someone replies. The root Scope's end runs delivery guardrails,
- * then Grading when needed, and opens a pull request. The scheduler records each Move in Postgres
- * so a restarted Orchestrator can resume the run from its last completed state.
- */
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -73,30 +65,22 @@ type Dict = Record<string, any>;
 export const WAIT_STATES: ReadonlyArray<string> = FIXED_WAIT_STATES;
 export const TERMINAL: ReadonlyArray<string> = TERMINAL_STATES;
 
-/** Whether a step runs in this state: a leaf stage of the blueprint, or a core phase. */
 export function isStepState(cfg: Pick<Config, "blueprint">, state: string): boolean {
   return CORE_PHASES.includes(state) || (cfg.blueprint?.stages.has(state) ?? false);
 }
 
-/** Whether an agent runs in this state: a stage or the Grading phase (OPEN_PR runs no agent). */
 export function isAgentState(cfg: Pick<Config, "blueprint">, state: string): boolean {
   return state !== "OPEN_PR" && isStepState(cfg, state);
 }
 
-/** States a run can be stopped from via Stop: queued, active steps, or waits. */
 export function isStoppable(cfg: Pick<Config, "blueprint">, state: string): boolean {
   return state === QUEUED_STATE || isStepState(cfg, state) || isWaitState(state);
 }
 
-/** States a run can be rewound or rerun from: every state Stop or Continue acts on. */
 export function isRewindable(cfg: Pick<Config, "blueprint">, state: string): boolean {
   return isStoppable(cfg, state) || isResumableState(state);
 }
 
-/**
- * Seconds a run may stay in `state` before escalating, or null when the state has no timeout.
- * Queued, resumable, and permanent terminal states never time out. Steps and human waits use timeouts_minutes.
- */
 export function stateTimeoutS(cfg: Pick<Config, "timeoutS">, state: string): number | null {
   const desc = describeRunState(state);
   if (desc.lifecycle === "Queued" || desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal")
@@ -104,10 +88,6 @@ export function stateTimeoutS(cfg: Pick<Config, "timeoutS">, state: string): num
   return cfg.timeoutS(state);
 }
 
-/**
- * Where a run is in its life: not started (queued), being worked on (active), waiting on a human,
- * or over (done: DONE, REJECTED, ESCALATED, CANCELLED).
- */
 export type RunPhase = "queued" | "active" | "waiting" | "done";
 
 export function runPhase(run: { state: string }): RunPhase {
@@ -118,38 +98,22 @@ export function runPhase(run: { state: string }): RunPhase {
   return "waiting";
 }
 export const TICK_INTERVAL_MS = 5000;
-/**
- * A gap between two ticks longer than this means the engine was not running (host suspended
- * or off, factory stopped). Ticks normally run every TICK_INTERVAL_MS; the margin covers slow
- * GitHub polls. State timeouts do not count the gap.
- */
 export const DOWNTIME_GAP_S = 120;
-/** How often a tick looks for orphaned sandboxes (sweepSandboxes). A sandbox nobody deletes costs money until it times out. */
 export const SANDBOX_SWEEP_INTERVAL_S = 60;
-/** How often the issue of an incident whose run waits for the fix is read again; a new process reads it at once. */
 export const INCIDENT_CHECK_INTERVAL_S = 300;
-/** How long recovery tries to list the sandboxes after an Orchestrator restart before it re-attaches nothing. */
 export const RECOVER_LIST_S = 60;
 const UNREADABLE_RUN_REASON = "the run was stored before the definition format was recorded";
 
-/** Python's s[:n]: the first n code points. */
-/**
- * An unfinished run stored before the definition format was recorded. The factory cannot advance it, so it holds no
- * concurrency slot, blocks no new run for its issue and is left alone by recovery; an operator can only cancel it.
- */
 export function isUnreadableOpenRun(run: Pick<Run, "definition_format" | "state">): boolean {
   return run.definition_format === null && !isTerminalState(run.state);
 }
 
-/** A piece of a notice: text, which is escaped for Slack, or a link the factory builds, whose URL is not. */
 export type NoticePart = string | { url: string; label: string };
 
-/** Text in Slack's mrkdwn with no markup of its own: `&`, `<` and `>` are the only characters Slack reads as control. */
 function slackText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-/** Was the ticket assigned to the factory again after this run ended? */
 function reassignedAfter(t: Ticket, run: Run): boolean {
   return !!t.assigned_at && new Date(t.assigned_at).getTime() > run.state_entered_at.getTime();
 }
@@ -159,7 +123,6 @@ function cut(text: string, limit: number): string {
   return codePoints.length <= limit ? text : codePoints.slice(0, limit).join("");
 }
 
-/** Python's str() of a value that may be None. */
 function pythonStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
@@ -171,13 +134,11 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** A route a Worker chose and where it leads. */
 interface Picked {
   route: BlueprintRoute;
   next: Next;
 }
 
-/** A move was refused because another move came first: the engine acted on a run it had read before. */
 export class RunChangedError extends Error {
   constructor(run: Pick<Run, "id" | "state">) {
     super(`run ${run.id} changed since it was read in ${run.state}`);
@@ -194,23 +155,16 @@ function formatThreadPrompt(prompt: RunThreadPrompt | null): string | null {
 
 export class Engine<C extends Ctx = Ctx> {
   lastIntake = 0;
-  /**
-   * When the last orphaned-sandbox sweep ran, in seconds (see SANDBOX_SWEEP_INTERVAL_S). Starts at construction: recover()
-   * has just reaped what an Orchestrator restart left, so the first periodic sweep waits one interval.
-   */
   lastSandboxSweep = Date.now() / 1000;
   readonly validateTicket: ValidateFunction;
-  /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
   private readonly actions: EngineRunActions;
   private readonly foreman: ForemanThread;
-  /** The subscribers of this factory's events, wired once at startup. */
   private readonly bus: EventBus;
 
   constructor(readonly ctx: EngineCtx<C>) {
     this.bus = createEngineBus(ctx);
     const schema = JSON.parse(readFileSync(ctx.cfg.schemaPath("ticket.schema.json"), "utf8"));
-    // Like jsonschema.validate: strict off, and "format" is an annotation, not an assertion.
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
     this.actions = createRunActions({
       ctx,
@@ -234,19 +188,10 @@ export class Engine<C extends Ctx = Ctx> {
     return this.ctx.db;
   }
 
-  // ---- lifecycle ----
-
-  /**
-   * After an Orchestrator restart: each step that was running is re-attached to its sandbox, where its agent kept
-   * working, or interrupted with the reason, to run again uncounted (reattach.ts decides). Then every sandbox of this
-   * factory that no re-attached step holds is deleted. Nothing else runs in this process yet.
-   */
   async recover(): Promise<void> {
     await this.db.recoverFollowUpDecisions(this.ctx.cfg.name);
-    // The outage that ends here is stored as downtime before a re-attached step counts its time.
     await this.db.heartbeat(now(), DOWNTIME_GAP_S);
     const running = await this.db.runningSteps(this.ctx.cfg.name);
-    // Only a re-attach waits for OpenSandbox to answer the listing. Otherwise it is listed once, as before re-attach.
     const reattaching = (this.ctx.reattach ?? true) && running.length > 0;
     const listed = await this.listForRecovery(reattaching ? RECOVER_LIST_S : 0);
     const held = new Set<string>();
@@ -274,7 +219,6 @@ export class Engine<C extends Ctx = Ctx> {
         sandbox: listed && this.presenceOf(step, listed),
       });
       if (plan.kind === "reattach") {
-        // Held even when the fence fails: a step that is not started keeps its sandbox for the sweep to judge, not for recovery to delete.
         held.add(step.sandbox_id!);
         if (await this.db.recordReattach(step, now())) {
           log.info(`step ${step.id} re-attached to its sandbox ${step.sandbox_id} after an Orchestrator restart`);
@@ -304,7 +248,6 @@ export class Engine<C extends Ctx = Ctx> {
     return this.foreman.decide(runId, id, approve);
   }
 
-  /** The Harness the loaded definition gives the Step, if it can still run. */
   private stageHarness(step: Step): Harness | null {
     const blueprint = this.ctx.cfg.blueprint;
     if (step.follow_up_id) {
@@ -319,10 +262,6 @@ export class Engine<C extends Ctx = Ctx> {
     return assignmentFor(this.ctx.cfg, step.state, step.role).provider;
   }
 
-  /**
-   * Every sandbox the server lists, for recovery. With a budget, OpenSandbox may still be starting: the listing is tried
-   * again, waiting longer each time, until the budget is spent. Null when it never answered; recovery then re-attaches nothing.
-   */
   private async listForRecovery(budgetS: number): Promise<Array<SandboxInfo> | null> {
     const timer = clock(this.ctx.clock);
     const startMs = timer.now();
@@ -341,7 +280,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Whether the listing holds the step's sandbox as this factory's own sandbox of that step. */
   private presenceOf(step: Step, listed: Array<SandboxInfo>): SandboxPresence {
     const info = listed.find((sb) => sb.id === step.sandbox_id);
     if (info === undefined) return "missing";
@@ -353,16 +291,10 @@ export class Engine<C extends Ctx = Ctx> {
     return (sb.metadata || {}).factory === this.ctx.cfg.name && ((sb.metadata || {})["factory-env"] || null) === env;
   }
 
-  /** The sandboxes this factory created. Another factory on the same Docker host may list the same sandboxes, so only its own. */
   private async ownSandboxes(): Promise<Array<SandboxInfo>> {
     return (await this.ctx.sandboxes.list()).filter((sb) => this.isOwn(sb));
   }
 
-  /**
-   * Delete this factory's orphaned sandboxes: those that no running step holds. A delete that failed (OpenSandbox's
-   * delete does not raise), or a run that moved on while its step kept running, leaves one. It runs while steps run,
-   * so it deletes only what sandboxIsLive says no step needs. A failure is logged per sandbox; the sweep never throws.
-   */
   async sweepSandboxes(): Promise<void> {
     let sandboxes: Array<SandboxInfo>;
     try {
@@ -376,7 +308,6 @@ export class Engine<C extends Ctx = Ctx> {
         if (await this.sandboxIsLive(sb)) continue;
         await this.ctx.sandboxes.delete(sb.id);
         log.info(`reaped orphaned sandbox ${sb.id}`);
-        // The step ended with this sandbox, or never recorded one, so it is interrupted. A step that holds a different sandbox keeps running.
         const stepId = sb.metadata?.["factory-step"];
         const step = stepId ? await this.db.getStep(stepId) : null;
         if (
@@ -392,13 +323,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * Whether a running step still holds this sandbox at the same run state and state_seq, with no pending Revert.
-   * Follow-ups and conditional start Transitions can run outside Stage states. A running step with no sandbox id is in
-   * AgentSandbox.enter()'s creation window (the sandbox exists, the step has not recorded it), so that sandbox counts as
-   * live and the sweep must not delete it mid-creation. If the run moved on in that window, enter() deletes the sandbox
-   * itself; if the step ends without recording it, the next sweep finds the step no longer running and deletes it.
-   */
   private async sandboxIsLive(sb: SandboxInfo): Promise<boolean> {
     const runId = sb.metadata?.["factory-run"];
     const stepId = sb.metadata?.["factory-step"];
@@ -424,7 +348,6 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** Run a claimed step in the background (engine.py start_step_thread). */
   startStep(stepId: string): void {
     const p = this.ctx
       .execute(this.ctx, stepId)
@@ -443,12 +366,11 @@ export class Engine<C extends Ctx = Ctx> {
       try {
         await sleep(TICK_INTERVAL_MS, undefined, { signal });
       } catch {
-        return; // aborted
+        return;
       }
     }
   }
 
-  /** Deliver this factory's pending events. A failure is logged: a later tick tries again, and the run does not wait for it. */
   async dispatchEvents(): Promise<void> {
     try {
       await dispatchPending(this.db, this.bus, this.ctx.cfg.name, (text) => this.ctx.redactor.text(text));
@@ -482,23 +404,19 @@ export class Engine<C extends Ctx = Ctx> {
         await this.intake();
       }
     } finally {
-      await this.repairThreads(); // logs its own failure: a failed intake must not leave runs without a thread
+      await this.repairThreads();
     }
-    // No step reads or pushes under a name that may now belong to another repository.
     if (this.ctx.intake.repository && !this.targetFollowed) return;
-    // A Revert a crash left pending finishes first: its branch push is the one the run's state waits on.
     for (const run of (await this.db.pendingReverts(this.ctx.cfg.name)).filter(
       (run) => run.definition_format !== null,
     )) {
       const pending = run.revert_pending;
       if (!pending) continue;
       try {
-        // Before the push, as operatorMove does for a Revert: stop the superseded sandbox before restoring the branch.
         const beforePush = async () => {
           await this.killCurrentSandbox(run);
         };
         if (await this.ctx.pushBroker.recover(run, beforePush)) {
-          // The Revert's move makes the state change in its own transaction: the snapshot it spends is deleted here, as move() does.
           const spent = spentSnapshot(run, pending.move.state, pending.move.fields);
           if (spent) await this.discardSnapshot(spent);
           await this.announce(run, pending.move.state, pending.move.reason);
@@ -524,21 +442,12 @@ export class Engine<C extends Ctx = Ctx> {
         else log.exception(`advancing run ${run.id} failed`, error);
       }
     }
-    // After the open runs, so a slow GitHub delays no active run.
     await this.continueFixedRuns();
   }
 
-  /** When each waiting incident's issue was last read in this process, in seconds, by key. */
   private readonly incidentChecks = new Map<string, number>();
-  /** Fix commits the core this process runs does not contain, as `repository@commit`: its revision cannot change. */
   private readonly undeployedFixes = new Set<string>();
 
-  /**
-   * Continue each run that escalated with an incident once the incident's fix is deployed: its issue was closed as
-   * completed by a merged pull request or a commit, and the core this process runs (`ctx.revision`) contains that
-   * commit. A deploy starts a new process, which reads every waiting incident on its first tick. A run that moved since
-   * its escalation waits no more; an issue closed any other way leaves the run to a person.
-   */
   private async continueFixedRuns(): Promise<void> {
     const { incidents: tracker, revision } = this.ctx;
     if (!tracker || !revision) return;
@@ -562,14 +471,11 @@ export class Engine<C extends Ctx = Ctx> {
         await this.actions.continueFixed(incident.run_id, incident.state_seq, reason);
         log.info(`run ${incident.run_id}: ${reason}`);
       } catch (error) {
-        // A run an operator moved meanwhile is no longer waiting; anything else is read again after the interval.
         if (error instanceof RunActionError) log.info(`run ${incident.run_id}: not continued: ${error.message}`);
         else log.exception(`reading incident ${incident.url} of run ${incident.run_id} failed`, error);
       }
     }
   }
-
-  // ---- intake ----
 
   async intake(): Promise<void> {
     await this.followTarget();
@@ -592,22 +498,15 @@ export class Engine<C extends Ctx = Ctx> {
         }
       } catch (error) {
         if (!(error instanceof RunChangedError)) throw error;
-        log.info(error.message); // an operator action moved the run meanwhile; the next tick reads it again
+        log.info(error.message);
       }
     }
   }
 
-  /** Whether this process has found the target repository by its id yet: until then the name in factory.yaml may be another repository's. */
   private targetFollowed = false;
 
-  /** The repository names whose runs GitHub has already been asked about in this process. */
   private claimedNames = new Set<string>();
 
-  /**
-   * Runs stored before tickets carried a repository id know their repository only by the name in their ref. Ask GitHub
-   * what repository each such name is (a renamed repository answers to its old name until another takes it) and record
-   * its id on those runs, so the rename that follows brings them up to the new name.
-   */
   private async claimLegacyRuns(): Promise<void> {
     for (const name of await this.db.unclaimedRepoNames()) {
       const key = name.toLowerCase();
@@ -617,21 +516,14 @@ export class Engine<C extends Ctx = Ctx> {
         const found = await this.ctx.intake.identify?.(name);
         if (found) await this.db.claimRuns(name, found.id);
       } catch (error) {
-        this.claimedNames.delete(key); // the next tick asks again
+        this.claimedNames.delete(key);
         log.warning(`could not ask GitHub which repository ${name} is: ${errText(error)}`);
       }
     }
   }
 
-  /** The target repository's name as GitHub gave it last tick, to log a change once. */
   private targetName: string | null = null;
 
-  /**
-   * Find the target repository by the id it had when this factory first read it, not by the name in factory.yaml:
-   * GitHub may have renamed it, and another repository may have taken the old name. The intake, the clone and the
-   * push use its current name from here on, and the runs it started are brought up to that name, so an issue that
-   * has a run is never started twice.
-   */
   private async followTarget(): Promise<void> {
     const { cfg, intake } = this.ctx;
     if (!intake.repository) return;
@@ -651,12 +543,6 @@ export class Engine<C extends Ctx = Ctx> {
     this.targetName = repo.name;
   }
 
-  /**
-   * A RECEIVED run of this factory for the ticket. `after` is the issue's latest run as the caller
-   * saw it (or undefined to insert unconditionally); null when another run for the issue came first.
-   * `workspace` (default: the factory's `runs.new.workspace`) says where the run starts: on a branch of its own, or, with
-   * `current-checkout`, on the branch of the run `after` when that run has one.
-   */
   private async startRun(
     t: Ticket,
     automation: string | null,
@@ -722,14 +608,11 @@ export class Engine<C extends Ctx = Ctx> {
     };
   }
 
-  /** The ticket as a run stores it: its title, body and comments redacted, like every other stored text. */
   private storedTicket(t: Ticket): Ticket {
     return redactTicket(t, (text) => this.ctx.redactor.text(text));
   }
 
-  /** Throws when the ticket does not match ticket.schema.json, so no run can start from it. */
   private assertTicket(t: Ticket): void {
-    // Typed as boolean so the ajv type predicate does not narrow `t` to never in the throw branch.
     const valid: boolean = this.validateTicket(t);
     if (!valid) {
       throw new Error(
@@ -738,7 +621,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** A new run id: `run-` then the UTC start date (YYYYMMDD) then six random hex digits. */
   private newRunId(): string {
     const d = now().toISOString();
     return `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
@@ -753,8 +635,6 @@ export class Engine<C extends Ctx = Ctx> {
   private stage(id: string): FlatStage {
     return stageOf(this.blueprint, id);
   }
-
-  // ---- operator actions (delegated to engine-actions.ts) ----
 
   answerRun(runId: string, answer: string, stateSeq: number): Promise<RunActionOutcome> {
     return this.actions.answerRun(runId, answer, stateSeq);
@@ -792,13 +672,6 @@ export class Engine<C extends Ctx = Ctx> {
     return this.actions.replyRun(runId, stateSeq, reply);
   }
 
-  // ---- moves ----
-
-  /**
-   * The only way a run changes state: one transaction that also writes run_states. It applies only
-   * if the run is still as `run` was read; otherwise it throws RunChangedError and changes nothing.
-   */
-  /** `rework` names the Stage this move sends the work back to, when it counts as a send-back: its rework count rises with the move. */
   async move(
     run: Run,
     state: string,
@@ -808,7 +681,6 @@ export class Engine<C extends Ctx = Ctx> {
     events: Array<NewEvent> = [],
     rework: string | null = null,
   ): Promise<void> {
-    // The one write to run_states: its reason is redacted here, whatever text the caller built it from.
     const stored = this.ctx.redactor.text(reason);
     const spent = spentSnapshot(run, state, fields);
     const scope = run.scope_handoff?.stage;
@@ -833,10 +705,6 @@ export class Engine<C extends Ctx = Ctx> {
     await this.announce(run, state, stored);
   }
 
-  /**
-   * Whether a move to `state` ends the fix credit the run holds. It ends on any implement entry (that entry spends it), and on
-   * any move out of the credit Scope's subtree, delivery phases included. A Stop, an Escalate, a wait and a Continue keep it.
-   */
   private losesFixCredit(run: Run, state: string): boolean {
     const scope = run.fix_credit_scope;
     if (scope === undefined || scope === null) return false;
@@ -849,18 +717,11 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** What a committed move leaves behind: its log line, and a Run Thread when the state needs a person. */
   private async announce(run: Run, state: string, reason: string | null): Promise<void> {
     log.info(`run ${run.id}: ${run.state} -> ${state} (${reason})`);
     if (isAttentionState(state)) await this.openThread(run.id);
   }
 
-  /**
-   * Give every run that needs a person a thread, whatever went wrong when it entered its state (a
-   * failed create, a restart between the move and the create). It looks at the states themselves,
-   * not at open runs: ESCALATED is terminal, so no other sweep revisits it. A run that a newer run
-   * of its issue replaced gets none.
-   */
   async repairThreads(): Promise<void> {
     try {
       for (const runId of await this.db.runsWithoutThread(this.ctx.cfg.name, ATTENTION_STATES))
@@ -870,10 +731,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * The run's Run Thread, created when it has none. It runs after the move has committed and never
-   * fails it: a failure is logged, and the tick's repairThreads tries again until the thread exists.
-   */
   private async openThread(runId: string): Promise<void> {
     try {
       await this.db.getOrCreateRunThread(this.ctx.cfg.name, runId, randomUUID());
@@ -906,7 +763,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Seconds the factory has been running since the run entered its state: wall time minus downtime. `limitS` is the limit the caller checks the age against: a step's timeout, or a gate's own limit. */
   async runningAgeS(run: Run, limitS: number = this.ctx.cfg.timeoutS(run.state)): Promise<number> {
     return this.runningAgeSince(run.state_entered_at, limitS);
   }
@@ -914,7 +770,7 @@ export class Engine<C extends Ctx = Ctx> {
   private async runningAgeSince(enteredAt: Date, limitS: number, at?: Date): Promise<number> {
     at ??= now();
     const wallS = (at.getTime() - enteredAt.getTime()) / 1000;
-    if (wallS <= limitS) return wallS; // within the limit either way: skip the query
+    if (wallS <= limitS) return wallS;
     return runningSinceS((from, to) => this.db.downtimeS(from, to), enteredAt, at);
   }
 
@@ -962,7 +818,6 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   async advance(run: Run): Promise<void> {
-    // A pending Revert holds the run until tick's recovery pushes its branch and makes its move.
     if (run.definition_format === null || run.revert_pending) return;
     const state = run.state;
     const desc = describeRunState(state);
@@ -1047,7 +902,6 @@ export class Engine<C extends Ctx = Ctx> {
       }
       step = await this.db.createStep(run, created.role, created.model, await this.nextTry(run), created.provider);
       if (step === null) {
-        // The run moved on after it was read (a Stop, a move): the next tick reads it again and acts on its new state.
         log.info(`run ${run.id}: ${run.state} moved before its step was created; the next tick reads it again`);
         return;
       }
@@ -1085,10 +939,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * What a new step of the state records: the run-record role, model and Harness of the Worker its stage resolves
-   * to. OPEN_PR runs no agent. A state that is no stage throws.
-   */
   private stepRecord(
     state: string,
     role?: string,
@@ -1114,28 +964,22 @@ export class Engine<C extends Ctx = Ctx> {
       await this.nextTry(run, step.try),
       step.provider,
     );
-    if (fresh === null) return; // the run moved on since it was read: as driveStep, the next tick decides
+    if (fresh === null) return;
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
     await this.start(fresh);
   }
 
-  /** Claim a pending step and run it in the background; the next tick reads its result. */
   async start(step: Pick<Step, "id">): Promise<void> {
     if (await this.db.claimStep(step.id)) this.startStep(step.id);
   }
 
-  // ---- outcomes ----
-
-  /** Handle a completed Step. In OFS 0.1, the enclosing Scope routes after a Stage completes. */
   async onSuccess(run: Run, step: Step): Promise<void> {
     if (isTransitionRole(step.role)) {
       await this.onTransition(run, step);
       return;
     }
     const outcome = step.outcome as Dict;
-    // The step resumed from a wait has ended: the snapshot it resumed from is spent, whatever the step chose next.
     if (run.wait_snapshot_id || run.feedback?.source === "wait") run = await this.spendWaitSnapshot(run);
-    // A Worker's request in any Stage: the run waits for a person.
     const wait = waitStateOf(outcome);
     if (wait !== null) return this.enterWait(run, step, wait);
     const state = run.state;
@@ -1169,7 +1013,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** `step` is the Stage's own Step; null for a Scope, which has none and posts no comment. */
   private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, step: Step | null): Promise<void> {
     const kind = assignStage(this.ctx.cfg, stage).kind;
     if (kind === "implement" && !outcome.ok)
@@ -1189,7 +1032,6 @@ export class Engine<C extends Ctx = Ctx> {
         outcome.summary ?? outcome.reason ?? outcome.implement?.summary ?? `${stage.id} finished`,
       );
     }
-    // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
     const driver = this.stepRecord(run.state, RECORD_ROLE.transition);
     const routing = await this.db.createStep(
       run,
@@ -1232,7 +1074,6 @@ export class Engine<C extends Ctx = Ctx> {
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
-    // The plan is kept with the Transition the Foreman took, so a later Stage reads where the plan led.
     if (kind === "plan") await this.db.updateRun(run.id, { plan: { ...outcome, route } });
     const feedback = kind === "verify" ? { source: "verifier", verdict: outcome } : undefined;
     await this.go(judged, stage, picked, reason, {
@@ -1242,13 +1083,6 @@ export class Engine<C extends Ctx = Ctx> {
     });
   }
 
-  /**
-   * A 0.1 Stage's `comment` names one output of its result, which the core posts on the issue when the Stage's visit ends.
-   * The key holds the visit's state sequence, so a visit posts once however often the completion is read again, and a Stage
-   * entered again posts again. A result without that output posts nothing. The deliverable keeps the core's own template.
-   * A failure that may pass throws, so the next tick posts again; a refusal for good is recorded beside the Stage's Step
-   * (not in its result), where the run's milestones read it, and routing goes on.
-   */
   private async postStageComment(run: Run, stage: FlatStage, step: Step): Promise<void> {
     const outcome = step.outcome as Dict;
     const output = stage.comment;
@@ -1265,13 +1099,11 @@ export class Engine<C extends Ctx = Ctx> {
   private async postStepComment(run: Run, step: Step, output: string, key: string, body: string): Promise<void> {
     try {
       await this.comment(run, key, body);
-      // A replay that delivers what an earlier pass was refused supersedes the refusal.
       if (step.comment_undelivered) await this.db.recordCommentDelivery(step, null);
     } catch (error) {
       if (!(error instanceof CommentRejectedError)) throw error;
       const reason = this.ctx.redactor.text(error.message);
       log.warning(`run ${run.id}: the comment on '${output}' of ${step.state} was refused for good: ${reason}`);
-      // Kept apart from the Worker's result: routing, the Foreman's input and the saved plan do not depend on delivery.
       await this.db.recordCommentDelivery(step, { output, reason });
     }
   }
@@ -1284,10 +1116,6 @@ export class Engine<C extends Ctx = Ctx> {
     return { ...run, verdict, verdict_history: hist };
   }
 
-  /**
-   * The route a Worker chose and where it leads, or null after escalating the run: a route the stage does not declare and a
-   * target that is no stage fail closed. Nothing has changed yet when this returns.
-   */
   private async pick(
     run: Run,
     stage: Pick<FlatStage, "id" | "routes" | "parent">,
@@ -1302,21 +1130,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * Take the run along a picked route. `reason` is the move's reason; `about` says what the stage found when the route ends
-   * the run. A root Transition to `end` goes through delivery. A Transition back to a Stage in the current Scope visit counts
-   * against that Stage's rework limit.
-   *
-   * The fix-attempt rule, the same at every depth: once the run has a change, a route into an implement Stage, or back to a
-   * Scope already entered in the current visit of its parent Scope, costs one fix attempt and carries route feedback. A
-   * Scope's start entering an implement Stage with no credit costs nothing: entering a Scope is forward progress (#334).
-   * Both paths go through `enterImplement`. The one exception is the fix credit (`runs.fix_credit_scope`): a fix attempt that sends the run into a Scope sets the credit to
-   * that Scope, and the first implement entry inside its subtree costs nothing, keeps any feedback the run already holds on
-   * that Scope's start (or carries route feedback when there is none), and spends the credit. The credit also ends when the
-   * run leaves the Scope's subtree, enters a delivery phase, or an operator Rerun or Rewind resets the fix attempts; a Stop,
-   * an Escalate, a wait and a Continue keep it. A fix attempt into a Scope outside the credit Scope's subtree replaces the
-   * credit; one into a Scope inside it keeps it.
-   */
   private async go(
     run: Run,
     stage: FlatStage,
@@ -1388,7 +1201,6 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /** A Stage's earlier entries belong to this visit only if they follow entry into its parent Scope. */
   private async routeHistory(run: Run, from: string, target: FlatStage) {
     const states = await this.db.states(run.id);
     const scopeAt = target.parent === null ? -1 : states.findLastIndex(({ state }) => state === target.parent);
@@ -1400,15 +1212,10 @@ export class Engine<C extends Ctx = Ctx> {
     };
   }
 
-  /** The Stage and its parents, innermost first. */
   private lineage(stage: FlatStage): Array<string> {
     return stage.parent === null ? [stage.id] : [stage.id, ...this.lineage(this.stage(stage.parent))];
   }
 
-  /**
-   * Allows one more send-back to `stage` and returns true. When its rework_limit is spent, escalates the run with `reason` and returns false.
-   * In 0.1, a Stage with no rework_limit uses the factory's max_fix_attempts.
-   */
   private async takeSendBackOrEscalate(run: Run, stage: string, reason: string): Promise<boolean> {
     const limit = this.stage(stage).reworkLimit ?? this.ctx.cfg.limit("max_fix_attempts");
     if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
@@ -1430,11 +1237,6 @@ export class Engine<C extends Ctx = Ctx> {
     await this.move(run, id, reason);
   }
 
-  /**
-   * The one implement-entry path shared by `go()` and `enterStage()`. With a change present, an entry without a fix credit
-   * covering `target`'s lineage charges a fix attempt through `fixOrEscalate`; an entry with a credit costs nothing, spends
-   * the credit via `losesFixCredit`, and keeps the Scope's held feedback or carries route feedback when there is none.
-   */
   private async enterImplement(
     run: Run,
     target: FlatStage,
@@ -1445,7 +1247,6 @@ export class Engine<C extends Ctx = Ctx> {
       fields?: RunFields;
       sendBack?: boolean;
       sendBackReason?: string;
-      /** Entered by its Scope's start: with no credit, a first entry into a Scope is forward progress and costs nothing (#334). */
       firstScopeEntry?: boolean;
     },
   ): Promise<void> {
@@ -1471,11 +1272,6 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  /**
-   * The Transition to `end`: the end of the blueprint, and the start of what the core does itself. The change is delivered only
-   * with passing verification evidence bound to its head commit; anything else escalates. Then Grading runs when the run
-   * holds unaided attachments, and OPEN_PR opens the PR. No route skips either.
-   */
   private async deliver(run: Run, reason: string, fields: RunFields = {}): Promise<void> {
     const head = run.head_sha;
     if (head === null || head === run.base_sha) {
@@ -1495,15 +1291,10 @@ export class Engine<C extends Ctx = Ctx> {
     await this.move(run, recall ? GRADE_STATE : "OPEN_PR", reason, null, fields);
   }
 
-  /** The stages of a kind, in blueprint order. */
   private stagesOf(kind: "implement" | "verify"): Array<string> {
     return this.blueprint.order.filter((id) => assignStage(this.ctx.cfg, this.stage(id)).kind === kind);
   }
 
-  /**
-   * The stage that handles `kind` for the run: the blueprint's only one, or, when it has several, the one whose Worker last
-   * handled it for this run (the first when none has).
-   */
   private async stageForRun(run: Run, kind: "implement" | "verify"): Promise<string | null> {
     const candidates = this.stagesOf(kind);
     if (candidates.length <= 1) return candidates[0] ?? null;
@@ -1514,11 +1305,6 @@ export class Engine<C extends Ctx = Ctx> {
     return last?.state ?? candidates[0]!;
   }
 
-  /**
-   * A new commit on the run branch invalidated the verdict. Verify that commit; each
-   * re-verification counts as a fix attempt, so the loop is bounded by max_fix_attempts.
-   * A deleted branch goes back to the implement stage through the normal fix loop.
-   */
   async reverifyOrEscalate(run: Run, invalidation: Dict): Promise<void> {
     const remote = invalidation.remote_sha;
     const reason = `verdict invalidated: ${pythonStr(invalidation.reason)}`;
@@ -1539,10 +1325,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * Send the change back to an implement Stage or nested Scope, or escalate when max_fix_attempts is spent. `to` defaults to
-   * the run's own implement stage. With `rework`, the send-back also counts against that Stage's rework_limit, checked first.
-   */
   async fixOrEscalate(
     run: Run,
     feedback: Dict,
@@ -1576,8 +1358,6 @@ export class Engine<C extends Ctx = Ctx> {
     );
   }
 
-  // ---- mid-Stage waits (ADR 0002; waits.ts) ----
-
   private async gateWaitThreadUrl(run: Run): Promise<string | null> {
     const publicUrl = URL.parse(this.ctx.publicUrl ?? "");
     if (publicUrl?.protocol !== "https:" && publicUrl?.protocol !== "http:") return null;
@@ -1603,12 +1383,6 @@ export class Engine<C extends Ctx = Ctx> {
     await this.postStepComment(run, step, `Gate ${name}`, `${run.id}:gate-wait:${run.state_seq}`, body);
   }
 
-  /**
-   * A Worker's request moves the run into its wait with no sandbox running: the sandbox's snapshot is the run's wait record
-   * (wait_snapshot_id), written in the move. The step's handler snapshots and releases its sandbox (sandbox-runner.ts claude)
-   * and names the snapshot in its outcome; a step that names none still holds its sandbox, so it is snapshotted and deleted
-   * here. A run that moved meanwhile keeps no snapshot.
-   */
   private async enterWait(run: Run, step: Step, state: string): Promise<void> {
     const asked = step.outcome as Dict;
     const gate = state === "AWAIT_GATE";
@@ -1652,13 +1426,6 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /**
-   * A person's reply ends the run's wait: the asking Stage runs again, with the reply as its feedback (waits.ts WaitReply).
-   * With a snapshot, its step starts here in a sandbox restored from it, so the Worker continues its session
-   * (`claude --continue`) with the reply; the snapshot is spent once that Stage's step ends (onSuccess). A restore that
-   * fails is logged: the step restores from the snapshot itself (steps.ts sandboxEntry). The run keeps the request and the
-   * reply redacted.
-   */
   async resumeWait(run: Run, reply: string, reason: string): Promise<void> {
     const asking = askingStep(await this.db.stepsForRun(run.id), run.state);
     if (!asking) throw new Error(`run ${run.id} waits in ${run.state} with no step that asked`);
@@ -1683,14 +1450,12 @@ export class Engine<C extends Ctx = Ctx> {
       await this.startRestored(resumed, resumed.wait_snapshot_id);
   }
 
-  /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
   private async startRestored(run: Run, snapshot: string): Promise<void> {
     const record = this.stepRecord(run.state);
     const step = await this.db.createStep(run, record.role, record.model, 1, record.provider);
     if (!step || !(await this.db.claimStep(step.id))) return;
     try {
       const sid = await this.ctx.sandboxes.restore(snapshot, sandboxStart(this.ctx.cfg, run, step));
-      // A step that Stop or Cancel interrupted meanwhile keeps no sandbox.
       if (!(await this.db.updateStep(step.id, { sandbox_id: sid }))) await this.ctx.sandboxes.delete(sid);
     } catch (error) {
       log.warning(
@@ -1700,7 +1465,6 @@ export class Engine<C extends Ctx = Ctx> {
     this.startStep(step.id);
   }
 
-  /** The step resumed from the run's wait has ended: its snapshot goes, and so does the reply it carried as feedback. */
   private async spendWaitSnapshot(run: Run): Promise<Run> {
     const snapshot = run.wait_snapshot_id ?? null;
     if (!(await this.db.clearWait(run.id, run.state_seq, snapshot))) throw new RunChangedError(run);
@@ -1712,7 +1476,6 @@ export class Engine<C extends Ctx = Ctx> {
     };
   }
 
-  /** Delete a snapshot nothing resumes from. A failure is logged: a leaked snapshot costs disk, not the run. */
   async discardSnapshot(snapshot: string): Promise<void> {
     try {
       await this.ctx.sandboxes.deleteSnapshot(snapshot);
@@ -1721,27 +1484,16 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** `fields` override what the move sets: Continue's escalation of a stopped run clears `resume_state`, which would name STOPPED. */
-  /** `incident` is recorded with the move: the events of `incident()` when a step kept failing, none otherwise. */
   async escalate(run: Run, reason: string, fields: RunFields = {}, incident: Array<NewEvent> = []): Promise<void> {
     await this.commentOrNote(run, "escalated", `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
     await this.killCurrentSandbox(run);
-    // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isWaitState(run.state) ? null : run.state;
-    // Redacted before the cut: a cut through a secret would otherwise store the start of it.
     await this.move(run, "ESCALATED", cut(this.ctx.redactor.text(reason), 1000), null, { resume_state, ...fields }, [
       ...this.notice(run, "ESCALATED", reason),
       ...incident,
     ]);
   }
 
-  /**
-   * The incident of a run whose step in its current state failed `tries` times in a row with `error` as the last
-   * error: a factory failure, not an outcome of the task. None when the definition names no `incidents.repository`.
-   * The issue's text is rendered and redacted now, so the event holds what is filed. A run working on an incident
-   * issue files its own without `incidents.labels`, for a person: a failure that also breaks the run fixing it would
-   * otherwise open incident after incident, each starting the next run.
-   */
   private incident(run: Run, error: string, tries: number): Array<NewEvent> {
     const incidents = this.ctx.cfg.incidents;
     if (incidents === null) return [];
@@ -1751,7 +1503,6 @@ export class Engine<C extends Ctx = Ctx> {
       incidentEvent(`${run.id}:incident:${run.state_seq}`, {
         repository: incidents.repository,
         labels: isIncidentIssue(run.ticket.body) ? [] : incidents.labels,
-        // The escalation's move adds one to state_seq (Db.move): the run waits for the fix at that sequence.
         state_seq: run.state_seq + 1,
         title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
         body: this.ctx.redactor.text(this.ctx.cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
@@ -1760,7 +1511,6 @@ export class Engine<C extends Ctx = Ctx> {
     ];
   }
 
-  /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
   async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
     if (explain)
       await this.commentOrNote(run, "rejected", `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
@@ -1772,18 +1522,10 @@ export class Engine<C extends Ctx = Ctx> {
     const step = await this.db.currentStep(run);
     if (step && ["running", "pending"].includes(step.status)) {
       if (step.sandbox_id) await this.ctx.sandboxes.delete(step.sandbox_id);
-      // Guarded: a step that finished meanwhile keeps its outcome.
       await this.db.interruptStep(step.id, "run left the state");
     }
   }
 
-  // ---- side channels (the events outbox; comments by marker) ----
-
-  /**
-   * The notice of `event` as a `notification` event, to record in the move that causes it (`move`'s `events`); none
-   * when the factory does not notify that event. The notifier gets it on a later tick (the dispatcher), once per key.
-   * The message is redacted and escaped for Slack before it is stored: a string is text, and a link is built from its parts.
-   */
   notice(run: Run, event: string, message: string | Array<NoticePart>, key = ""): Array<NewEvent> {
     if (!this.ctx.cfg.notifyEvents.includes(event)) return [];
     return [
@@ -1803,10 +1545,6 @@ export class Engine<C extends Ctx = Ctx> {
     ];
   }
 
-  /**
-   * Post a comment that must not hold up the move after it. A refusal for good is logged and recorded beside the Stage's
-   * Step, unless that holds one already; any other failure throws, so the next tick posts again.
-   */
   private async commentOrNote(run: Run, output: string, key: string, body: string): Promise<void> {
     try {
       await this.comment(run, key, body);
@@ -1819,18 +1557,15 @@ export class Engine<C extends Ctx = Ctx> {
     }
   }
 
-  /** Post on the issue once per key. Agent text is redacted before it leaves the factory. */
   async comment(run: Pick<Run, "issue_ref">, key: string, body: string): Promise<void> {
     await this.ctx.intake.comment(run.issue_ref, key, this.ctx.redactor.text(body));
   }
 
-  /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
   markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
     return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
   }
 }
 
-/** The issue is an incident the factory filed: its body ends with an incident key's footer (`<run>:incident:<seq>`). */
 function isIncidentIssue(body: string | null | undefined): boolean {
   return /:incident:\d+$/.test(footerKey(body) ?? "");
 }

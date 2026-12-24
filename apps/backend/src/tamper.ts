@@ -1,10 +1,3 @@
-/**
- * Deterministic test-tamper findings for a diff between two commits.
- *
- * The verifier agent also judges tampering; these findings are facts it must honour:
- * any finding forces tamper_check "suspicious" and a failing verdict.
- */
-
 import { PY_SPACE, pythonRegex } from "./redact.js";
 
 const TEST_PATH = pythonRegex(
@@ -27,10 +20,8 @@ export function isTestPath(path: string): boolean {
   return TEST_PATH.test(path);
 }
 
-/** Line breaks Python's str.splitlines() accepts beyond "\r\n", "\n" and "\r". Kept out of a regex literal (no-control-regex). */
 const PY_EXTRA_LINE_BREAKS = ["\v", "\f", "\u001c", "\u001d", "\u001e", "\u0085", "\u2028", "\u2029"];
 
-/** Python's str.splitlines(): splits on more than \n and drops a trailing empty line. */
 function splitLines(s: string): Array<string> {
   let normalized = s.replaceAll(/\r\n|\r/g, "\n");
   for (const lineBreak of PY_EXTRA_LINE_BREAKS) normalized = normalized.replaceAll(lineBreak, "\n");
@@ -39,17 +30,12 @@ function splitLines(s: string): Array<string> {
   return lines;
 }
 
-// Python's str.strip() strips str.isspace() characters, which differ from JS trim() at a few code points.
 const PY_STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g");
 
-/** body.strip()[:120] by code points, as Python slices. */
 function excerpt(body: string): string {
   return Array.from(body.replaceAll(PY_STRIP, "")).slice(0, 120).join("");
 }
 
-/**
- * nameStatus: (status, path) pairs from `git diff --name-status`; diffText: `git diff -U0`.
- */
 export function findings(nameStatus: ReadonlyArray<readonly [string, string]>, diffText: string): Array<string> {
   const out: Array<string> = [];
   for (const [status, path] of nameStatus) {
@@ -86,6 +72,5 @@ export function findings(nameStatus: ReadonlyArray<readonly [string, string]>, d
       }
     }
   }
-  // Deleted files diff against /dev/null, so their lines never reach the checks above.
   return [...new Set(out)];
 }

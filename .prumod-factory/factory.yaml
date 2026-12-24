@@ -1,6 +1,3 @@
-# The Open Factory Spec 0.1 definition: a blueprint of Stages, run by Workers on Runners.
-# Adapted from an MIT-licensed example (see LICENSES/example-set.txt).
-# Validated by scripts/validate.sh in prumod/factories.
 schemaVersion: "0.1"
 name: factory
 description: >-
@@ -80,7 +77,6 @@ blueprint:
       action: merge
       require: [{ ci: pass }, { verdict: pass }]
 
-# ---- Factory settings ----
 
 merge:
   enabled: false
@@ -92,28 +88,18 @@ merge:
     checks: [typescript, e2e]
 
 max_fix_attempts: 2
-# Claude Code sessions one IMPLEMENT step runs while the run's verification command
-# fails: the first session plus `claude -p --continue` rounds with the command's output.
 max_goal_rounds: 3
-# Start at 1 on Pro or 2 on Max: Anthropic publishes no concurrency number.
 max_concurrent_runs: 1
-# Retries of a step whose output was invalid or whose sandbox failed.
 max_step_retries: 1
 
 base_branch: main
-# The factory refuses to push a change that touches these paths.
 protected_paths:
   - ".github/workflows/**"
   - ".github/CODEOWNERS"
-  # The factory's own definition: a run must not change the rules that run it.
   - ".prumod-factory/**"
-# The factory runs this in the verifier sandbox; a non-zero exit fails the verdict.
 test_command: "bun run build && bun run typecheck:built && bun run test && scripts/validate.sh .prumod-factory && scripts/check-core.sh"
-# Seconds between polls of the GitHub automation triggers.
 poll_interval_seconds: 20
 
-# Minutes a run may stay in a state before it moves to ESCALATED. Only time the
-# factory is running counts: a suspended or stopped host does not use up the limit.
 timeouts_minutes:
   triage: 15
   plan: 20
@@ -122,11 +108,8 @@ timeouts_minutes:
   GRADE: 30
   OPEN_PR: 30
 
-# Wait for the target repo's checks on the PR head before a run finishes.
 wait_for_ci_checks: true
 
-# Batched Open Code Review + agy pass inside VERIFY. Starts in shadow mode:
-# records findings on the step outcome without affecting the verdict or PR body.
 code_review:
   enabled: true
   mode: shadow
@@ -137,12 +120,10 @@ code_review:
   batch_concurrency: 3
   batch_timeout_seconds: 180
 
-# Name and email on every commit and evidence branch the factory pushes.
 git_author:
   name: prumod-factory
   email: factory@users.noreply.github.com
 
-# Every sandbox process runs as this non-root user.
 sandbox_user:
   uid: 1000
   gid: 1000

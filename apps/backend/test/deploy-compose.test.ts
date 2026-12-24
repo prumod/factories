@@ -1,4 +1,3 @@
-/** The Orchestrator's compose service (deploy/docker-compose.yml), as a deploy stops it. */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";

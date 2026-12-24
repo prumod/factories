@@ -1,9 +1,3 @@
-/**
- * The Open Factory Spec's eleven documentation snippets (vendored in `../open-factory-spec/`, commit a2e08ab), each
- * wrapped into a minimal tree that a loader can read. A snippet is never edited: the wrapper adds only the files around
- * it that the snippet names (a Worker, a Runner, a prompt file) and, for the two Blueprint fragments, the `factory.yaml`
- * the spec says they belong to. No vitest import: the application tests and the loader tests both build these trees.
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +8,6 @@ import { writeOfsFile } from "../ofs-definition.js";
 
 const DOCS = fileURLToPath(new URL("../open-factory-spec/", import.meta.url));
 
-/** The fenced snippets of one vendored Markdown file, in order, without their fences. */
 function snippets(file: string): Array<string> {
   const text = readFileSync(join(DOCS, file), "utf8");
   return [...text.matchAll(/```(?:yaml|markdown)\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
@@ -26,7 +19,6 @@ const only = (file: string, index = 0): string => {
   return snippet;
 };
 
-/** What the wrapper adds around a snippet so that the rest of the tree is valid: the snippets' own names (acme, `task-worker`). */
 const REPOSITORIES = [
   { owner: "acme-eng", name: "storefront" },
   { owner: "acme-eng", name: "payments-api" },
@@ -43,7 +35,6 @@ function baseFiles(blueprint: Blueprint): Record<string, string> {
       workerDefaults: { model: "test-model", runner: "linux-standard" },
       blueprint,
     }),
-    // The Runner snippet is the default Runner of every wrapped tree: `docs/workers.md` names `linux-standard`.
     "runners/linux-standard.yaml": only("docs/runners.md"),
     "workers/foreman/worker.md": worker("foreman"),
     "workers/implementer/worker.md": worker("implement"),
@@ -52,7 +43,6 @@ function baseFiles(blueprint: Blueprint): Record<string, string> {
   };
 }
 
-/** The shape the wrapper needs of a Blueprint: it writes it into `factory.yaml` and reads nothing from it. */
 type Blueprint = Record<string, unknown>;
 
 const BASE_BLUEPRINT: Blueprint = {
@@ -64,10 +54,8 @@ const BASE_BLUEPRINT: Blueprint = {
   },
 };
 
-/** The blueprint fragment of a snippet (`blueprint:` at the top of the snippet's YAML). */
 const fragment = (file: string): Blueprint => parse(only(file)).blueprint;
 
-/** One wrapped tree: which snippets it carries (by `file:index`) and its files. */
 export interface DocTree {
   name: string;
   snippets: ReadonlyArray<string>;
@@ -79,7 +67,6 @@ const TREES: ReadonlyArray<DocTree> = [
     name: "automation",
     snippets: ["docs/automations.md"],
     files: {
-      // The snippet is the tree's only automation, so it is what starts a run.
       ...Object.fromEntries(
         Object.entries(baseFiles(BASE_BLUEPRINT)).filter(([file]) => !file.startsWith("automations/")),
       ),
@@ -146,7 +133,6 @@ const TREES: ReadonlyArray<DocTree> = [
 
 export const docTreeNames = TREES.map(({ name }) => name);
 
-/** Write the tree called `name` into a new temporary folder and return the folder. */
 export function docTree(name: string): string {
   const tree = TREES.find((candidate) => candidate.name === name);
   if (!tree) throw new Error(`Fixture failed: no documentation tree '${name}'`);

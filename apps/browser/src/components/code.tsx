@@ -13,7 +13,6 @@ function language(path: string): BundledLanguage | null {
 }
 
 const THEME = "github-dark-default";
-// One highlighter on the JavaScript regex engine (no WebAssembly); each grammar loads when a file first needs it.
 let highlighter: Promise<HighlighterCore> | null = null;
 
 async function highlight(code: string, lang: BundledLanguage): Promise<string> {
@@ -33,10 +32,8 @@ export function Code({ path, code, className }: { path: string; code: string; cl
     const lang = language(path);
     if (!lang) return;
     let live = true;
-    // Shiki escapes the code: its output holds no markup from the file.
     highlight(code, lang)
       .then((h) => live && setHtml(h))
-      // The file stays readable as plain text when its grammar does not load.
       .catch(() => undefined);
     return () => {
       live = false;

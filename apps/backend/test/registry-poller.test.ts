@@ -1,8 +1,3 @@
-/**
- * The registry poller (src/registry-poller.ts): what it reports for each registered repository and
- * which factories it starts. GitHub is the fake; the host records what it starts and refuses a
- * newcomer by the same rules as cli.ts `clash`.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,7 +22,6 @@ import {
 const ACME_API = "acme/api";
 const ACME_TWIN = "acme/twin";
 
-/** The poller over fake GitHub, with a host that starts what it is given and refuses clashes as cli.ts does. */
 async function setup(
   repos: ReadonlyArray<string> = [ACME_API],
   {
@@ -38,10 +32,8 @@ async function setup(
 ) {
   const gh = new FakeGitHub("acme/factory");
   const serve = gh.json.bind(gh);
-  // A repository's id stays when it is renamed: `names` is what GitHub calls each id now.
   const names = new Map(repos.map((repo, i) => [i + 1, repo]));
   const named = (id: number) => ({ id, full_name: names.get(id)!, default_branch: "main" });
-  // GitHub answers GET /repos/{owner}/{name} and GET /repositories/{id} with the repository; the fake serves the git data.
   const requests: Array<string> = [];
   gh.json = async (method: string, path: string, opts?: any) => {
     requests.push(path);
@@ -60,7 +52,6 @@ async function setup(
   for (const [id, name] of names) await db.addRegistration({ id, name }, connection.id);
 
   const dataDir = tmp("registry-poller-");
-  /** A process start over this data volume: a new poller and a host that starts what it is given, as cli.ts does. */
   const boot = () => {
     const running: Array<Config> = [];
     const starts: Array<StartingFactory> = [];
@@ -104,17 +95,14 @@ async function setup(
   };
 }
 
-/** The watch of a started factory, as cli.ts runs it: `done` is its result (true: it asks for a restart) once it ends or `stop()` is called. */
 function watching({ source, sha }: StartingFactory, gh: GitHubApi) {
   const abort = new AbortController();
   return { done: watchDefinitions(gh, source, sha, () => {}, abort.signal), stop: () => abort.abort() };
 }
 
 const STILL_RUNNING = "still running";
-/** What `done` is after a few watch polls: STILL_RUNNING when the watch has not asked for a restart. */
 const afterPolls = <T>(done: Promise<T>) => Promise.race([done, sleep(150).then(() => STILL_RUNNING)]);
 
-/** The next GitHub request for a path that matches `when` is answered, then held until `release()`: a response that arrives late. */
 function holdNext(gh: GitHubApi, when: RegExp) {
   const serve = gh.json.bind(gh);
   let release!: () => void;
@@ -207,7 +195,6 @@ describe("a registered repository that GitHub renamed", () => {
     push("acme/api-v2", validFactoryFolder({ name: "acme-api" }));
     await poller.sync();
 
-    // The process hands this source to the watch of the running factory, which reads it on every poll.
     expect(starts.map(({ source }) => source.repo)).toEqual(["acme/api-v2"]);
   });
 

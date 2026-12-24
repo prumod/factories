@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
-    "lint": "oxlint . && scripts/check-no-js-sources.sh",
+    "lint": "oxlint . && scripts/check-no-js-sources.sh && bun scripts/comment-audit.ts check",
     "lint:boundaries": "depcruise packages",
     "lint:workflows": "scripts/lint-workflows.sh",
     "format": "oxfmt .",

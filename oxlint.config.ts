@@ -2,6 +2,7 @@ import cloudflare from "@cloudflare/oxlint-config";
 import { defineConfig } from "oxlint";
 
 import { baselineFiles } from "./oxlint.baseline.ts";
+import { commentBaseline } from "./oxlint.comment-baseline.ts";
 
 export default defineConfig({
   extends: [cloudflare],
@@ -18,6 +19,12 @@ export default defineConfig({
   ],
   overrides: [
     ...Object.entries(baselineFiles).map(([rule, files]) => ({ files, rules: { [rule]: "off" as const } })),
+    {
+      // Comments are banned under apps/ and packages/ (docs/reference/code-comments.md). A file listed in
+      // oxlint.comment-baseline.ts keeps at most its listed count until its comments are deleted; never raise a count.
+      files: ["apps/**", "packages/**"],
+      rules: { "factory/no-comments": ["error", { baseline: commentBaseline }] },
+    },
     {
       files: ["apps/backend/test/**"],
       rules: {

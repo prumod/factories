@@ -1,15 +1,3 @@
-/**
- * Every MUST of the Open Factory Spec's section 5 (`SPEC.md` at a2e08ab) has a definition that breaks it, and this
- * factory rejects that definition with the one error asserted here (ticket #340). The ids M5 to M39 number the MUSTs in
- * the order of the section, as the spec spike did (`/mnt/nvme/.t3/notes/issue-326/spike/NOTES.md`, Q3). `<root>` stands
- * for the definition's folder.
- *
- * Some MUSTs are enforced by the OFS JSON Schemas alone (M19, M22, M24 to M28, ...), some by this loader (M5 to M7, M9 to
- * M18, M20, M23, M29 to M39), and some only by a feature this factory rejects as a whole (M8, M11, M12). Those three
- * rows are `deferred`: decision 13's rejection of `secrets` and `spawnableBy` fires before the rule can be exercised,
- * so each asserts the rejection a person gets today and proves nothing about the rule. The MUST count below says how
- * many MUSTs are exercised and how many are deferred.
- */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -20,17 +8,10 @@ import { validate } from "./helpers.js";
 import { flatOfs, nestedOfs, writeOfsFile } from "./ofs-definition.js";
 
 interface Must {
-  /** The MUST's number in section 5, with the clause it states. */
   id: string;
-  /** A short name for the definition that breaks it. */
   broken: string;
-  /** Builds the definition: a valid flat tree (or a nested one) and the change that breaks the MUST. */
   build: () => string;
   error: string;
-  /**
-   * Set when decision 13's rejection of an unsupported feature (`secrets`, `spawnableBy`) fires before the rule can be
-   * exercised: the row still asserts today's named rejection, and says here what it does not prove.
-   */
   deferred?: string;
 }
 
@@ -70,7 +51,6 @@ const suite = (front: string): Record<string, string> => ({
   "benchmarks/bench/tasks/first.yaml": TASK,
 });
 
-/** A definition whose repository `example/api` lives on GitHub and on GitLab, for the forge rules. */
 const twoForges = (factory: Dict): void => {
   factory.codeForges = ["github", "gitlab"];
   factory.repositories = [
@@ -80,7 +60,6 @@ const twoForges = (factory: Dict): void => {
 };
 
 const MUSTS: ReadonlyArray<Must> = [
-  // 5.1 Factory
   {
     id: "M5: with several codeForges every repository declares codeForge",
     broken: "two forges, a repository without codeForge",
@@ -121,7 +100,6 @@ const MUSTS: ReadonlyArray<Must> = [
     error: "<root>/factory.yaml: 'secrets' is not supported yet",
     deferred: SECRETS_BAN,
   },
-  // 5.2 Workers
   {
     id: "M9: a tree declares at least one Worker",
     broken: "no workers/ folder",
@@ -164,7 +142,6 @@ const MUSTS: ReadonlyArray<Must> = [
     build: withFiles(worker("runner: ghost\n")),
     error: "<root>/workers/builder/worker.md: runner 'ghost' has no runners/ghost.yaml",
   },
-  // 5.3 Blueprint
   {
     id: "M14: blueprint.worker names the foreman",
     broken: "the root Worker is not the foreman",
@@ -235,7 +212,6 @@ const MUSTS: ReadonlyArray<Must> = [
     error:
       "blueprint stage 'verify' prompt.file 'stages/missing.md' must name an existing file inside the definition root",
   },
-  // 5.4 Automations
   {
     id: "M19: an automation declares at least one trigger",
     broken: "triggers is empty",
@@ -302,7 +278,6 @@ const MUSTS: ReadonlyArray<Must> = [
     error:
       '<root>/automations/start/automation.md: /triggers/0: must NOT be valid; /triggers/0: must match "else" schema [OFS automation.schema.json]',
   },
-  // 5.5 Runners
   {
     id: "M25: a Linux runner declares platform.linux.dockerImage",
     broken: "a Linux runner without an image",
@@ -338,7 +313,6 @@ const MUSTS: ReadonlyArray<Must> = [
     error:
       '<root>/runners/linux.yaml: /platform: Windows runners cannot declare linux or mac settings; /: must match "then" schema [OFS runner.schema.json]',
   },
-  // 5.6 Webhooks
   {
     id: "M29: deliveryIdHeader is a valid HTTP header name",
     broken: "a header name with a space",
@@ -369,7 +343,6 @@ const MUSTS: ReadonlyArray<Must> = [
     build: withFiles(webhook("deliveryIdHeader: SET-COOKIE\n")),
     error: "<root>/webhooks/sentry.yaml: deliveryIdHeader 'SET-COOKIE' names a credential-bearing header",
   },
-  // 5.7 Scorers
   {
     id: "M31: a scorer's body (its rubric) is not empty",
     broken: "front matter and no rubric",
@@ -412,7 +385,6 @@ const MUSTS: ReadonlyArray<Must> = [
     id: "M33: a scorer's name is unique",
     broken: "two scorers named Quality",
     build: withFiles({ ...scorer(SCORER), ...scorer(SCORER, "Check again.\n", "another") }),
-    // Folders are read in order, so `quality` is the second to claim the name.
     error: "<root>/scorers/quality/scorer.md: scorer name 'Quality' is already used by scorers/another/scorer.md",
   },
   {
@@ -451,7 +423,6 @@ const MUSTS: ReadonlyArray<Must> = [
     ),
     error: "<root>/scorers/quality/scorer.md: labels need one scoring below passingScore 0.2",
   },
-  // 5.8 Benchmarks
   {
     id: "M35: a suite targets exactly one of worker, stage, scopeMode",
     broken: "worker and stage together",
@@ -522,7 +493,6 @@ const MUSTS: ReadonlyArray<Must> = [
   },
 ];
 
-/** The MUSTs of section 5 the loader or the schemas enforce, by number: every number from 5 to 39 has a row. */
 const NUMBERED = (id: string): number | null => {
   const match = /^M(\d+):/.exec(id);
   return match ? Number(match[1]) : null;
@@ -548,7 +518,6 @@ describe("the MUSTs of SPEC.md section 5", () => {
       new Set(musts.flatMap(({ id }) => NUMBERED(id) ?? []));
     const deferred = MUSTS.filter((must) => must.deferred !== undefined);
     const withoutReason = deferred.flatMap((must) => (must.deferred?.trim() ? [] : [must.id]));
-    // 35 MUSTs (M5 to M39): 32 have a row that exercises the rule, 3 are deferred.
     expect([...numbersOf(deferred)]).toEqual([8, 11, 12]);
     expect(numbersOf(MUSTS.filter((must) => must.deferred === undefined)).size).toBe(32);
     expect(withoutReason).toEqual([]);
@@ -563,7 +532,6 @@ describe("the MUSTs of SPEC.md section 5", () => {
   });
 });
 
-/** One row per kind of check: this factory's loader, a schema, a name lookup in a Worker file, a measure. */
 const VALIDATED = [
   "M5: with several codeForges every repository declares codeForge -- two forges, a repository without codeForge",
   "M6: a requiredRepos entry matches a declared repository -- a Worker requires a repository the factory does not declare",
@@ -609,7 +577,6 @@ describe("schedule names (M23) and the limit on several schedules", () => {
     `triggers:\n${triggers.map((trigger) => `  - {provider: schedule, event: cron_fired, schedule: {${trigger}}}\n`).join("")}`;
 
   test.each([
-    // Only one trigger omits its name, so M23 holds; a firing's run key cannot tell two schedules apart yet.
     ["one named and one unnamed schedule", schedules("cron: '@daily', name: nightly", "cron: '@hourly'")],
     [
       "one named and one null-named schedule",
@@ -625,11 +592,9 @@ describe("schedule names (M23) and the limit on several schedules", () => {
 
 describe("a definition that is close to a MUST but keeps it loads", () => {
   test.each([
-    // M30 names credential-bearing headers, not words: a header that merely contains `auth` or `token` carries an event id.
     ["M30: X-Author-Delivery-Id", webhook("deliveryIdHeader: X-Author-Delivery-Id\n")],
     ["M30: X-Token-Id", webhook("deliveryIdHeader: X-Token-Id\n")],
     ["M30: X-Request-Id", webhook("deliveryIdHeader: X-Request-Id\n")],
-    // `name: null` is the same as no name (`optionalText` in common.schema.json), so one such schedule is one unnamed schedule.
     [
       "M23: one schedule with a null name",
       automation("triggers:\n  - {provider: schedule, event: cron_fired, schedule: {cron: '@daily', name: null}}\n"),

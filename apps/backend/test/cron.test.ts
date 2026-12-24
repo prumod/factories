@@ -1,4 +1,3 @@
-/** Level 1: the cron expressions of `schedule` triggers: what they accept and when they fire. */
 import { describe, expect, test } from "vitest";
 
 import { cronProblems, expandCron, firingsInGrace, latestFiring, timezoneProblem } from "../src/cron.js";
@@ -29,7 +28,6 @@ describe("firingsInGrace: every firing inside the grace window, oldest first", (
 });
 
 describe("a fall-back repeats a local time: a fixed hour fires once, at its first occurrence", () => {
-  // New York's clocks go back at 06:00Z on 2026-11-01: 01:30 happens at 05:30Z (EDT) and again at 06:30Z (EST).
   test("30 1 * * * fires once on the fall-back day, and once on the normal days either side", () => {
     expect(firingsInGrace("30 1 * * *", "America/New_York", at("2026-11-02T07:00:00Z"), 3 * 24 * 3600)).toEqual([
       at("2026-10-31T05:30:00Z"),
@@ -45,7 +43,6 @@ describe("a fall-back repeats a local time: a fixed hour fires once, at its firs
     expect(latestFiring("30 1 * * *", "America/New_York", at("2026-11-01T06:35:00Z"), GRACE)).toBeNull();
   });
 
-  // Lord Howe's clocks go back by 30 minutes at 02:00 LDT on 2026-04-05 (14:00Z): 01:30 happens at 14:30Z and again at 15:00Z.
   test("a fall-back that repeats the time by 30 minutes fires once, at its first occurrence", () => {
     expect(firingsInGrace("30 1 * * *", "Australia/Lord_Howe", at("2026-04-04T15:10:00Z"), 3600)).toEqual([
       at("2026-04-04T14:30:00Z"),
@@ -63,7 +60,6 @@ describe("a fall-back repeats a local time: a fixed hour fires once, at its firs
 });
 
 describe("a spring-forward skips a local time: a fixed hour does not fire on that day", () => {
-  // Lisbon's clocks go forward at 01:00Z on 2026-03-29: local 01:00 becomes 02:00, so 01:30 does not happen that day.
   test("30 1 * * * fires on the days either side of the skip, and not on the skipped day", () => {
     expect(firingsInGrace("30 1 * * *", "Europe/Lisbon", at("2026-03-30T12:00:00Z"), 3 * 24 * 3600)).toEqual([
       at("2026-03-28T01:30:00Z"),
@@ -106,11 +102,9 @@ describe("latestFiring: the newest firing inside the grace window", () => {
   });
 
   test("a day of month and a day of week that are both set fire on either, as cron does", () => {
-    // 2026-11-13 is a Friday, 2026-11-20 is a Friday, 2026-11-25 is neither the 13th nor a Friday.
     expect(latestFiring("0 0 13 * 5", "UTC", at("2026-11-13T00:01:00Z"), GRACE)).not.toBeNull();
     expect(latestFiring("0 0 13 * 5", "UTC", at("2026-11-20T00:01:00Z"), GRACE)).not.toBeNull();
     expect(latestFiring("0 0 13 * 5", "UTC", at("2026-11-25T00:01:00Z"), GRACE)).toBeNull();
-    // With a star on one side only the other side counts.
     expect(latestFiring("0 0 13 * *", "UTC", at("2026-11-20T00:01:00Z"), GRACE)).toBeNull();
   });
 
@@ -145,7 +139,6 @@ describe("cronProblems and timezoneProblem", () => {
   });
 });
 
-/** The expression `expandCron` gives for a schedule that is valid. */
 function cronOf(expr: string): string {
   const expanded = expandCron(expr);
   if (!("cron" in expanded)) throw new Error(`'${expr}' is not a valid schedule: ${expanded.problem}`);

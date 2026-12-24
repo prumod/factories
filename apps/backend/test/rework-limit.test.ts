@@ -1,9 +1,3 @@
-/**
- * Per-Stage rework counts, stored in Postgres (issue #185): each Stage counts the send-backs to it, per run, in the same
- * transaction as the move that sends the work back. A refused move counts nothing. The escalation at a Stage's rework
- * limit runs through the engine: see blueprint-engine.test.ts.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { describe, expect } from "vitest";
 
 import type { Ticket } from "../src/adapters/intake.js";

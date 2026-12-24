@@ -1,17 +1,12 @@
 name: deploy
-# The run name carries the commit it deploys: a workflow_run run records the tip of main as its head_sha, which can
-# be a later commit than the validated one. deploy-reconcile reads this name.
 run-name: deploy ${{ github.event.workflow_run.head_sha || github.sha }}
 on:
-  # Runs after validate on main. Both jobs also require that the validated run came from this repository and
-  # succeeded, so a fork's code never reaches the host. zizmor flags every workflow_run trigger; this is that guarded use.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [validate]
     types: [completed]
     branches: [main]
   workflow_dispatch:
 
-# No token permissions unless a job grants them.
 permissions: {}
 
 concurrency:
@@ -20,7 +15,6 @@ concurrency:
 
 jobs:
   build-image:
-    # The validated run must come from this repository, not from a fork branch that happens to be named main.
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: [self-hosted, Linux, X64, factory-deploy]
     permissions:
@@ -48,10 +42,7 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository }}:sha-${{ github.event.workflow_run.head_sha || github.sha }}
             ghcr.io/${{ github.repository }}:main
-          # The running container shows which commit it runs (deploy-reconcile reads this label). The checkout on the
-          # host cannot show it: anything that pulls there moves it without a deploy.
           labels: org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
-          # The process reads it too: a run waiting for its incident's fix continues once this commit contains it.
           build-args: FACTORY_REVISION=${{ github.event.workflow_run.head_sha || github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -70,9 +61,6 @@ jobs:
           TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-        # A deploy that fails to start or fails the health check rolls back to the image and checkout that ran before,
-        # then fails the job. deploy-reconcile does not retry a failed deploy, so the rollback stays in place.
-        # Not rolled back: database migrations the new image ran. The old image must tolerate the new schema.
         run: |
           set -euo pipefail
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin

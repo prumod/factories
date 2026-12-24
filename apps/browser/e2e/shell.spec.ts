@@ -16,7 +16,6 @@ const FACTORY_SCREENS = [
   "Settings",
 ];
 const BUILT = new Set(["Runs", "Threads", "Workers", "Automations", "Stakes", "Definition", "Settings"]);
-/** The path of each built factory screen, below /factories/<name>. */
 const SCREEN_PATH: Record<string, string> = {
   Threads: "threads",
   Workers: "workers",
@@ -38,7 +37,6 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
     await expect(nav.getByText(item, { exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: item, exact: true })).toHaveCount(BUILT.has(item) ? 1 : 0);
   }
-  // Every factory the process runs is a group of its own screens.
   for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME]) {
     await expect(nav.getByRole("button", { name: factory })).toBeVisible();
     const screens = nav.getByRole("list", { name: factory });
@@ -50,7 +48,6 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
     }
   }
 
-  // Greyed-out items are marked disabled for assistive technology too.
   for (const item of [...WORKSPACE, ...FACTORY_SCREENS].filter((i) => !BUILT.has(i))) {
     for (const greyed of await nav.getByText(item, { exact: true }).all())
       await expect(greyed).toHaveAttribute("aria-disabled", "true");
@@ -59,7 +56,6 @@ test("the sidebar shows every item, only built ones are clickable, and the user'
   const avatar = sidebar.getByRole("img", { name: ALLOWED.name });
   await expect(avatar).toBeVisible();
   await expect(sidebar.getByText(ALLOWED.name, { exact: true })).toBeVisible();
-  // Bottom-left: below the navigation (it scrolls when the factories do not fit), left of the page's content.
   const user = (await avatar.boundingBox())!;
   const navBox = (await nav.boundingBox())!;
   const content = (await page.getByRole("main").boundingBox())!;
@@ -89,7 +85,6 @@ test("each factory is a collapsible group of its screens, as in the reference da
   await factory.click();
   await expect(factory).toHaveAttribute("aria-expanded", "false");
   await expect(screens.getByText("Workers", { exact: true })).toBeHidden();
-  // The other factory's group stays open.
   await expect(other.getByText("Workers", { exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
 

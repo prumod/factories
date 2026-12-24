@@ -1,4 +1,3 @@
-/** A run's state as a badge: an icon, a colour and a label per class of state, so no two classes look alike. */
 import type { RunStateClass } from "@factory/api";
 import { Ban, CheckCircle2, Hourglass, LoaderCircle, OctagonAlert, PauseCircle, XCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";

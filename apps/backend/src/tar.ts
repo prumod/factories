@@ -1,8 +1,3 @@
-/**
- * A gzipped tar writer for the sandbox input (steps._tar, Python's tarfile in its default PAX
- * format). Node has no tar module; this writes ustar headers, a PAX header for long names,
- * regular files, directories and symlinks.
- */
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -42,7 +37,6 @@ function pad(data: Buffer): Array<Buffer> {
   return rest ? [data, Buffer.alloc(BLOCK - rest)] : [data];
 }
 
-/** One PAX record: "<len> key=value\n", where len counts the whole record. */
 function paxRecord(key: string, value: string): string {
   const body = ` ${key}=${value}\n`;
   let len = Buffer.byteLength(body) + 1;
@@ -66,12 +60,10 @@ export class TarWriter {
     if (data.length > 0) this.parts.push(...pad(data));
   }
 
-  /** A regular file with the given bytes (tarfile.addfile with a TarInfo, mode 0644). */
   addFile(name: string, data: Uint8Array, mode = 0o644, mtime = Date.now() / 1000): void {
     this.entry(name, Buffer.from(data), mode, mtime, "0");
   }
 
-  /** A local file or directory tree under the archive name `arc` (tarfile.add, recursive, symlinks kept). */
   addPath(arc: string, local: string): void {
     const st = lstatSync(local);
     const mtime = st.mtimeMs / 1000;
@@ -83,10 +75,8 @@ export class TarWriter {
     } else if (st.isFile()) {
       this.entry(arc, readFileSync(local), st.mode, mtime, "0");
     }
-    // Sockets, FIFOs and devices are skipped.
   }
 
-  /** The finished archive, gzipped. */
   gzip(): Buffer {
     return gzipSync(Buffer.concat([...this.parts, Buffer.alloc(BLOCK * 2)]));
   }

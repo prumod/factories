@@ -1,12 +1,9 @@
-/** Run records: the JSON that scripts/run-record.sh prints (schemas/run-record.schema.json). */
-
 import type { EventKind } from "./events.js";
 import { runPhase } from "./engine.js";
 import type { AttachmentKind, Grade } from "./schedule.js";
 
 type Instant = Date | string | null;
 
-// Rows keep the database column names (snake_case), as orchestrator/db.py returns them.
 export interface RunRow {
   id: string;
   factory: string;
@@ -70,7 +67,6 @@ export interface AttachmentRow {
   reason: string | null;
 }
 
-/** The database reads a run record needs. */
 export interface RecordStore {
   stepsForRun(runId: string): Promise<Array<StepRow>>;
   states(runId: string): Promise<Array<RunStateRow>>;
@@ -78,7 +74,6 @@ export interface RecordStore {
   attachmentsForRun(runId: string): Promise<Array<AttachmentRow>>;
 }
 
-/** The part of Config a run record uses (Config.agent_for_role). */
 export interface AgentLookup {
   workerForRole(role: string): { name: string } | null | undefined;
 }

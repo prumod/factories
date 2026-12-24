@@ -1,4 +1,3 @@
-/** The registry (src/registry.ts) when GitHub renames a registered repository: GitHub keeps the repository's id, not its name. */
 import { describe, expect, test } from "vitest";
 
 import type { GitHubApp } from "../src/github-app.js";
@@ -7,7 +6,6 @@ import { MemDb } from "./fakes.js";
 
 const REPO_ID = 4242;
 
-/** A registry over a connection whose installation lists `visible`, and what `afterRegister` was called for. */
 async function setup(visible: { current: Array<{ id: number; name: string }> }) {
   const db = new MemDb();
   const connection = await db.addCodeHostConnection({ kind: "github", installation_id: 1, account_name: "prumod" });
@@ -62,7 +60,6 @@ describe("a registered repository that GitHub renamed", () => {
   test("a registration that has no repository id yet blocks a new one, so the renamed repository is not registered twice", async () => {
     const visible = { current: [{ id: REPO_ID, name: "prumod/factories" }] };
     const { db, connection, registry } = await setup(visible);
-    // Registered before ids were stored, under the name the repository had then.
     await db.addRegistration({ id: 1, name: "prumod/factory" }, connection.id);
     db.forgetRepoIds();
 
