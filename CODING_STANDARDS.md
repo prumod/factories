@@ -25,4 +25,4 @@ The target repo's agents follow that repo's own AGENTS.md and standards.
 
 ## Comments
 
-Follow [code comments](docs/reference/code-comments.md): comment only what the code cannot express, and keep each comment next to the code it describes.
+Comment only what the code cannot express, and keep each comment next to the code it describes.

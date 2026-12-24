@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "gh is disabled in this environment" >&2; exit 1

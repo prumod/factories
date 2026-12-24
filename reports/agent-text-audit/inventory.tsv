@@ -1,0 +1,74 @@
+path	bytes	kind	claims	restates_code_or_types	mechanically_enforceable	irreducible_judgment
+.agents/skills/projections/SKILL.md	78361	vendored skill	1037	233	195	609
+.agents/skills/ui-sdk/references/agent-ready.md	12150	vendored skill	98	53	23	22
+.agents/skills/ui-sdk/references/build-interface.md	14951	vendored skill	145	69	13	63
+.agents/skills/ui-sdk/references/create-component.md	11910	vendored skill	42	9	18	15
+.agents/skills/ui-sdk/references/patterns.md	9488	vendored skill	170	153	7	10
+.agents/skills/ui-sdk/references/styles.md	7348	vendored skill	40	4	10	26
+.agents/skills/ui-sdk/references/testing.md	9928	vendored skill	107	84	11	12
+.agents/skills/ui-sdk/references/web-components.md	4658	vendored skill	40	27	6	7
+.agents/skills/ui-sdk/SKILL.md	6376	vendored skill	32	4	15	13
+.prumod-factory/automations/incident/automation.md	895	factory runtime prompt	16	1	4	11
+.prumod-factory/automations/issue-assigned/automation.md	683	factory runtime prompt	13	0	2	11
+.prumod-factory/skills/grade/SKILL.md	2791	factory runtime prompt	30	10	9	11
+.prumod-factory/skills/implement/SKILL.md	2588	factory runtime prompt	29	15	9	5
+.prumod-factory/skills/plan/SKILL.md	2525	factory runtime prompt	31	17	5	9
+.prumod-factory/skills/triage/SKILL.md	5048	factory runtime prompt	35	16	11	8
+.prumod-factory/skills/verify/SKILL.md	3217	factory runtime prompt	33	21	8	4
+.prumod-factory/stages/implement.md	80	factory runtime prompt	1	0	1	0
+.prumod-factory/stages/plan.md	92	factory runtime prompt	1	0	0	1
+.prumod-factory/stages/triage.md	136	factory runtime prompt	1	0	1	0
+.prumod-factory/stages/verify.md	83	factory runtime prompt	1	0	1	0
+.prumod-factory/workers/foreman/worker.md	1887	factory runtime prompt	27	0	5	22
+.prumod-factory/workers/implementer/worker.md	1556	factory runtime prompt	23	0	3	20
+.prumod-factory/workers/planner/worker.md	252	factory runtime prompt	4	0	1	3
+.prumod-factory/workers/reviewer/worker.md	1206	factory runtime prompt	20	0	5	15
+AGENTS.md	2345	agent instructions	12	3	7	2
+apps/backend/defaults/merge-risk/SKILL.md	2862	skill	38	4	3	31
+apps/backend/schemas/open-factory-spec/README.md	1295	vendored spec documentation	12	4	3	5
+apps/backend/test/corpus/warp-factory-examples/examples/cve-remediation/skills/cve-triage-and-remediation/SKILL.md	7390	test fixture	102	33	18	51
+apps/backend/test/corpus/warp-factory-examples/examples/github-skill/skills/github/SKILL.md	12693	test fixture	104	58	30	16
+apps/backend/test/corpus/warp-factory-examples/examples/monorepo-product/skills/monorepo-ownership/SKILL.md	2724	test fixture	42	3	9	30
+apps/backend/test/corpus/warp-factory-examples/examples/pqc-migration/skills/pqc-crypto-inventory/SKILL.md	6461	test fixture	78	13	7	58
+apps/backend/test/corpus/warp-factory-examples/examples/pqc-migration/skills/pqc-migration-plan/SKILL.md	4909	test fixture	66	21	8	37
+apps/backend/test/corpus/warp-factory-examples/examples/product-change-implementation/workers/spec/skills/spec-format/SKILL.md	1705	test fixture	25	11	4	10
+apps/backend/test/corpus/warp-factory-examples/examples/sdlc-issue-to-pr/skills/repository-conventions/SKILL.md	753	test fixture	10	1	2	7
+apps/backend/test/corpus/warp-factory-examples/examples/sdlc-issue-to-pr/workers/implementer/skills/testing-standards/SKILL.md	640	test fixture	10	2	2	6
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/code-quality/SKILL.md	2614	test fixture	11	1	3	7
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/code-review/SKILL.md	8343	test fixture	44	8	22	14
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/github/SKILL.md	32348	test fixture	160	59	62	39
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/linear/SKILL.md	7820	test fixture	50	3	32	15
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/pre-work-checks/SKILL.md	3792	test fixture	13	0	6	7
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/slack/SKILL.md	10828	test fixture	55	1	30	24
+apps/backend/test/corpus/warp-factory-examples/examples/warp-default-blueprint/skills/ui-verification/SKILL.md	7527	test fixture	31	3	19	9
+apps/backend/test/definition/skills/implement/SKILL.md	112	test fixture	3	0	1	2
+apps/backend/test/definition/skills/triage/SKILL.md	103	test fixture	3	0	1	2
+apps/backend/test/definition/skills/verify/SKILL.md	103	test fixture	3	0	1	2
+apps/backend/test/open-factory-spec/docs/automations.md	1756	vendored spec documentation	21	16	1	4
+apps/backend/test/open-factory-spec/docs/benchmarks.md	2668	vendored spec documentation	37	32	1	4
+apps/backend/test/open-factory-spec/docs/blueprints.md	3184	vendored spec documentation	51	45	1	5
+apps/backend/test/open-factory-spec/docs/factory.md	1907	vendored spec documentation	35	31	1	3
+apps/backend/test/open-factory-spec/docs/runners.md	1472	vendored spec documentation	20	14	1	5
+apps/backend/test/open-factory-spec/docs/scorers.md	2470	vendored spec documentation	27	24	0	3
+apps/backend/test/open-factory-spec/docs/skills.md	1738	vendored spec documentation	14	9	1	4
+apps/backend/test/open-factory-spec/docs/webhooks.md	1147	vendored spec documentation	12	8	0	4
+apps/backend/test/open-factory-spec/docs/workers.md	1916	vendored spec documentation	20	16	0	4
+CODING_STANDARDS.md	4183	repository guidance	22	1	16	5
+CONTRIBUTING.md	1263	repository guidance	14	3	6	5
+docs/adr/0001-registry-lives-in-the-database.md	532	architecture decision	1	0	1	0
+docs/adr/0002-waits-snapshot-the-sandbox.md	2502	architecture decision	7	0	6	1
+docs/adr/0003-the-engine-decides-in-pure-functions.md	1851	architecture decision	11	2	4	5
+docs/adr/0004-a-run-has-a-workspace-of-its-own.md	1133	architecture decision	3	0	3	0
+docs/adr/0005-an-orchestrator-restart-keeps-the-sandbox.md	11690	architecture decision	36	4	20	12
+docs/adr/0006-the-foreman-picks-root-transitions.md	2376	architecture decision	6	0	3	3
+docs/adr/0007-open-factory-spec-with-factory-extensions.md	1353	architecture decision	7	0	3	4
+docs/adr/0008-the-engine-applies-the-drivers-transition.md	1532	architecture decision	5	0	1	4
+docs/agents/domain.md	2042	agent/domain guidance	27	16	3	8
+docs/agents/issue-tracker.md	4142	agent/domain guidance	24	4	4	16
+docs/agents/verification/README.md	5513	agent/domain guidance	39	12	17	10
+docs/layout.md	35874	repository guidance	89	32	45	12
+docs/running.md	65433	repository guidance	372	63	122	187
+docs/testing.md	8610	repository guidance	26	2	22	2
+GLOSSARY.md	11620	repository guidance	128	3	39	86
+packages/README.md	1055	repository guidance	11	6	4	1
+SECURITY.md	725	repository guidance	8	0	2	6

@@ -1,0 +1,20 @@
+# AGENTS.md
+
+- Read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/` first (`docs/agents/domain.md`).
+- Repo map `docs/layout.md` (read it before changing definition files, the template event system or the core).
+
+## Landmines
+
+- `apps/backend` is a generic core: it must hold nothing specific to one organization (`scripts/check-core.sh` fails CI). Organization values go in a definition: a repository's `.prumod-factory/` folder.
+- A merge to `main` deploys production (`.github/workflows/deploy.yml`): ship new behavior behind a flag that is off in production until its staging acceptance passes.
+- Packages are deep modules (`bun run lint:boundaries` enforces boundaries).
+- Bun runs scripts and installs; Node 22 (`.nvmrc`; CI and the image use it) runs the core, `tsc` and vitest.
+
+## Commands
+
+- Before a push or a claim that a change works: `bun run check`. `bun run ci` adds dashboard E2E; CI runs `check` and `e2e` as two parallel jobs. `bun install` installs the lefthook hooks (`lefthook.yml`). Before a commit: the secret scan, the format check, and the workflow lint when a workflow file changes. Before a push: the secret scan of unpushed commits, lint, typecheck and definitions validation, about 30 seconds. The hooks do not run the tests; skip them once with `LEFTHOOK=0 git commit` or `LEFTHOOK=0 git push`.
+- `bun run test` starts a throwaway Postgres. Without a database: `bun run --cwd apps/backend test`. Test paths are relative to `apps/backend`.
+- One E2E file without rebuilding: `apps/backend/test/with-postgres.sh bun run --cwd apps/browser e2e e2e/shell.spec.ts`. First time on a machine: `bunx --cwd apps/browser playwright install --only-shell chromium`.
+- `scripts/validate.sh DIR` validates definitions (this repo's: `scripts/validate.sh .prumod-factory`); it uses `apps/backend/dist/` and rebuilds it when missing or stale.
+- Machine setup: `scripts/setup.sh doctor` says what is missing (subcommands: `github-app create`, `github-app --key PATH`, `env`, `prepare`).
+- Server: `bun run server`; logs: `docker compose -f deploy/docker-compose.yml logs -f factory`.

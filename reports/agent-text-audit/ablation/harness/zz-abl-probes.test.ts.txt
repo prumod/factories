@@ -1,0 +1,104 @@
+import { expect, test } from "vitest";
+
+import { load } from "../src/config.js";
+import type { Dict } from "../src/config.js";
+import { sandboxSpec } from "../src/opensandbox.js";
+import { AgentSandbox } from "../src/sandbox-runner.js";
+import { flatOfs, writeOfsFile } from "./ofs-definition.js";
+import { stepFor, world } from "./step-harness.js";
+
+async function workerSandboxSpec(root: string, stage = "implement") {
+  const runWorld = await world(stage, {}, load(root));
+  const step = stepFor(runWorld);
+  await AgentSandbox.use(runWorld.ctx, runWorld.run, step, async () => {});
+  const created = runWorld.sb.created[0];
+  if (!created) throw new Error("Fixture failed: the Worker did not start a sandbox");
+  return sandboxSpec(created);
+}
+
+async function hosts(root: string, stage = "implement"): Promise<Array<string>> {
+  const spec = (await workerSandboxSpec(root, stage)) as { networkPolicy?: { defaultAction?: string; egress?: Array<{ action: string; target: string }> } };
+  expect(spec.networkPolicy?.defaultAction).toBe("deny");
+  return (spec.networkPolicy?.egress ?? [])
+    .filter((rule) => rule.action === "allow")
+    .map((rule) => rule.target.toLowerCase())
+    .sort();
+}
+
+const core = [
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "objects.githubusercontent.com",
+  "api.anthropic.com",
+  "daily-cloudcode-pa.googleapis.com",
+  "oauth2.googleapis.com",
+];
+const sorted = (list: Array<string>) => [...new Set(list)].sort();
+
+test("P1 no policy gives exactly the core allowlist", async () => {
+  expect(await hosts(flatOfs())).toEqual(sorted(core));
+});
+
+test("P2 a Worker's allowedHosts replaces the factory's", async () => {
+  const root = flatOfs((d: Dict) => {
+    d.networkPolicy = { allowedHosts: ["factory.example"] };
+  });
+  writeOfsFile(root, "workers/builder/worker.md", "---\nworkerRole: implement\nnetworkPolicy:\n  allowedHosts: [worker.example]\n---\nBuild.\n");
+  expect(await hosts(root)).toEqual(sorted([...core, "worker.example"]));
+});
+
+test("P3 factory networkPolicy {} equals an omitted policy", async () => {
+  const empty = flatOfs((d: Dict) => {
+    d.networkPolicy = {};
+  });
+  expect(await hosts(empty)).toEqual(await hosts(flatOfs()));
+});
+
+test("P4 a Worker's networkPolicy null inherits the factory policy", async () => {
+  const root = flatOfs((d: Dict) => {
+    d.networkPolicy = { allowedHosts: ["factory.example"] };
+  });
+  writeOfsFile(root, "workers/checker/worker.md", "---\nworkerRole: verify\nnetworkPolicy: null\n---\nVerify.\n");
+  expect(await hosts(root, "verify")).toEqual(sorted([...core, "factory.example"]));
+});
+
+test("P5 a Worker's networkPolicy {} clears the factory policy", async () => {
+  const root = flatOfs((d: Dict) => {
+    d.networkPolicy = { allowedHosts: ["factory.example"] };
+  });
+  writeOfsFile(root, "workers/builder/worker.md", "---\nworkerRole: implement\nnetworkPolicy: {}\n---\nBuild.\n");
+  expect(await hosts(root)).toEqual(sorted(core));
+});
+
+test("P6 deniedHosts removes a host", async () => {
+  const root = flatOfs((d: Dict) => {
+    d.networkPolicy = { allowedHosts: ["extra.example"], deniedHosts: ["api.github.com"] };
+  });
+  expect(await hosts(root)).toEqual(sorted([...core.filter((h) => h !== "api.github.com"), "extra.example"]));
+});
+
+test("P7 a Runner's egress is rejected for 0.1", () => {
+  const root = flatOfs();
+  writeOfsFile(root, "runners/linux.yaml", "platform: {linux: {dockerImage: image}}\negress: [legacy.example]\n");
+  expect(() => load(root)).toThrow(/egress/);
+});
+
+test("P8 a definition policies/egress.yaml cannot widen 0.1 egress", async () => {
+  const root = flatOfs();
+  writeOfsFile(root, "policies/egress.yaml", "kind: egress\ndefault_action: deny\nallow: [legacy.example]\n");
+  let loaded = true;
+  try {
+    load(root);
+  } catch {
+    loaded = false;
+  }
+  if (loaded) expect(await hosts(root)).not.toContain("legacy.example");
+});
+
+test("P9 host matching is case-insensitive", async () => {
+  const root = flatOfs((d: Dict) => {
+    d.networkPolicy = { allowedHosts: ["Example.COM", "example.com"], deniedHosts: ["GitHub.com"] };
+  });
+  expect(await hosts(root)).toEqual(sorted([...core.filter((h) => h !== "github.com"), "example.com"]));
+});

@@ -10,8 +10,9 @@
   "type": "module",
   "scripts": {
     "build": "bun run --cwd apps/backend build && bun run --cwd apps/browser build",
-    "lint": "oxlint . && scripts/check-no-js-sources.sh",
+    "lint": "oxlint . && scripts/check-no-js-sources.sh && bun scripts/check-standards.ts",
     "lint:boundaries": "depcruise packages",
+    "audit:agent-text": "bun scripts/audit-agent-text.ts",
     "lint:workflows": "scripts/lint-workflows.sh",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
