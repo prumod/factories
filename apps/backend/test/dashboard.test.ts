@@ -111,6 +111,19 @@ beforeEach(async () => {
   };
   const db = {
     listRuns: async () => (stored.run ? [stored.run] : []),
+    listRunPage: async () => ({
+      runs: stored.run
+        ? [
+            {
+              ...stored.run,
+              created_at_cursor: stored.run.created_at.toISOString(),
+              arrival_at_cursor: stored.run.arrival_at.toISOString(),
+            },
+          ]
+        : [],
+      nextCursor: null,
+      hasAnyRuns: stored.run !== null,
+    }),
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
     states: async () => stored.states,
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
@@ -1539,5 +1552,42 @@ describe("the rewind and rerun routes", () => {
       expect(r.status, action).toBe(status);
       expect(await r.json()).toEqual({ error: `refused: ${kind}` });
     }
+  });
+});
+
+describe("GET /api/dashboard/runs paging, validation, and ETag", () => {
+  const ownerCookie = async (): Promise<string> => {
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((cookie) => cookie.startsWith("__Host-factory_session="))!;
+  };
+
+  test("rejects invalid state, limit, cursor, updatedSince, or refreshUntil query parameters with 400", async () => {
+    const session = await ownerCookie();
+    const invalidState = await get("/api/dashboard/runs?state=bogus", session);
+    const invalidLimitZero = await get("/api/dashboard/runs?limit=0", session);
+    const invalidLimitHigh = await get("/api/dashboard/runs?limit=101", session);
+    const invalidCursor = await get("/api/dashboard/runs?cursor=not-a-valid-cursor", session);
+    const invalidUpdatedSince = await get("/api/dashboard/runs?updatedSince=not-a-timestamp", session);
+    const invalidRefreshUntil = await get("/api/dashboard/runs?refreshUntil=not-a-valid-cursor", session);
+
+    expect(invalidState.status).toBe(400);
+    expect(invalidLimitZero.status).toBe(400);
+    expect(invalidLimitHigh.status).toBe(400);
+    expect(invalidCursor.status).toBe(400);
+    expect(invalidUpdatedSince.status).toBe(400);
+    expect(invalidRefreshUntil.status).toBe(400);
+  });
+
+  test("returns 304 Not Modified when If-None-Match matches the current ETag", async () => {
+    const session = await ownerCookie();
+    const first = await get("/api/dashboard/runs", session);
+    const etag = first.headers.get("etag");
+    const second = await fetch(`${base}/api/dashboard/runs`, {
+      headers: { Cookie: session, "If-None-Match": etag ?? "" },
+    });
+
+    expect(first.status).toBe(200);
+    expect(etag).toBeTruthy();
+    expect(second.status).toBe(304);
   });
 });

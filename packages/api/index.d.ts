@@ -126,9 +126,15 @@ export interface RunSummary {
   } | null;
 }
 
-/** GET /api/dashboard/runs: every run, newest first. */
+/** GET /api/dashboard/runs: one page of runs, newest first. */
 export interface RunList {
   runs: Array<RunSummary>;
+  /** Opaque cursor for the next (older) page; null when there are no older matching runs. */
+  nextCursor: string | null;
+  /** Whether any run exists at all (ignoring filters), so an empty filtered page distinguishes "No runs match" from "No runs yet". */
+  hasAnyRuns: boolean;
+  /** Runs within the client's loaded older range that changed since `updatedSince` (unfiltered by state so rows leaving a state filter are caught). Present only when `updatedSince` was requested. */
+  updatedRuns?: Array<RunSummary>;
 }
 
 /**
