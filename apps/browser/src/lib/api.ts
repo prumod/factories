@@ -26,6 +26,7 @@ import type {
   RunActionResult,
   RunDetail,
   RunList,
+  RunStateClass,
   RunThreadDetail,
   RunThreadList,
   RunThreadLookup,
@@ -141,12 +142,55 @@ export async function decideAccessRequest(login: string, action: "approve" | "de
 /** The API path of one factory's screens. */
 const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
 
+export interface RunsQueryParams {
+  factory?: string;
+  state?: RunStateClass;
+  cursor?: string;
+  limit?: number;
+  updatedSince?: string;
+  refreshUntil?: string;
+}
+
+export interface RunsPageResult extends RunList {
+  syncedAt: string | null;
+}
+
+function runsPath(params?: RunsQueryParams): string {
+  if (!params) return "/runs";
+  const search = new URLSearchParams();
+  if (params.factory) search.set("factory", params.factory);
+  if (params.state) search.set("state", params.state);
+  if (params.cursor) search.set("cursor", params.cursor);
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  if (params.updatedSince) search.set("updatedSince", params.updatedSince);
+  if (params.refreshUntil) search.set("refreshUntil", params.refreshUntil);
+  const query = search.toString();
+  return query ? `/runs?${query}` : "/runs";
+}
+
+async function getRuns(params?: RunsQueryParams): Promise<RunsPageResult> {
+  const path = runsPath(params);
+  const response = await fetch(`${DASHBOARD_API}${path}`, {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+  if (response.status === 401) throw new SignedOut();
+  if (response.status === 404) throw new NotFound(path);
+  if (response.status === 413) throw new TooLarge(((await response.json()) as ApiError).error);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({ error: response.statusText }))) as ApiError;
+    throw new Error(`${path}: ${response.status} ${body.error}`);
+  }
+  const list = (await response.json()) as RunList;
+  return { ...list, syncedAt: response.headers.get("X-Runs-Synced-At") };
+}
+
 export const api = {
   me: () => get<CurrentUser>("/me"),
   accessRequests: () => getOrRefuse<AccessRequestList>("/access-requests"),
   repositories: () => getOrRefuse<RepositoryList>("/repositories"),
   factories: () => get<FactoryList>("/factories"),
-  runs: () => get<RunList>("/runs"),
+  runs: (params?: RunsQueryParams) => getRuns(params),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
   workers: (factory: string) => get<WorkerList>(`${of(factory)}/workers`),
   worker: (factory: string, name: string) => get<WorkerDetail>(`${of(factory)}/workers/${encodeURIComponent(name)}`),
