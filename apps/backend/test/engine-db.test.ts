@@ -650,6 +650,160 @@ describe("store", () => {
     expect((await db.eventsForRun(run.id, "pushed")).map((e) => e.payload)).toEqual([{ n: 3 }]);
     expect(await db.eventsForRun("nope")).toEqual([]);
   });
+
+  dbTest("hot-indexed queries return identical rows and order with and without the indexes", async () => {
+    const { db } = await freshDb();
+    const runA = (await db.createRun("run-a", F, makeTicket(), "v", "x"))!;
+    const runB = (await db.createRun("run-b", F, makeTicket(), "v", "x"))!;
+    const runOther = (await db.createRun("run-other", "other-factory", makeTicket(), "v", "x"))!;
+
+    await db.move(runA.id, "plan", "planned");
+    await db.move(runA.id, "implement", "coding", 1);
+    await db.move(runB.id, "implement", "coding", 1);
+    await db.move(runOther.id, "implement", "other", 1);
+
+    // Seed steps exercising running vs completed, started_at NULL fallback to created_at, and id tie-breaking.
+    const tEarly = "2026-06-01T10:00:00Z";
+    const tTied = "2026-06-01T11:00:00Z";
+    const tNullStart = "2026-06-01T12:00:00Z";
+    const tLatest = "2026-06-01T13:00:00Z";
+    await db.q(
+      `INSERT INTO steps (id, run_id, state, state_seq, try, role, status, created_at, started_at) VALUES
+       ('step-early', $1, 'implement', 2, 1, 'coder', 'succeeded', $4, $4),
+       ('step-tie-b', $1, 'implement', 3, 1, 'coder', 'running',   $5, $5),
+       ('step-tie-a', $2, 'implement', 2, 1, 'coder', 'failed',    $5, $5),
+       ('step-null',  $2, 'implement', 2, 2, 'coder', 'pending',   $6, NULL),
+       ('step-other', $3, 'implement', 2, 1, 'coder', 'running',   $7, $7),
+       ('step-late',  $2, 'implement', 2, 3, 'coder', 'running',   $4, $7)`,
+      runA.id,
+      runB.id,
+      runOther.id,
+      tEarly,
+      tTied,
+      tNullStart,
+      tLatest,
+    );
+
+    const snapshot = async () => {
+      const history = await db.runHistory([runA.id, runB.id]);
+      return {
+        running: await db.runningSteps(F),
+        statesA: await db.states(runA.id),
+        historyStates: [...history.states.entries()],
+        recentTop: await db.recentSteps(F, ["coder"], ["implement"], 4),
+        recentEmpty: await db.recentSteps(F, ["none"], ["none"], 5),
+      };
+    };
+
+    const withIndexes = await snapshot();
+    await db.q("DROP INDEX run_states_run_id_id, steps_running, steps_recent_order");
+    const withoutIndexes = await snapshot();
+
+    expect(withIndexes.running.map((step) => step.id).sort()).toEqual(["step-late", "step-tie-b"]);
+    expect(withIndexes.recentTop.map((step) => step.id)).toEqual([
+      "step-late",
+      "step-null",
+      "step-tie-a",
+      "step-tie-b",
+    ]);
+    expect(withIndexes.recentEmpty).toEqual([]);
+    expect(withIndexes).toEqual(withoutIndexes);
+  });
+
+  dbTest("runningSteps, states, runHistory and recentSteps plan with their hot indexes", async () => {
+    const { db } = await freshDb();
+    await db.q(
+      `INSERT INTO runs (
+        id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at,
+        factory_version, definition_format
+      )
+      SELECT
+        'run-' || lpad(i::text, 6, '0'),
+        CASE WHEN i % 5 = 0 THEN 'other-factory' ELSE $1 END,
+        'acme/api#' || i,
+        jsonb_build_object('ref', 'acme/api#' || i, 'number', i, 'title', 'Issue ' || i),
+        CASE WHEN i > 248 THEN 'implement' ELSE 'DONE' END,
+        5,
+        now() - ((250 - i) || ' minutes')::interval,
+        now() - ((250 - i) || ' minutes')::interval,
+        'v1',
+        '0.1'
+      FROM generate_series(1, 250) AS i`,
+      F,
+    );
+    await db.q(
+      `INSERT INTO run_states (run_id, state, at, reason)
+      SELECT
+        'run-' || lpad(i::text, 6, '0'),
+        (ARRAY['RECEIVED','triage','plan','implement','verify','GRADE','OPEN_PR','DONE'])[s],
+        now() - ((250 - i) || ' minutes')::interval + (s || ' seconds')::interval,
+        'move ' || s
+      FROM generate_series(1, 250) AS i, generate_series(1, 8) AS s`,
+    );
+    await db.q(
+      `INSERT INTO steps (id, run_id, state, state_seq, try, role, status, created_at, started_at)
+      SELECT
+        'run-' || lpad(i::text, 6, '0') || '-s' || s || '-t1',
+        'run-' || lpad(i::text, 6, '0'),
+        (ARRAY['triage','plan','implement','verify','OPEN_PR'])[s],
+        s,
+        1,
+        (ARRAY['triage','planner','coder','verifier','worker'])[s],
+        CASE WHEN i > 248 AND s = 3 THEN 'running' ELSE 'succeeded' END,
+        now() - ((250 - i) || ' minutes')::interval + (s || ' seconds')::interval,
+        now() - ((250 - i) || ' minutes')::interval + (s || ' seconds')::interval
+      FROM generate_series(1, 250) AS i, generate_series(1, 5) AS s`,
+    );
+    await db.q("ANALYZE runs, run_states, steps");
+
+    interface PlanNode {
+      "Index Name"?: string;
+      Plans?: Array<PlanNode>;
+    }
+    const indexNames = (node: PlanNode): Array<string> => [
+      ...(node["Index Name"] ? [node["Index Name"]] : []),
+      ...(node.Plans ?? []).flatMap(indexNames),
+    ];
+
+    const explainIndexes = async (invoke: () => Promise<unknown>): Promise<Array<string>> => {
+      const captured: Array<{ text: string; values: Array<unknown> | undefined }> = [];
+      const originalQuery = db.pool.query.bind(db.pool);
+      const spy = vi.spyOn(db.pool, "query").mockImplementation((...args: Array<any>) => {
+        if (typeof args[0] === "string") captured.push({ text: args[0], values: args[1] });
+        return originalQuery(...(args as [any]));
+      });
+      try {
+        await invoke();
+      } finally {
+        spy.mockRestore();
+      }
+      const client = await db.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL enable_seqscan = off");
+        const plans = await Promise.all(
+          captured.map(async ({ text, values }) => {
+            const res = await client.query(`EXPLAIN (FORMAT JSON) ${text}`, values);
+            return indexNames(res.rows[0]["QUERY PLAN"][0].Plan as PlanNode);
+          }),
+        );
+        await client.query("ROLLBACK");
+        return plans.flat();
+      } finally {
+        client.release();
+      }
+    };
+
+    const runningPlan = await explainIndexes(() => db.runningSteps(F));
+    const statesPlan = await explainIndexes(() => db.states("run-000125"));
+    const historyPlan = await explainIndexes(() => db.runHistory(["run-000010", "run-000020"]));
+    const recentPlan = await explainIndexes(() => db.recentSteps(F, ["coder"], ["implement"], 20));
+
+    expect(runningPlan).toContain("steps_running");
+    expect(statesPlan).toContain("run_states_run_id_id");
+    expect(historyPlan).toContain("run_states_run_id_id");
+    expect(recentPlan).toContain("steps_recent_order");
+  });
 });
 
 describe("engine on Postgres", () => {
