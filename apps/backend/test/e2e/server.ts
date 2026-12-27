@@ -293,6 +293,7 @@ const env = {
   FACTORY_DEFINITIONS_PATH: FACTORY_FOLDER,
   // The registry's poll, so a spec waits seconds for a registered factory to start.
   FACTORY_DEFINITIONS_POLL_SECONDS: "1",
+  FACTORY_TRANSCRIPT_DELTA: process.env.FACTORY_TRANSCRIPT_DELTA ?? "1",
 };
 Object.assign(process.env, env);
 

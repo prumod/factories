@@ -4,7 +4,6 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type {
@@ -42,7 +41,6 @@ import type {
   StakeList,
   StakeSummary,
   StopRunRequest,
-  TryTranscript,
 } from "@factory/api";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Server } from "node:http";
@@ -79,7 +77,6 @@ import type { Registry } from "./registry.js";
 import { runThreads } from "./run-threads.js";
 import {
   disclosureOf,
-  megabytes,
   recordedFiles,
   runViews,
   summary,
@@ -87,8 +84,7 @@ import {
   tryResult,
   TRANSCRIPT_LIMIT_BYTES,
 } from "./run-views.js";
-import type { StoredFile } from "./run-views.js";
-import { readTranscript } from "./transcript.js";
+import { readTranscriptResponse, redactionInfo } from "./transcript-delta.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 
@@ -147,6 +143,8 @@ export interface DashboardSettings {
   dataDir: string;
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
+  /** Whether the transcript endpoint serves incremental deltas when the client sends `?cursor=...` (FACTORY_TRANSCRIPT_DELTA=1). */
+  transcriptDelta?: boolean;
 }
 
 export interface Deployment {
@@ -238,6 +236,7 @@ export function dashboardFromDeployment(
     githubAppId: readTrimmed(join(appDir, "app-id")),
     notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
+    transcriptDelta: env.FACTORY_TRANSCRIPT_DELTA?.trim() === "1",
   };
 }
 
@@ -886,23 +885,21 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const step = run && (await db.stepsForRun(run.id)).find((s) => s.id === c.req.param("tryId"));
     if (!run || !step) return c.json({ error: "no such try" }, 404);
     const files = await recordedFiles(settings.dataDir, run.id, step);
-    for (const [kind, file] of Object.entries(files)) {
-      if (file.size > limit) {
-        const what = kind === "stderr" ? "Its stderr" : "This try's transcript";
-        return c.json(
-          {
-            error: `${what} is ${megabytes(file.size)}, too large to show here (the limit is ${megabytes(limit)}). It is in the run's data directory on the factory host.`,
-          },
-          413,
-        );
-      }
-    }
-    const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
-    const transcript = await read(files.transcript);
-    // The events come from the text this response carries: the stored, already-redacted file.
-    const { events, lineCount } =
-      transcript === null ? { events: [], lineCount: 0 } : readTranscript(step.provider, transcript);
-    return c.json({ transcript, stderr: await read(files.stderr), events, lineCount } satisfies TryTranscript);
+    const factory = settings.factories.find((f) => f.name === run.factory);
+    const redactors = factory ? [factory.redactor] : settings.factories.map((f) => f.redactor);
+    const result = await readTranscriptResponse({
+      runId: run.id,
+      tryId: step.id,
+      provider: step.provider,
+      files,
+      limit,
+      cursorParam: c.req.query("cursor"),
+      deltaEnabled: settings.transcriptDelta === true,
+      redaction: redactionInfo(redactors, disclosure(run.factory).redact),
+    });
+    if (result.status === 413) return c.json({ error: result.error }, 413);
+    for (const [headerName, headerValue] of Object.entries(result.headers)) c.header(headerName, headerValue);
+    return c.json(result.body);
   });
 
   const runActions: Record<RunAction, (c: Context, id: string) => Promise<Response>> = {
