@@ -333,6 +333,11 @@ export interface GitHubIntakeOptions {
   now?: () => Date;
   /** Where a listing or timeline that reached POLL_ROW_CAP is reported (default: the "github-intake" logger). */
   log?: Logger;
+  /**
+   * Reuse unchanged issue timelines (bounded in memory with a bounded recheck TTL) and batch comment issue lookups
+   * into one listing. Defaults to true when constructed directly; `cmdServe` gates it behind `FACTORY_INTAKE_OPTIMIZE=1`.
+   */
+  optimize?: boolean;
 }
 
 /**
@@ -341,8 +346,136 @@ export interface GitHubIntakeOptions {
  */
 export const POLL_ROW_CAP = 1000;
 
+/** The most issue timelines remembered in memory by one GitHubIntake instance. */
+export const MAX_TIMELINE_CACHE = 1000;
+
+/**
+ * Minimum age of an issue's `updated_at` (and latest timeline event) relative to the poll clock before its timeline
+ * is trusted across polls: covers GitHub's 1-second timestamp resolution and up to CLOCK_MARGIN_MS of clock skew.
+ */
+export const TIMELINE_SETTLE_MS = CLOCK_MARGIN_MS;
+
+/**
+ * Deterministic staggered recheck bounds for cached timelines. GitHub's REST documentation does not formally guarantee
+ * that every labeled/unlabeled/assigned/unassigned event advances `updated_at`; re-reading each remembered timeline
+ * within [TIMELINE_MIN_TTL_MS, TIMELINE_MAX_TTL_MS] bounds the worst-case detection delay to 5 minutes (+ 1 poll
+ * interval) while spreading revalidations across polls.
+ */
+export const TIMELINE_MIN_TTL_MS = 180_000;
+export const TIMELINE_MAX_TTL_MS = 300_000;
+
+/** Maximum concurrent per-issue requests during cold polls, cache misses, or comment-listing fallbacks. */
+export const POLL_CONCURRENCY = 4;
+
 /** How far back a comment still starts a run: comments are events, not state, so only recent ones count. */
 const COMMENT_LOOKBACK_MS = 24 * 3_600_000;
+
+const RELEVANT_TIMELINE_EVENTS = new Set(["labeled", "unlabeled", "assigned", "unassigned"]);
+
+interface CachedTimeline {
+  events: ReadonlyArray<TimelineEvent>;
+  capped: boolean;
+  fingerprint: string;
+  recheckAtMs: number;
+  settled: boolean;
+}
+
+interface PollState {
+  pollStartMs: number;
+  since: string;
+  priorTimelines: ReadonlyMap<number, CachedTimeline>;
+  stagedTimelines: Map<number, CachedTimeline>;
+  searchCache: Map<string, Array<any>>;
+  commentListing: Array<any> | null;
+  commentIssues: { sinceMs: number; byNumber: Map<number, any> } | null;
+}
+
+/** Keep only the events and fields `lastAssignment` and `lastLabeling` read, bounding per-issue cache memory. */
+function compactTimeline(events: ReadonlyArray<TimelineEvent>): Array<TimelineEvent> {
+  return events.flatMap((ev) =>
+    ev.event !== undefined && RELEVANT_TIMELINE_EVENTS.has(ev.event)
+      ? [
+          {
+            event: ev.event,
+            ...(ev.label ? { label: { name: ev.label.name ?? null } } : {}),
+            ...(ev.assignee ? { assignee: { login: ev.assignee.login ?? null } } : {}),
+            ...(ev.actor ? { actor: { type: ev.actor.type ?? null, login: ev.actor.login ?? null } } : {}),
+            ...(ev.created_at !== undefined ? { created_at: ev.created_at } : {}),
+          },
+        ]
+      : [],
+  );
+}
+
+/** Canonical state fingerprint of an issue from the listing response, or null when `updated_at` is absent/invalid. */
+function issueFingerprint(issue: any): { fingerprint: string; updatedAtMs: number } | null {
+  if (typeof issue?.updated_at !== "string" || issue.updated_at.length === 0) return null;
+  const updatedAtMs = Date.parse(issue.updated_at);
+  if (!Number.isFinite(updatedAtMs)) return null;
+  const labels = (issue.labels ?? []).map((lbl: any) => String(lbl?.name ?? "")).sort();
+  const assignees = (issue.assignees ?? []).map((assignee: any) => loginOf(assignee?.login)).sort();
+  return {
+    fingerprint: JSON.stringify([issue.updated_at, labels, assignees]),
+    updatedAtMs,
+  };
+}
+
+/** Latest valid `created_at` timestamp in a timeline, or -Infinity when none is parseable. */
+function latestEventTimestampMs(events: ReadonlyArray<TimelineEvent>): number {
+  return events.reduce((latest, ev) => {
+    const parsed = typeof ev.created_at === "string" ? Date.parse(ev.created_at) : Number.NaN;
+    return Number.isFinite(parsed) && parsed > latest ? parsed : latest;
+  }, Number.NEGATIVE_INFINITY);
+}
+
+/** Deterministic staggered TTL in [TIMELINE_MIN_TTL_MS, TIMELINE_MAX_TTL_MS] for one issue number. */
+function timelineTtlMs(issueNumber: number): number {
+  const span = TIMELINE_MAX_TTL_MS - TIMELINE_MIN_TTL_MS + 1;
+  const hash = Math.imul(issueNumber, 2_654_435_761) >>> 0;
+  return TIMELINE_MIN_TTL_MS + (hash % span);
+}
+
+/** Keep at most `limit` remembered timelines (lowest issue numbers first, matching GitHub's oldest-first order). */
+function boundedTimelines(entries: ReadonlyMap<number, CachedTimeline>, limit: number): Map<number, CachedTimeline> {
+  if (entries.size <= limit) return new Map(entries);
+  const kept = [...entries.keys()].sort((left, right) => left - right).slice(0, limit);
+  return new Map(kept.map((issueNumber) => [issueNumber, entries.get(issueNumber)!]));
+}
+
+/**
+ * Run `worker` over `items` with at most `concurrency` in-flight calls, preserving input order.
+ * Stops starting new items after the first error and waits for in-flight calls to settle before rethrowing.
+ */
+async function mapBounded<Item, Result>(
+  items: ReadonlyArray<Item>,
+  concurrency: number,
+  worker: (item: Item) => Promise<Result>,
+): Promise<Array<Result>> {
+  const results = new Array<Result>(items.length);
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+  const runWorker = async (): Promise<void> => {
+    while (!failed) {
+      const current = nextIndex;
+      if (current >= items.length) return;
+      nextIndex += 1;
+      try {
+        results[current] = await worker(items[current]!);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  if (failed) throw firstError;
+  return results;
+}
 
 interface Filters extends EventMatch {
   name: string;
@@ -413,6 +546,9 @@ export class GitHubIntake implements IntakeAdapter {
   private readonly triggers: Array<Filters>;
   private readonly now: () => Date;
   private readonly log: Logger;
+  private readonly optimize: boolean;
+  private timelines = new Map<number, CachedTimeline>();
+  private timelineRepoKey: string | null = null;
 
   /** The repository's id, once `repository()` has read it. */
   repoId: number | null = null;
@@ -427,6 +563,17 @@ export class GitHubIntake implements IntakeAdapter {
     this.triggers = triggers.map(filtersOf);
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? getLogger("github-intake");
+    this.optimize = options.optimize ?? true;
+  }
+
+  /** Number of issue timelines currently remembered in memory (for diagnostics and tests). */
+  rememberedTimelineCount(): number {
+    return this.timelines.size;
+  }
+
+  /** Identity key scoping remembered timelines to one repository. */
+  private repoCacheKey(): string {
+    return this.repoId !== null ? `id:${this.repoId}` : `name:${this.repo.toLowerCase()}`;
   }
 
   /**
@@ -437,6 +584,10 @@ export class GitHubIntake implements IntakeAdapter {
     const found = await this.gh.json("GET", pinned === null ? `/repos/${this.repo}` : `/repositories/${pinned}`);
     this.repo = String(found.full_name);
     this.repoId = Number(found.id);
+    if (this.timelineRepoKey !== null && this.timelineRepoKey !== this.repoCacheKey()) {
+      this.timelines.clear();
+      this.timelineRepoKey = null;
+    }
     return { id: this.repoId, name: this.repo };
   }
 
@@ -484,15 +635,42 @@ export class GitHubIntake implements IntakeAdapter {
 
   /**
    * (automation, ticket) for each open issue or pull request, oldest first, that a trigger matches (see the class).
-   * An event-based trigger reads the issue's timeline or the repository's recent comments on every poll.
+   * When `optimize` is enabled, unchanged issue timelines are reused across polls (bounded in memory and rechecked
+   * after a bounded TTL) and comment issue lookups are batched into one repository listing.
    */
   async poll(): Promise<Array<[string, Ticket]>> {
     const matched = new Map<number, [string, Ticket]>();
-    for (const trigger of this.triggers) {
-      if (trigger.event === "issue_assigned") await this.assigned(trigger, matched);
-      else if (trigger.event === "issue_labeled") await this.labeled(trigger, matched);
-      else await this.commented(trigger, matched);
+    if (!this.optimize) {
+      for (const trigger of this.triggers) {
+        if (trigger.event === "issue_assigned") await this.assignedLegacy(trigger, matched);
+        else if (trigger.event === "issue_labeled") await this.labeledLegacy(trigger, matched);
+        else await this.commentedLegacy(trigger, matched);
+      }
+      return [...matched.keys()].sort((a, b) => a - b).map((n) => matched.get(n)!);
     }
+
+    const pollStartMs = this.now().getTime();
+    const repoKey = this.repoCacheKey();
+    const state: PollState = {
+      pollStartMs,
+      since: new Date(pollStartMs - COMMENT_LOOKBACK_MS).toISOString(),
+      priorTimelines: this.timelineRepoKey === repoKey ? this.timelines : new Map<number, CachedTimeline>(),
+      stagedTimelines: new Map<number, CachedTimeline>(),
+      searchCache: new Map<string, Array<any>>(),
+      commentListing: null,
+      commentIssues: null,
+    };
+
+    for (const trigger of this.triggers) {
+      if (trigger.event === "issue_assigned") await this.assigned(trigger, matched, state);
+      else if (trigger.event === "issue_labeled") await this.labeled(trigger, matched, state);
+      else await this.commented(trigger, matched, state);
+    }
+
+    // Commit remembered timelines only after the whole poll succeeds: a failed poll leaves prior state untouched,
+    // and issues no longer examined in this poll are dropped from memory.
+    this.timelines = boundedTimelines(state.stagedTimelines, MAX_TIMELINE_CACHE);
+    this.timelineRepoKey = repoKey;
     return [...matched.keys()].sort((a, b) => a - b).map((n) => matched.get(n)!);
   }
 
@@ -501,14 +679,20 @@ export class GitHubIntake implements IntakeAdapter {
     trigger: Filters,
     searches: ReadonlyArray<Params>,
     keep: (issue: any) => boolean,
+    searchCache?: Map<string, Array<any>>,
   ): Promise<Map<number, any>> {
     const found = new Map<number, any>();
     for (const search of searches) {
-      const issues = await this.gh.paged(
-        `/repos/${this.repo}/issues`,
-        { state: "open", ...search, sort: "created", direction: "asc" },
-        POLL_ROW_CAP,
-      );
+      const cacheKey = searchCache ? JSON.stringify(search) : "";
+      let issues = searchCache?.get(cacheKey);
+      if (issues === undefined) {
+        issues = await this.gh.paged(
+          `/repos/${this.repo}/issues`,
+          { state: "open", ...search, sort: "created", direction: "asc" },
+          POLL_ROW_CAP,
+        );
+        searchCache?.set(cacheKey, issues);
+      }
       if (issues.length >= POLL_ROW_CAP) {
         this.log.warning(
           `trigger '${trigger.name}' on ${this.repo}: the open-issue listing (${JSON.stringify(search)}) reached its cap of ${POLL_ROW_CAP} rows; the issues after them are not examined`,
@@ -533,14 +717,62 @@ export class GitHubIntake implements IntakeAdapter {
   private async timeline(trigger: Filters, number: number): Promise<Array<TimelineEvent>> {
     const events = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`, undefined, POLL_ROW_CAP);
     if (events.length >= POLL_ROW_CAP) {
-      this.log.warning(
-        `trigger '${trigger.name}' on ${this.repo}#${number}: the timeline reached its cap of ${POLL_ROW_CAP} events; the events after them are not examined`,
-      );
+      this.warnTimelineCap(trigger, number);
     }
     return events;
   }
 
-  private async assigned(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+  private warnTimelineCap(trigger: Filters, number: number): void {
+    this.log.warning(
+      `trigger '${trigger.name}' on ${this.repo}#${number}: the timeline reached its cap of ${POLL_ROW_CAP} events; the events after them are not examined`,
+    );
+  }
+
+  /**
+   * Read an issue's compacted timeline, reusing a staged entry from this poll or a settled prior entry whose
+   * fingerprint matches and whose bounded recheck TTL has not elapsed.
+   */
+  private async resolveTimeline(
+    issue: any,
+    state: PollState,
+  ): Promise<{ events: ReadonlyArray<TimelineEvent>; capped: boolean }> {
+    const number = Number(issue.number);
+    const meta = issueFingerprint(issue);
+    if (meta !== null) {
+      const staged = state.stagedTimelines.get(number);
+      if (staged !== undefined && staged.fingerprint === meta.fingerprint) {
+        return { events: staged.events, capped: staged.capped };
+      }
+      const prior = state.priorTimelines.get(number);
+      if (
+        prior !== undefined &&
+        prior.settled &&
+        prior.fingerprint === meta.fingerprint &&
+        state.pollStartMs < prior.recheckAtMs
+      ) {
+        state.stagedTimelines.set(number, prior);
+        return { events: prior.events, capped: prior.capped };
+      }
+    }
+
+    const rawEvents = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`, undefined, POLL_ROW_CAP);
+    const capped = rawEvents.length >= POLL_ROW_CAP;
+    const events = compactTimeline(rawEvents);
+    if (meta !== null) {
+      const newestStampMs = Math.max(meta.updatedAtMs, latestEventTimestampMs(rawEvents));
+      const settled = state.pollStartMs - newestStampMs >= TIMELINE_SETTLE_MS;
+      state.stagedTimelines.set(number, {
+        events,
+        capped,
+        fingerprint: meta.fingerprint,
+        recheckAtMs: state.pollStartMs + timelineTtlMs(number),
+        settled,
+      });
+    }
+    return { events, capped };
+  }
+
+  private async assignedLegacy(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const searches = this.searchesOf(
       [...t.assignees].sort().map((assignee) => ({ assignee })),
       [...t.labels].sort().map((label) => ({ labels: label })),
@@ -552,7 +784,6 @@ export class GitHubIntake implements IntakeAdapter {
     );
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
-      // Read the timeline on every poll: a reassignment after a finished run starts a new one.
       const events = await this.timeline(t, number);
       const assignedAt = lastAssignment(events, t);
       if (assignedAt === null) continue;
@@ -560,7 +791,31 @@ export class GitHubIntake implements IntakeAdapter {
     }
   }
 
-  private async labeled(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+  private async assigned(t: Filters, matched: Map<number, [string, Ticket]>, state: PollState): Promise<void> {
+    const searches = this.searchesOf(
+      [...t.assignees].sort().map((assignee) => ({ assignee })),
+      [...t.labels].sort().map((label) => ({ labels: label })),
+    );
+    const found = await this.searched(
+      t,
+      searches,
+      (issue) => carries(issue, t) && assignedTo(issue, { ...t, assignees: NONE }) && assignedNow(issue, t),
+      state.searchCache,
+    );
+    const candidates = [...found.keys()].sort((a, b) => a - b).filter((number) => !matched.has(number));
+    const resolved = await mapBounded(candidates, POLL_CONCURRENCY, (number) =>
+      this.resolveTimeline(found.get(number), state),
+    );
+    candidates.forEach((number, index) => {
+      const entry = resolved[index]!;
+      if (entry.capped) this.warnTimelineCap(t, number);
+      const assignedAt = lastAssignment(entry.events, t);
+      if (assignedAt === null) return;
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
+    });
+  }
+
+  private async labeledLegacy(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const searches = this.searchesOf(
       [...t.labels].sort().map((label) => ({ labels: label })),
       [...t.assignees].sort().map((assignee) => ({ assignee })),
@@ -572,12 +827,35 @@ export class GitHubIntake implements IntakeAdapter {
     );
     for (const number of [...found.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
-      // Read the timeline on every poll: a label added again after a finished run starts a new one.
       const events = await this.timeline(t, number);
       const labeledAt = lastLabeling(events, t);
       if (labeledAt === null) continue;
       matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
     }
+  }
+
+  private async labeled(t: Filters, matched: Map<number, [string, Ticket]>, state: PollState): Promise<void> {
+    const searches = this.searchesOf(
+      [...t.labels].sort().map((label) => ({ labels: label })),
+      [...t.assignees].sort().map((assignee) => ({ assignee })),
+    );
+    const found = await this.searched(
+      t,
+      searches,
+      (issue) => assignedTo(issue, t) && carries(issue, { ...t, labels: NONE }),
+      state.searchCache,
+    );
+    const candidates = [...found.keys()].sort((a, b) => a - b).filter((number) => !matched.has(number));
+    const resolved = await mapBounded(candidates, POLL_CONCURRENCY, (number) =>
+      this.resolveTimeline(found.get(number), state),
+    );
+    candidates.forEach((number, index) => {
+      const entry = resolved[index]!;
+      if (entry.capped) this.warnTimelineCap(t, number);
+      const labeledAt = lastLabeling(entry.events, t);
+      if (labeledAt === null) return;
+      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
+    });
   }
 
   /** The comment's author matches when included and not excluded. */
@@ -587,7 +865,7 @@ export class GitHubIntake implements IntakeAdapter {
     return t.authors.size === 0 || t.authors.has(login);
   }
 
-  private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
+  private async commentedLegacy(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
     const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
     const newest = new Map<number, string>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
@@ -605,6 +883,67 @@ export class GitHubIntake implements IntakeAdapter {
       if (matched.has(number)) continue;
       const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
       if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
+      if (!carries(issue, t) || !assignedTo(issue, t)) continue;
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
+    }
+  }
+
+  private async commented(t: Filters, matched: Map<number, [string, Ticket]>, state: PollState): Promise<void> {
+    if (state.commentListing === null) {
+      state.commentListing = await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
+        sort: "created",
+        direction: "asc",
+        since: state.since,
+      });
+    }
+    const newest = new Map<number, string>();
+    for (const c of state.commentListing) {
+      if (markerKey(c.body || "") !== null || c.created_at < state.since || c.user?.type === "Bot") continue;
+      if (!this.commentAllowed(t, c)) continue;
+      const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
+      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
+        newest.set(number, c.created_at);
+    }
+    const candidates = [...newest.keys()].sort((a, b) => a - b).filter((number) => !matched.has(number));
+    if (candidates.length === 0) return;
+
+    let issuesByNumber: Map<number, any>;
+    if (candidates.length === 1 && state.commentIssues === null) {
+      const singleNumber = candidates[0]!;
+      const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${singleNumber}`);
+      issuesByNumber = new Map([[singleNumber, issue]]);
+    } else {
+      const earliestMs = candidates.reduce((earliest, number) => {
+        const parsed = Date.parse(newest.get(number)!);
+        return Number.isFinite(parsed) && parsed < earliest ? parsed : earliest;
+      }, state.pollStartMs);
+      const neededSinceMs = Math.min(earliestMs, state.pollStartMs) - CLOCK_MARGIN_MS;
+      if (state.commentIssues === null || state.commentIssues.sinceMs > neededSinceMs) {
+        const listed = await this.gh.paged(
+          `/repos/${this.repo}/issues`,
+          { state: "all", since: new Date(neededSinceMs).toISOString(), sort: "updated", direction: "desc" },
+          POLL_ROW_CAP,
+        );
+        state.commentIssues = {
+          sinceMs: neededSinceMs,
+          byNumber: new Map(listed.map((issue) => [issue.number, issue])),
+        };
+      }
+      issuesByNumber = state.commentIssues.byNumber;
+      const missing = candidates.filter((number) => !issuesByNumber.has(number));
+      if (missing.length > 0) {
+        const fetched = await mapBounded(missing, POLL_CONCURRENCY, (number) =>
+          this.gh.json("GET", `/repos/${this.repo}/issues/${number}`),
+        );
+        missing.forEach((number, index) => {
+          issuesByNumber.set(number, fetched[index]);
+        });
+      }
+    }
+
+    for (const number of candidates) {
+      const issue = issuesByNumber.get(number);
+      if (!issue || issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
       if (!carries(issue, t) || !assignedTo(issue, t)) continue;
       matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
     }

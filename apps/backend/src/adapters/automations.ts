@@ -21,10 +21,13 @@ export interface IntakeSource {
 export function automationIntake(
   cfg: Config,
   gh: GitHubApi,
-  opts: { now?: () => Date; extra?: ReadonlyArray<IntakeSource> } = {},
+  opts: { now?: () => Date; extra?: ReadonlyArray<IntakeSource>; optimize?: boolean } = {},
 ): IntakeAdapter {
   const triggers: Array<EventTrigger> = cfg.githubTriggers();
-  const github = new GitHubIntake(gh, cfg.targetRepo, triggers, opts.now ? { now: opts.now } : {});
+  const github = new GitHubIntake(gh, cfg.targetRepo, triggers, {
+    ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.optimize !== undefined ? { optimize: opts.optimize } : {}),
+  });
   const schedules = cfg.scheduleTriggers();
   const sources: Array<IntakeSource> = [];
   if (schedules.length > 0) {

@@ -114,9 +114,11 @@ hits="$( { git grep --untracked -n -I -E "$static" -- "${code[@]}" "${skip[@]}" 
 #   rollout switch; apps/backend/src/definition-source.ts);
 #   REATTACH, the kill switch of re-attach after an Orchestrator restart (0: off), an operator's choice for the
 #   whole deployment, not a factory's (apps/backend/src/cli.ts, docs/adr/0005-an-orchestrator-restart-keeps-the-sandbox.md);
+#   INTAKE_OPTIMIZE, the rollout switch for optimized GitHub intake polling (1: on, off in production until staging
+#   acceptance passes; apps/backend/src/cli.ts);
 #   REVISION, the commit the image was built from (a build argument of the deploy workflows, Dockerfile), which
 #   tells whether an incident's fix is deployed (apps/backend/src/engine.ts continueFixedRuns).
-allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_BRANCH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE|CLAUDE_GATEWAY_URL|CLAUDE_GATEWAY_TOKEN|REATTACH|REVISION)'
+allowed_env='FACTORY_(DEFINITIONS_PATH|DEFINITIONS_BRANCH|DEFINITIONS_POLL_SECONDS|GITHUB_TOKEN|SLACK_WEBHOOK_URL|HOME|DATA_DIR|DEFINITIONS_DIR|DATABASE_URL|SECRETS_DIR|TOOLS_VOLUME|SUBNET|PUBLIC_URL|DASHBOARD_LOGIN|GITHUB_WEB_URL|GITHUB_API_URL|ENVIRONMENT|AGY_AUTH_FILE|CLAUDE_GATEWAY_URL|CLAUDE_GATEWAY_TOKEN|REATTACH|INTAKE_OPTIMIZE|REVISION)'
 #   TypeScript (apps/, packages/): process.env.FACTORY_*, process.env["FACTORY_*"], env.FACTORY_* (an env
 #   object passed in) and env("FACTORY_*") (config.env).
 #   Shell (scripts/, docker/, deploy/*.sh, Dockerfile): $FACTORY_* or ${FACTORY_*.
