@@ -216,6 +216,8 @@ export function splitRef(ref: string): [string, number] {
 }
 
 export interface TimelineEvent {
+  /** GitHub's id of the event. */
+  id?: number;
   event?: string;
   label?: { name?: string | null } | null;
   assignee?: { login?: string | null } | null;
@@ -396,6 +398,7 @@ function compactTimeline(events: ReadonlyArray<TimelineEvent>): Array<TimelineEv
     ev.event !== undefined && RELEVANT_TIMELINE_EVENTS.has(ev.event)
       ? [
           {
+            id: ev.id,
             event: ev.event,
             ...(ev.label ? { label: { name: ev.label.name ?? null } } : {}),
             ...(ev.assignee ? { assignee: { login: ev.assignee.login ?? null } } : {}),
@@ -429,11 +432,12 @@ function latestEventTimestampMs(events: ReadonlyArray<TimelineEvent>): number {
 }
 
 /**
- * Whether a timeline reply is older than the one already remembered. An issue's events are only ever added, so a reply
- * with fewer of them, or an earlier newest one, came from a cache or replica that lags behind.
+ * Whether a timeline reply misses an event already remembered. An issue's events are only ever added, so such a reply
+ * came from a cache or replica that lags behind.
  */
 function lagsBehind(events: ReadonlyArray<TimelineEvent>, prior: ReadonlyArray<TimelineEvent>): boolean {
-  return events.length < prior.length || latestEventTimestampMs(events) < latestEventTimestampMs(prior);
+  const ids = new Set(events.map((ev) => ev.id));
+  return prior.some((ev) => !ids.has(ev.id));
 }
 
 /** Deterministic staggered TTL in [TIMELINE_MIN_TTL_MS, TIMELINE_MAX_TTL_MS] for one issue number. */
@@ -738,7 +742,7 @@ export class GitHubIntake implements IntakeAdapter {
 
   /**
    * Read an issue's compacted timeline, reusing a staged entry from this poll or a settled prior entry whose
-   * fingerprint matches and whose bounded recheck TTL has not elapsed. A reply older than the prior entry never
+   * fingerprint matches and whose bounded recheck TTL has not elapsed. A reply that misses one of its events never
    * replaces it: the prior events stay in use, unsettled, so the next poll reads the timeline again.
    */
   private async resolveTimeline(

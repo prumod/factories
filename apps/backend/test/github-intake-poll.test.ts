@@ -72,6 +72,7 @@ class SimulatedGitHub implements GitHubApi {
   onRequest?: (method: string, path: string, params: Params) => Promise<void> | void;
 
   private nextCommentId = 1;
+  private nextEventId = 1;
 
   constructor(repoName: string, repoId = 101) {
     this.repoName = repoName;
@@ -107,6 +108,7 @@ class SimulatedGitHub implements GitHubApi {
     if (!record) return;
     if (!record.labels.includes(labelName)) record.labels.push(labelName);
     record.events.push({
+      id: this.nextEventId++,
       event: "labeled",
       label: { name: labelName },
       actor: { login: actor.login, type: actor.type },
@@ -126,6 +128,7 @@ class SimulatedGitHub implements GitHubApi {
     if (!record) return;
     record.labels = record.labels.filter((existing) => existing !== labelName);
     record.events.push({
+      id: this.nextEventId++,
       event: "unlabeled",
       label: { name: labelName },
       actor: { login: actor.login, type: actor.type },
@@ -147,6 +150,7 @@ class SimulatedGitHub implements GitHubApi {
       record.assignees.push(assigneeLogin);
     }
     record.events.push({
+      id: this.nextEventId++,
       event: "assigned",
       assignee: { login: assigneeLogin },
       actor: { login: actor.login, type: actor.type },
@@ -166,6 +170,7 @@ class SimulatedGitHub implements GitHubApi {
     if (!record) return;
     record.assignees = record.assignees.filter((existing) => existing.toLowerCase() !== assigneeLogin.toLowerCase());
     record.events.push({
+      id: this.nextEventId++,
       event: "unassigned",
       assignee: { login: assigneeLogin },
       actor: { login: actor.login, type: actor.type },
@@ -530,42 +535,48 @@ describe("GitHubIntake.poll optimization", () => {
     expect(pollAfterTtl[0]?.[1].assigned_at).toBe("2026-12-26T10:02:01Z");
   });
 
-  test("requirement 1: a timeline reply older than the remembered one is not used, and is read again on the next poll", async () => {
-    const repo = "acme/api";
-    const github = new SimulatedGitHub(repo);
-    const firstStamp = "2026-12-26T07:00:00Z";
-    const secondStamp = "2026-12-26T08:00:00Z";
-    github.upsertIssue(1, { createdAt: firstStamp, updatedAt: firstStamp });
-    github.addLabel(1, "go", { login: "alice", type: "User" }, firstStamp);
-    github.addLabel(1, "go", { login: "alice", type: "User" }, secondStamp);
+  test.each<{ name: string; stale: (events: Array<TimelineEvent>) => Array<TimelineEvent> }>([
+    { name: "fewer events", stale: (events) => events.slice(0, 1) },
+    { name: "as many events", stale: (events) => [events[0]!, { ...events[1]!, id: 999, event: "unlabeled" }] },
+  ])(
+    "requirement 1: a timeline reply that misses a remembered event ($name) is not used, and is read again on the next poll",
+    async ({ stale }) => {
+      const repo = "acme/api";
+      const github = new SimulatedGitHub(repo);
+      const firstStamp = "2026-12-26T07:00:00Z";
+      const secondStamp = "2026-12-26T08:00:00Z";
+      github.upsertIssue(1, { createdAt: firstStamp, updatedAt: firstStamp });
+      github.addLabel(1, "go", { login: "alice", type: "User" }, firstStamp);
+      github.addLabel(1, "go", { login: "alice", type: "User" }, secondStamp);
 
-    let clockMs = Date.parse("2026-12-26T10:00:00Z");
-    const intake = new GitHubIntake(
-      github,
-      repo,
-      [{ name: "auto", event: "issue_labeled", assignees: [], labels: ["go"], authors: [] }],
-      { now: () => new Date(clockMs), optimize: true },
-    );
-    const assignedAt = async () => (await intake.poll())[0]?.[1].assigned_at;
-    const timelineReads = () => github.recordedPaths.filter((path) => path.endsWith("/issues/1/events")).length;
+      let clockMs = Date.parse("2026-12-26T10:00:00Z");
+      const intake = new GitHubIntake(
+        github,
+        repo,
+        [{ name: "auto", event: "issue_labeled", assignees: [], labels: ["go"], authors: [] }],
+        { now: () => new Date(clockMs), optimize: true },
+      );
+      const assignedAt = async () => (await intake.poll())[0]?.[1].assigned_at;
+      const timelineReads = () => github.recordedPaths.filter((path) => path.endsWith("/issues/1/events")).length;
 
-    expect(await assignedAt()).toBe(secondStamp);
+      expect(await assignedAt()).toBe(secondStamp);
 
-    // The recheck gets a reply from a replica that has not seen the second event yet.
-    const issue = github.issues.get(1)!;
-    const current = issue.events;
-    issue.events = current.slice(0, 1);
-    clockMs += TIMELINE_MAX_TTL_MS + 1000;
-    expect(await assignedAt()).toBe(secondStamp);
-    expect(timelineReads()).toBe(2);
+      // The recheck gets a reply from a replica that has not seen the second event yet.
+      const issue = github.issues.get(1)!;
+      const current = issue.events;
+      issue.events = stale(current);
+      clockMs += TIMELINE_MAX_TTL_MS + 1000;
+      expect(await assignedAt()).toBe(secondStamp);
+      expect(timelineReads()).toBe(2);
 
-    // The replica catches up, with one more event: the next poll reads it without waiting for the TTL.
-    const thirdStamp = "2026-12-26T10:05:00Z";
-    issue.events = [...current, { ...current[1]!, created_at: thirdStamp }];
-    clockMs += 20_000;
-    expect(await assignedAt()).toBe(thirdStamp);
-    expect(timelineReads()).toBe(3);
-  });
+      // The replica catches up, with one more event: the next poll reads it without waiting for the TTL.
+      const thirdStamp = "2026-12-26T10:05:00Z";
+      issue.events = [...current, { ...current[1]!, id: 1000, created_at: thirdStamp }];
+      clockMs += 20_000;
+      expect(await assignedAt()).toBe(thirdStamp);
+      expect(timelineReads()).toBe(3);
+    },
+  );
 
   test("the optimization is off unless the caller asks for it", async () => {
     const github = new SimulatedGitHub("acme/api");
