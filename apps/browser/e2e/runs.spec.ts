@@ -557,7 +557,7 @@ test("a slow Load more that ends after a burst of new runs leaves no gap", async
   await expect(rows.nth(105)).toContainText("Early run #210");
 });
 
-test("a Load more reply older than the last poll is refreshed at once, not at the next poll", async ({ page }) => {
+test("a Load more reply older than the last poll is refreshed without waiting for a poll", async ({ page }) => {
   await seedMany(110, (index) => ({
     number: 7600 + index,
     title: `Early run #${index + 1}`,
@@ -594,10 +594,11 @@ test("a Load more reply older than the last poll is refreshed at once, not at th
   await seed.add({ number: 7800, title: "Late run", state: "OPEN_PR", done: true, startedAt: ago(MIN) });
   await expect(rows.first()).toContainText("Late run", { timeout: 15_000 });
 
-  // The next poll comes 3 seconds after the longer list shows, so an earlier request is the refresh.
-  const refresh = page.waitForRequest((request) => request.url().includes("limit=200"), { timeout: 2500 });
+  // With no polls from here on, only the refresh can bring the new run into the longer list.
+  await page.evaluate(() => {
+    window.setInterval = (() => 0) as unknown as typeof window.setInterval;
+  });
   release();
-  await refresh;
   await expect(rows).toHaveCount(111);
   await expect(rows.first()).toContainText("Late run");
 });
