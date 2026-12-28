@@ -205,6 +205,14 @@ async function signIn(
 }
 
 describe("sign-in", () => {
+  test("limits repeated sign-in starts per client and tells the client when to retry", async () => {
+    const responses = await Promise.all(Array.from({ length: 100 }, () => get("/auth/signin?next=/runs")));
+    const limited = responses.filter((response) => response.status === 429);
+    expect(limited.length).toBe(40);
+    expect(limited[0]!.headers.get("retry-after")).toMatch(/^([1-9]|[1-5][0-9]|60)$/);
+    expect(await limited[0]!.json()).toEqual({ error: "too many requests" });
+  });
+
   test("sends the browser to GitHub with the App's client id, the public callback URL and a fresh state", async () => {
     const r = await get("/auth/signin?next=/runs");
     const to = new URL(r.headers.get("location")!);
