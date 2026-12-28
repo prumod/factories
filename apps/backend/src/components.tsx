@@ -61,7 +61,7 @@ export function FixAttempt(props: { attempt: number; of: number; feedback: Recor
 }
 
 /** The approved plan: summary, numbered steps, the files it touches and its risk. */
-export function Plan(props: { plan: Record<string, any> | null; withRiskReason?: boolean }) {
+export function Plan(props: { plan: Record<string, any> | null }) {
   const plan = props.plan;
   if (!plan) return "";
   const files: Array<string> = plan.files ?? [];
@@ -76,7 +76,7 @@ export function Plan(props: { plan: Record<string, any> | null; withRiskReason?:
       {files.length > 0 && <p>Files: {files.join(", ")}</p>}
       <p>
         Risk: {plan.risk}
-        {props.withRiskReason && plan.risk_reason ? `. ${plan.risk_reason}` : ""}
+        {plan.risk_reason ? `. ${plan.risk_reason}` : ""}
       </p>
     </>
   );
@@ -113,10 +113,9 @@ const cell = (text: string): string =>
   text.replaceAll(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replaceAll("|", String.raw`\|`);
 
 /** A verdict's checks as a Markdown table. A detail's pipes become slashes and long details are cut. */
-export function ChecksTable(props: { checks: Array<Check> | null | undefined }): string {
-  const checks = props.checks ?? [];
-  if (checks.length === 0) return "";
-  const rows = checks.map(
+export function ChecksTable(props: { checks: Array<Check> }): string {
+  if (props.checks.length === 0) return "";
+  const rows = props.checks.map(
     (c) =>
       `| ${cell(c.name)} | ${cell(String(c.result))} | ${cell(head(String(c.detail ?? "").replaceAll("|", "/"), 200))} |`,
   );
@@ -152,9 +151,9 @@ const fenceFor = (text: string): string =>
   "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 
 /** The end of a long log, collapsed. */
-export function TestOutput(props: { text: string; chars?: number }): string {
+export function TestOutput(props: { text: string }): string {
   if (props.text === "") return "";
-  const tail = last(props.text, props.chars ?? 2500);
+  const tail = last(props.text, 2500);
   const fence = fenceFor(tail);
   return `<details><summary>Test output (tail)</summary>\n\n${fence}\n${tail}\n${fence}\n</details>`;
 }
