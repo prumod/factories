@@ -1,9 +1,7 @@
-import type { RunSummary } from "@factory/api";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { issueUrl, prUrl, Seed } from "../../backend/dist/test/e2e/seed.js";
-import { mergeHeadPage } from "../src/lib/runs-list";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, FACTORY_NAME, SECOND_FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
@@ -372,76 +370,6 @@ test("polling keeps loaded pages without duplicates and recovers after a dropped
   await expect(rows).toHaveCount(113);
 });
 
-const summaryItem = (index: number, stateClass: RunSummary["stateClass"] = "succeeded"): RunSummary => ({
-  id: `run-${index}`,
-  factory: FACTORY_NAME,
-  issue: {
-    ref: `acme/repo#${index}`,
-    number: index,
-    title: `Run #${index}`,
-    url: `https://example.test/issues/${index}`,
-  },
-  state: stateClass === "succeeded" ? "DONE" : "implement",
-  stateSeq: 1,
-  stateClass,
-  startedAt: new Date(Date.UTC(2026, 4, 1, 0, index)).toISOString(),
-  endedAt: stateClass === "succeeded" ? new Date(Date.UTC(2026, 4, 1, 0, index, 5)).toISOString() : null,
-  fixAttempts: 0,
-  pr: null,
-});
-
-test("mergeHeadPage does not leave a silent gap when more than one page of new runs arrives", () => {
-  const previous = {
-    runs: Array.from({ length: 200 }, (_, offset) => summaryItem(200 - offset)),
-    nextCursor: "cursor-1",
-    hasAnyRuns: true,
-    hasLoadedMore: true,
-    syncedAt: "2026-05-01T10:00:00.000000Z",
-  };
-  const head = {
-    runs: Array.from({ length: 100 }, (_, offset) => summaryItem(350 - offset)),
-    nextCursor: "cursor-251",
-    hasAnyRuns: true,
-    syncedAt: "2026-05-01T11:00:00.000000Z",
-  };
-
-  const merged = mergeHeadPage(previous, head);
-
-  expect(merged.runs.map((run) => run.id)).toEqual(head.runs.map((run) => run.id));
-  expect(merged.nextCursor).toBe("cursor-251");
-  expect(merged.hasLoadedMore).toBe(false);
-});
-
-test("mergeHeadPage preserves row and state identity on unchanged polls and applies delta updates to loaded tail", () => {
-  const initialRuns = Array.from({ length: 200 }, (_, offset) => summaryItem(200 - offset));
-  const previous = {
-    runs: initialRuns,
-    nextCursor: "cursor-1",
-    hasAnyRuns: true,
-    hasLoadedMore: true,
-    syncedAt: "2026-05-01T10:00:00.000000Z",
-  };
-  const unchangedPoll = {
-    runs: initialRuns.slice(0, 100).map((run) => ({ ...run, issue: { ...run.issue } })),
-    nextCursor: "cursor-101",
-    hasAnyRuns: true,
-    updatedRuns: [],
-    syncedAt: "2026-05-01T10:00:03.000000Z",
-  };
-
-  const unchanged = mergeHeadPage(previous, unchangedPoll);
-  expect(unchanged).toBe(previous);
-
-  const updatedTailRun: RunSummary = { ...initialRuns[150]!, state: "CANCELLED", stateClass: "cancelled", stateSeq: 2 };
-  const changed = mergeHeadPage(previous, { ...unchangedPoll, updatedRuns: [updatedTailRun] });
-  expect(changed.runs[150]).toEqual(updatedTailRun);
-  expect(changed.runs[149]).toBe(initialRuns[149]);
-
-  const filteredOut = mergeHeadPage(previous, { ...unchangedPoll, updatedRuns: [updatedTailRun] }, "succeeded");
-  expect(filteredOut.runs).toHaveLength(199);
-  expect(filteredOut.runs.some((run) => run.id === updatedTailRun.id)).toBe(false);
-});
-
 test("polling refreshes older runs loaded via Load more and removes ones that leave a state filter", async ({
   page,
 }) => {
@@ -524,10 +452,10 @@ test("failed Load more shows an error and lets the user retry", async ({ page })
   const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
   await expect(rows).toHaveCount(100);
 
-  let failNextCursor = true;
-  await page.route("**/api/dashboard/runs*cursor=*", (route) => {
-    if (failNextCursor) {
-      failNextCursor = false;
+  let failNext = true;
+  await page.route("**/api/dashboard/runs?*limit=200*", (route) => {
+    if (failNext) {
+      failNext = false;
       return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
     }
     return route.continue();
@@ -542,9 +470,7 @@ test("failed Load more shows an error and lets the user retry", async ({ page })
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("when more than 100 new runs arrive during a disconnect, polling resets without a silent gap", async ({
-  page,
-}) => {
+test("when more than 100 new runs arrive during a disconnect, the longer list has no gap", async ({ page }) => {
   await seedMany(110, (index) => ({
     number: 6000 + index,
     title: `Initial run #${index + 1}`,
@@ -573,13 +499,60 @@ test("when more than 100 new runs arrive during a disconnect, polling resets wit
   await page.unroute("**/api/dashboard/runs*");
 
   await expect(rows.first()).toContainText("Burst run #105", { timeout: 15_000 });
-  await expect(rows).toHaveCount(100);
-  await expect(rows.last()).toContainText("Burst run #6");
-
-  // Clicking Load more reaches Burst run #5..#1 immediately after #6 with no gap.
-  await page.getByRole("button", { name: "Load more" }).click();
   await expect(rows).toHaveCount(200);
-  await expect(rows.nth(100)).toContainText("Burst run #5");
+  await expect(rows.nth(99)).toContainText("Burst run #6");
   await expect(rows.nth(104)).toContainText("Burst run #1");
   await expect(rows.nth(105)).toContainText("Initial run #110");
+});
+
+test("a slow Load more that ends after a burst of new runs leaves no gap", async ({ page }) => {
+  await seedMany(210, (index) => ({
+    number: 7000 + index,
+    title: `Early run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((500 - index) * MIN),
+    enteredAt: ago((500 - index) * MIN - 5000),
+  }));
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  // The reply to Load more is read before the burst and delivered after it.
+  const deferred = () => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve: () => resolve() };
+  };
+  const burst = deferred();
+  const held = deferred();
+  await page.route(
+    "**/api/dashboard/runs?*limit=200*",
+    async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await burst.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Load more" }).click();
+  await held.promise;
+  await seedMany(105, (index) => ({
+    number: 7300 + index,
+    title: `Late run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((110 - index) * MIN),
+    enteredAt: ago((110 - index) * MIN - 5000),
+  }));
+  await expect(rows.first()).toContainText("Late run #105", { timeout: 15_000 });
+  burst.resolve();
+
+  await expect(rows).toHaveCount(200, { timeout: 15_000 });
+  await expect(rows.first()).toContainText("Late run #105", { timeout: 15_000 });
+  await expect(rows.nth(104)).toContainText("Late run #1");
+  await expect(rows.nth(105)).toContainText("Early run #210");
 });

@@ -126,15 +126,13 @@ export interface RunSummary {
   } | null;
 }
 
-/** GET /api/dashboard/runs: one page of runs, newest first. */
+/** GET /api/dashboard/runs?factory&state&limit: the newest matching runs, newest first (all of them without `limit`). */
 export interface RunList {
   runs: Array<RunSummary>;
-  /** Opaque cursor for the next (older) page; null when there are no older matching runs. */
-  nextCursor: string | null;
-  /** Whether any run exists at all (ignoring filters), so an empty filtered page distinguishes "No runs match" from "No runs yet". */
+  /** Whether older matching runs exist past `limit`. */
+  hasMore: boolean;
+  /** Whether any run exists at all, whatever the filters say. */
   hasAnyRuns: boolean;
-  /** Runs within the client's loaded older range that changed since `updatedSince` (unfiltered by state so rows leaving a state filter are caught). Present only when `updatedSince` was requested. */
-  updatedRuns?: Array<RunSummary>;
 }
 
 /**

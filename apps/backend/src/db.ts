@@ -358,22 +358,13 @@ export interface Run {
   updated_at: Date;
 }
 
-/** Cursor for paging runs in `ORDER BY created_at DESC, arrival_at DESC, id` order. */
-export interface RunCursor {
-  /** Microsecond-precision UTC ISO timestamp of `created_at`. */
-  createdAt: string;
-  /** Microsecond-precision UTC ISO timestamp of `arrival_at`. */
-  arrivalAt: string;
-  id: string;
-}
-
 /** Server-side state class predicate, derived from `stateClass` in run-views.ts. */
 export type RunStateFilter =
   | { kind: "exact"; state: string }
   | { kind: "running"; exactStates: ReadonlyArray<string>; pattern: string }
   | { kind: "waiting"; excludedStates: ReadonlyArray<string>; excludedPattern: string };
 
-/** Projected columns of `runs` needed for a `RunSummary` and its paging cursor. */
+/** Projected columns of `runs` needed for a `RunSummary`. */
 export type RunSummaryRow = Pick<
   Run,
   | "id"
@@ -386,30 +377,21 @@ export type RunSummaryRow = Pick<
   | "fix_attempts"
   | "ticket"
   | "pr"
-> & {
-  created_at_cursor: string;
-  arrival_at_cursor: string;
-};
+>;
 
-export interface RunPageQuery {
+export interface NewestRunsQuery {
   factory?: string;
   stateFilter?: RunStateFilter;
-  cursor?: RunCursor;
-  limit: number;
-  /** When polling with older pages loaded, also return runs updated since this ISO timestamp (with overlap margin) down to `refreshUntil`. */
-  updatedSince?: string;
-  /** Inclusive lower cursor bound for `updatedSince` refresh; omit when the client already loaded through the oldest run. */
-  refreshUntil?: RunCursor;
+  /** The most runs to return; every matching run when absent. */
+  limit?: number;
 }
 
-export interface RunPage {
+export interface NewestRuns {
   runs: Array<RunSummaryRow>;
-  nextCursor: RunCursor | null;
+  /** Whether older matching runs exist past `limit`. */
+  hasMore: boolean;
+  /** Whether any run exists at all, whatever the filters say. */
   hasAnyRuns: boolean;
-  /** Runs updated since `updatedSince` within the loaded range, excluding rows already in `runs`. */
-  updatedRuns?: Array<RunSummaryRow>;
-  /** Postgres statement timestamp (`now()`) when this page was read, microsecond UTC ISO 8601. */
-  syncedAt?: string;
 }
 
 /** The Revert claim: which sha the branch will be reset to, and the move that completes it. */
@@ -727,8 +709,8 @@ export interface Db {
   openRuns(factory: string): Promise<Array<Run>>;
   /** Every run of every factory, newest first. */
   listRuns(factory?: string, limit?: number): Promise<Array<Run>>;
-  /** One cursor-paged, optionally filtered page of projected runs for the dashboard's Runs list. */
-  listRunPage(query: RunPageQuery): Promise<RunPage>;
+  /** The newest runs that match, with only the columns the dashboard's Runs list shows. */
+  newestRuns(query: NewestRunsQuery): Promise<NewestRuns>;
   /** Ordered histories for the requested runs. */
   runHistory(runIds: Array<string>): Promise<RunHistory>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
@@ -1215,121 +1197,42 @@ export class PgDb implements Db {
     );
   }
 
-  async listRunPage(query: RunPageQuery): Promise<RunPage> {
-    const where: Array<string> = [];
-    const params: Array<unknown> = [];
-    const push = (value: unknown) => {
-      params.push(value);
-      return `$${params.length}`;
-    };
-    if (query.factory !== undefined) {
-      where.push(`factory = ${push(query.factory)}`);
-    }
-    if (query.stateFilter) {
-      const filter = query.stateFilter;
-      if (filter.kind === "exact") {
-        where.push(`state = ${push(filter.state)}`);
-      } else if (filter.kind === "running") {
-        const statesParam = push([...filter.exactStates]);
-        const patternParam = push(filter.pattern);
-        where.push(`(state = ANY(${statesParam}::text[]) OR state ~ ${patternParam})`);
-      } else {
-        const statesParam = push([...filter.excludedStates]);
-        const patternParam = push(filter.excludedPattern);
-        where.push(`(NOT (state = ANY(${statesParam}::text[])) AND state !~ ${patternParam})`);
-      }
-    }
-    if (query.cursor) {
-      const createdParam = push(query.cursor.createdAt);
-      const arrivalParam = push(query.cursor.arrivalAt);
-      const idParam = push(query.cursor.id);
-      where.push(
-        `created_at <= ${createdParam}::timestamptz AND (` +
-          `created_at < ${createdParam}::timestamptz ` +
-          `OR (created_at = ${createdParam}::timestamptz AND arrival_at < ${arrivalParam}::timestamptz) ` +
-          `OR (created_at = ${createdParam}::timestamptz AND arrival_at = ${arrivalParam}::timestamptz AND id > ${idParam})` +
-          `)`,
-      );
-    }
-    const limitParam = push(query.limit + 1);
-    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    const rows = await this.q<RunSummaryRow & { synced_at: string }>(
+  async newestRuns({ factory, stateFilter, limit }: NewestRunsQuery): Promise<NewestRuns> {
+    const states =
+      stateFilter === undefined
+        ? null
+        : stateFilter.kind === "exact"
+          ? [stateFilter.state]
+          : stateFilter.kind === "running"
+            ? stateFilter.exactStates
+            : stateFilter.excludedStates;
+    const pattern =
+      stateFilter === undefined || stateFilter.kind === "exact"
+        ? null
+        : stateFilter.kind === "running"
+          ? stateFilter.pattern
+          : stateFilter.excludedPattern;
+    // A null pattern matches no state, so `exact` compares the state alone.
+    const listed = "(state = ANY($2::text[]) OR COALESCE(state ~ $3::text, false))";
+    const rows = await this.q<RunSummaryRow>(
       `SELECT id, factory, issue_ref, state, state_seq, state_entered_at, created_at, fix_attempts,
          jsonb_build_object('source', ticket->'source', 'number', ticket->'number', 'title', ticket->'title', 'url', ticket->'url') AS ticket,
-         jsonb_build_object('url', pr->'url', 'number', pr->'number') AS pr,
-         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor,
-         to_char(arrival_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS arrival_at_cursor,
-         to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS synced_at
-       FROM runs ${whereSql}
+         jsonb_build_object('url', pr->'url', 'number', pr->'number') AS pr
+       FROM runs
+       WHERE ($1::text IS NULL OR factory = $1)
+         AND ($2::text[] IS NULL OR ${stateFilter?.kind === "waiting" ? `NOT ${listed}` : listed})
        ORDER BY created_at DESC, arrival_at DESC, id
-       LIMIT ${limitParam}`,
-      ...params,
+       LIMIT $4`,
+      factory ?? null,
+      states,
+      pattern,
+      limit === undefined ? null : limit + 1,
     );
-    const hasMore = rows.length > query.limit;
-    const runs = hasMore ? rows.slice(0, query.limit) : rows;
-    const last = runs.at(-1);
-    const nextCursor =
-      hasMore && last ? { createdAt: last.created_at_cursor, arrivalAt: last.arrival_at_cursor, id: last.id } : null;
-    let syncedAt = rows[0]?.synced_at;
-    let hasAnyRuns: boolean;
-    if (runs.length > 0) {
-      hasAnyRuns = true;
-    } else if (query.factory === undefined && query.stateFilter === undefined && query.cursor === undefined) {
-      hasAnyRuns = false;
-      syncedAt = (
-        await this.one<{ synced_at: string }>(
-          "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS synced_at",
-        )
-      )?.synced_at;
-    } else {
-      const check = await this.one<{ exists: boolean; synced_at: string }>(
-        `SELECT EXISTS (SELECT 1 FROM runs) AS exists,
-           to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS synced_at`,
-      );
-      hasAnyRuns = check?.exists ?? false;
-      syncedAt = check?.synced_at;
-    }
-    let updatedRuns: Array<RunSummaryRow> | undefined;
-    if (query.updatedSince !== undefined && nextCursor !== null) {
-      const deltaWhere: Array<string> = [];
-      const deltaParams: Array<unknown> = [];
-      const pushDelta = (value: unknown) => {
-        deltaParams.push(value);
-        return `$${deltaParams.length}`;
-      };
-      if (query.factory !== undefined) {
-        deltaWhere.push(`factory = ${pushDelta(query.factory)}`);
-      }
-      const sinceParam = pushDelta(query.updatedSince);
-      // 30 s lookback absorbs any short in-flight transaction whose updated_at = now() started before updatedSince.
-      deltaWhere.push(`updated_at >= ${sinceParam}::timestamptz - interval '30 seconds'`);
-      if (query.refreshUntil) {
-        const createdParam = pushDelta(query.refreshUntil.createdAt);
-        const arrivalParam = pushDelta(query.refreshUntil.arrivalAt);
-        const idParam = pushDelta(query.refreshUntil.id);
-        deltaWhere.push(
-          `created_at >= ${createdParam}::timestamptz AND (` +
-            `created_at > ${createdParam}::timestamptz ` +
-            `OR (created_at = ${createdParam}::timestamptz AND arrival_at > ${arrivalParam}::timestamptz) ` +
-            `OR (created_at = ${createdParam}::timestamptz AND arrival_at = ${arrivalParam}::timestamptz AND id <= ${idParam})` +
-            `)`,
-        );
-      }
-      const headIds = new Set(runs.map((run) => run.id));
-      const changedRows = await this.q<RunSummaryRow>(
-        `SELECT id, factory, issue_ref, state, state_seq, state_entered_at, created_at, fix_attempts,
-           jsonb_build_object('source', ticket->'source', 'number', ticket->'number', 'title', ticket->'title', 'url', ticket->'url') AS ticket,
-           jsonb_build_object('url', pr->'url', 'number', pr->'number') AS pr,
-           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor,
-           to_char(arrival_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS arrival_at_cursor
-         FROM runs
-         WHERE ${deltaWhere.join(" AND ")}
-         ORDER BY created_at DESC, arrival_at DESC, id`,
-        ...deltaParams,
-      );
-      updatedRuns = changedRows.filter((row) => !headIds.has(row.id));
-    }
-    return { runs, nextCursor, hasAnyRuns, ...(updatedRuns !== undefined ? { updatedRuns } : {}), syncedAt };
+    const hasMore = limit !== undefined && rows.length > limit;
+    const hasAnyRuns =
+      rows.length > 0 ||
+      ((await this.one<{ exists: boolean }>("SELECT EXISTS (SELECT 1 FROM runs) AS exists"))?.exists ?? false);
+    return { runs: hasMore ? rows.slice(0, limit) : rows, hasMore, hasAnyRuns };
   }
 
   private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {

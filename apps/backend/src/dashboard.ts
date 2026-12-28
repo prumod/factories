@@ -78,14 +78,10 @@ import { ListingError } from "./registry.js";
 import type { Registry } from "./registry.js";
 import { runThreads } from "./run-threads.js";
 import {
-  decodeRunCursor,
-  DEFAULT_RUNS_PAGE_LIMIT,
   disclosureOf,
-  MAX_RUNS_PAGE_LIMIT,
   megabytes,
   recordedFiles,
   RUN_STATE_CLASS_NAMES,
-  runTimestampSchema,
   runViews,
   summary,
   ticketOf,
@@ -334,10 +330,13 @@ export function serveDashboard(
 }
 
 /** What the dashboard reads from the database. */
+/** Postgres reads LIMIT as a bigint; this keeps `limit` well inside it and past any real number of runs. */
+const MAX_RUNS_LIMIT = 1_000_000;
+
 export type DashboardDb = Pick<
   Db,
   | "listRuns"
-  | "listRunPage"
+  | "newestRuns"
   | "getRun"
   | "states"
   | "stepsForRun"
@@ -860,45 +859,23 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     );
   });
 
-  const runsQuerySchema = z.object({
+  const runsQuery = z.object({
     factory: z.string().min(1).optional(),
     state: z.enum(RUN_STATE_CLASS_NAMES).optional(),
-    cursor: z.string().min(1).optional(),
-    limit: z.coerce.number().int().min(1).max(MAX_RUNS_PAGE_LIMIT).optional(),
-    updatedSince: runTimestampSchema.optional(),
-    refreshUntil: z.string().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(MAX_RUNS_LIMIT).optional(),
   });
 
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    const parsed = runsQuerySchema.safeParse({
-      factory: c.req.query("factory") || undefined,
-      state: c.req.query("state") || undefined,
-      cursor: c.req.query("cursor") || undefined,
-      limit: c.req.query("limit") || undefined,
-      updatedSince: c.req.query("updatedSince") || undefined,
-      refreshUntil: c.req.query("refreshUntil") || undefined,
-    });
-    if (!parsed.success) return badRequest(c, "Invalid runs query parameters.");
-    const cursor = parsed.data.cursor ? decodeRunCursor(parsed.data.cursor) : undefined;
-    if (parsed.data.cursor && !cursor) return badRequest(c, "Invalid runs cursor.");
-    const refreshUntil = parsed.data.refreshUntil ? decodeRunCursor(parsed.data.refreshUntil) : undefined;
-    if (parsed.data.refreshUntil && !refreshUntil) return badRequest(c, "Invalid runs refreshUntil cursor.");
-    const { syncedAt, ...payload } = await views.runs({
-      factory: parsed.data.factory,
-      state: parsed.data.state,
-      cursor: cursor ?? undefined,
-      limit: parsed.data.limit ?? DEFAULT_RUNS_PAGE_LIMIT,
-      updatedSince: parsed.data.updatedSince,
-      refreshUntil: refreshUntil ?? undefined,
-    });
-    const body = JSON.stringify(payload satisfies RunList);
-    const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
+    const query = runsQuery.safeParse(c.req.query());
+    if (!query.success) return badRequest(c, "Invalid runs query parameters.");
+    const body = JSON.stringify((await views.runs(query.data)) satisfies RunList);
+    // Most polls find nothing new: the browser revalidates its copy and gets an empty 304.
+    const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
     c.header("Cache-Control", "private, no-cache");
     c.header("ETag", etag);
     if (c.req.header("if-none-match") === etag) return c.body(null, 304);
-    if (syncedAt) c.header("X-Runs-Synced-At", syncedAt);
-    return c.body(body, 200, { "Content-Type": "application/json; charset=UTF-8" });
+    return c.body(body, 200, { "Content-Type": "application/json" });
   });
 
   const newRunBody = z.discriminatedUnion("kind", [

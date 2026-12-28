@@ -1,22 +1,20 @@
 /** The Runs list, laid out like the reference dashboard's Activity page: one row per run, newest first, refreshed by polling. */
 import type { RunStateClass, RunSummary } from "@factory/api";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import { Zap } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useState } from "react";
 
 import { NewRunDialog } from "@/components/new-run-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
-import { api, signIn, SignedOut } from "@/lib/api";
-import type { RunsQueryParams } from "@/lib/api";
+import { api } from "@/lib/api";
+import type { RunsQuery } from "@/lib/api";
 import { useFactoryList } from "@/lib/factories";
 import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
-import { appendOlderPage, mergeHeadPage } from "@/lib/runs-list";
-import type { RunsListState } from "@/lib/runs-list";
 import { useNow } from "@/lib/use-now";
 
 /** ?state= : show only runs of one class of state. Anything else shows every run. */
@@ -38,6 +36,12 @@ export const Route = createFileRoute("/_app/runs")({
 
 /** How often the screen asks for the runs again. */
 const POLL_MS = 3000;
+
+/** How many runs the list shows at first, and how many more each "Load more" adds. */
+const PAGE_RUNS = 100;
+
+const runsOptions = (query: RunsQuery) =>
+  queryOptions({ queryKey: ["runs", query], queryFn: () => api.runs(query), refetchInterval: POLL_MS });
 
 const column = createColumnHelper<RunSummary>();
 
@@ -148,49 +152,21 @@ function Runs() {
   const { state: filter, factory } = Route.useSearch();
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
+  const client = useQueryClient();
   const filterKey = `${factory ?? ""}\0${filter ?? ""}`;
-  const filterKeyRef = useRef(filterKey);
-  filterKeyRef.current = filterKey;
-
-  const [accumulated, setAccumulated] = useState<{ key: string; state: RunsListState } | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
-
-  const pollSyncRef = useRef<Pick<RunsQueryParams, "updatedSince" | "refreshUntil">>({});
-  const currentForFilter = accumulated?.key === filterKey ? accumulated.state : null;
-  pollSyncRef.current =
-    currentForFilter?.hasLoadedMore && currentForFilter.syncedAt
-      ? {
-          updatedSince: currentForFilter.syncedAt,
-          ...(currentForFilter.nextCursor ? { refreshUntil: currentForFilter.nextCursor } : {}),
-        }
-      : {};
-
-  const { data } = useQuery({
-    queryKey: ["runs", { factory: factory ?? null, state: filter ?? null }],
-    queryFn: () => api.runs({ factory, state: filter, ...pollSyncRef.current }),
-    refetchInterval: POLL_MS,
-    retry: false,
+  // "Load more" asks for a longer list instead of the next page: each reply is the whole list as it is now.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const limit = limits[filterKey] ?? PAGE_RUNS;
+  const { data } = useQuery(runsOptions({ factory, state: filter, limit }));
+  const loadMore = useMutation({
+    mutationFn: async (target: RunsQuery & { filterKey: string }) => {
+      await client.fetchQuery(runsOptions({ factory: target.factory, state: target.state, limit: target.limit }));
+      setLimits((current) => ({ ...current, [target.filterKey]: target.limit }));
+    },
   });
-
-  useEffect(() => {
-    if (!data) return;
-    setAccumulated((current) => {
-      const previous = current?.key === filterKey ? current.state : null;
-      const merged = mergeHeadPage(previous, data, filter);
-      if (current?.key === filterKey && merged === previous) return current;
-      return { key: filterKey, state: merged };
-    });
-  }, [filterKey, filter, data]);
-
-  useEffect(() => {
-    setLoadingMore(false);
-    setLoadMoreError(null);
-  }, [filterKey]);
-
-  const activeState =
-    accumulated?.key === filterKey ? accumulated.state : data ? mergeHeadPage(null, data, filter) : null;
-  const runs = activeState?.runs ?? EMPTY_RUNS;
+  const loadingMore = loadMore.isPending && loadMore.variables.filterKey === filterKey;
+  const loadMoreFailed = loadMore.isError && loadMore.variables.filterKey === filterKey;
+  const runs = data?.runs ?? EMPTY_RUNS;
   const table = useReactTable({
     data: runs,
     columns,
@@ -199,27 +175,6 @@ function Runs() {
   });
 
   const openRun = useCallback((runId: string) => void navigate(runPage(runId)), [navigate]);
-
-  async function handleLoadMore() {
-    if (!activeState?.nextCursor || loadingMore) return;
-    const capturedKey = filterKey;
-    const cursor = activeState.nextCursor;
-    setLoadingMore(true);
-    setLoadMoreError(null);
-    try {
-      const page = await api.runs({ factory, state: filter, cursor });
-      if (filterKeyRef.current !== capturedKey) return;
-      setAccumulated((current) => {
-        const base = current?.key === capturedKey ? current.state : activeState;
-        return { key: capturedKey, state: appendOlderPage(base, page) };
-      });
-    } catch (error) {
-      if (error instanceof SignedOut) signIn(location.href);
-      if (filterKeyRef.current === capturedKey) setLoadMoreError("Could not load more runs. Try again.");
-    } finally {
-      if (filterKeyRef.current === capturedKey) setLoadingMore(false);
-    }
-  }
 
   return (
     <>
@@ -256,12 +211,12 @@ function Runs() {
             </option>
           ))}
         </select>
-        {activeState && runs.length === 0 && (
+        {data && runs.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-24 text-center">
             <Zap aria-hidden className="size-6 text-muted-foreground" />
-            <p className="text-sm font-medium">{!activeState.hasAnyRuns ? "No runs yet" : "No runs match"}</p>
+            <p className="text-sm font-medium">{!data.hasAnyRuns ? "No runs yet" : "No runs match"}</p>
             <p className="text-sm text-muted-foreground">
-              {!activeState.hasAnyRuns
+              {!data.hasAnyRuns
                 ? "A run starts when a labelled issue is assigned to the factory."
                 : "Pick another factory or state to see more runs."}
             </p>
@@ -285,20 +240,20 @@ function Runs() {
             ))}
           </tbody>
         </table>
-        {activeState?.nextCursor && (
+        {data?.hasMore && (
           <div className="mt-4 flex flex-col items-center gap-2">
-            {loadMoreError && (
+            {loadMoreFailed && (
               <p role="alert" className="text-sm text-destructive">
-                {loadMoreError}
+                Could not load more runs. Try again.
               </p>
             )}
             <button
               type="button"
               disabled={loadingMore}
-              onClick={() => void handleLoadMore()}
+              onClick={() => loadMore.mutate({ factory, state: filter, limit: limit + PAGE_RUNS, filterKey })}
               className="h-8 rounded-md border border-input bg-card px-4 text-sm font-medium hover:bg-accent disabled:opacity-50"
             >
-              {loadingMore ? "Loading…" : loadMoreError ? "Try again" : "Load more"}
+              {loadingMore ? "Loading…" : loadMoreFailed ? "Try again" : "Load more"}
             </button>
           </div>
         )}

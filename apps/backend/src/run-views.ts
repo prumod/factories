@@ -35,7 +35,7 @@ import {
 
 import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
-import type { Db, Run, RunCursor, RunState, RunStateFilter, RunSummaryRow, StakeAttachment, Step } from "./db.js";
+import type { Db, Run, RunState, RunStateFilter, RunSummaryRow, StakeAttachment, Step } from "./db.js";
 import { isStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
@@ -55,10 +55,6 @@ const log = getLogger("factory.dashboard");
  * browser keeps. A step of 80 turns writes a few MB; this leaves room for long tool outputs.
  */
 export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
-
-/** Default and maximum page size for `GET /api/dashboard/runs`. */
-export const DEFAULT_RUNS_PAGE_LIMIT = 100;
-export const MAX_RUNS_PAGE_LIMIT = 100;
 
 export const RUN_STATE_CLASS_NAMES = [
   "running",
@@ -107,40 +103,12 @@ export function stateClassFilter(klass: RunStateClass): RunStateFilter {
   };
 }
 
-export const runTimestampSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/)
-  .refine((value) => !Number.isNaN(Date.parse(value)));
-
-const encodedCursorSchema = z.object({
-  createdAt: runTimestampSchema,
-  arrivalAt: runTimestampSchema,
-  id: z.string().min(1),
-});
-
-export function encodeRunCursor(cursor: RunCursor): string {
-  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
-}
-
-export function decodeRunCursor(token: string): RunCursor | null {
-  try {
-    const decoded = JSON.parse(Buffer.from(token, "base64url").toString("utf8")) as unknown;
-    const parsed = encodedCursorSchema.safeParse(decoded);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
 export const ticketOf = (run: Pick<Run, "ticket">) =>
   run.ticket as { repo: string; number: number; title: string; url: string };
 
 /** A run as the dashboard shows it. The ticket and the PR link are agent- and issue-authored text: they pass through `redact` here, so no route that lists or acts on a run can leak them. */
-export function summary(
-  run: Omit<RunSummaryRow, "created_at_cursor" | "arrival_at_cursor">,
-  redact: (text: string) => string,
-): RunSummary {
+export function summary(run: RunSummaryRow, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
   const endedAt = isTerminalState(run.state) ? run.state_entered_at : null;
@@ -563,22 +531,15 @@ function detail(
 export interface RunListQuery {
   factory?: string;
   state?: RunStateClass;
-  cursor?: RunCursor;
   limit?: number;
-  updatedSince?: string;
-  refreshUntil?: RunCursor;
-}
-
-export interface RunListResponse extends RunList {
-  syncedAt?: string;
 }
 
 /**
  * The dashboard's Runs list and run details.
  */
 export interface RunViews {
-  /** One page of runs, newest first. */
-  runs(query?: RunListQuery): Promise<RunListResponse>;
+  /** The newest runs that match, newest first. */
+  runs(query?: RunListQuery): Promise<RunList>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
 }
@@ -661,29 +622,14 @@ export function disclosureOf(
 /** The runs of every factory, each shown as its own factory's definition says. */
 export function runViews(
   settings: RunViewSettings,
-  db: Pick<Db, "listRunPage" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">,
+  db: Pick<Db, "newestRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">,
 ): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
-    runs: async (query = {}) => {
-      const page = await db.listRunPage({
-        factory: query.factory,
-        stateFilter: query.state ? stateClassFilter(query.state) : undefined,
-        cursor: query.cursor,
-        limit: query.limit ?? DEFAULT_RUNS_PAGE_LIMIT,
-        updatedSince: query.updatedSince,
-        refreshUntil: query.refreshUntil,
-      });
-      return {
-        runs: page.runs.map((run) => summary(run, disclosure(run.factory).redact)),
-        nextCursor: page.nextCursor ? encodeRunCursor(page.nextCursor) : null,
-        hasAnyRuns: page.hasAnyRuns,
-        ...(page.updatedRuns !== undefined
-          ? { updatedRuns: page.updatedRuns.map((run) => summary(run, disclosure(run.factory).redact)) }
-          : {}),
-        syncedAt: page.syncedAt,
-      };
+    runs: async ({ factory, state, limit } = {}) => {
+      const newest = await db.newestRuns({ factory, stateFilter: state && stateClassFilter(state), limit });
+      return { ...newest, runs: newest.runs.map((run) => summary(run, disclosure(run.factory).redact)) };
     },
     async run(id) {
       const run = await db.getRun(id);

@@ -1,5 +1,5 @@
 /**
- * Database and view tests for cursor-paged, server-filtered Runs list (`PgDb.listRunPage`, `runViews.runs`).
+ * Database and view tests for the server-filtered Runs list (`PgDb.newestRuns`, `runViews.runs`).
  * Requires FACTORY_TEST_DATABASE_URL (run via `apps/backend/test/with-postgres.sh`).
  */
 import { randomBytes } from "node:crypto";
@@ -10,14 +10,7 @@ import type { RunStateClass } from "@factory/api";
 
 import { PgDb } from "../src/db.js";
 import { runPhase } from "../src/engine.js";
-import {
-  decodeRunCursor,
-  encodeRunCursor,
-  RUN_STATE_CLASS_NAMES,
-  runViews,
-  stateClass,
-  stateClassFilter,
-} from "../src/run-views.js";
+import { RUN_STATE_CLASS_NAMES, runViews, stateClass, stateClassFilter } from "../src/run-views.js";
 
 const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
 const dbTest = ADMIN_URL ? test : test.skip;
@@ -96,158 +89,95 @@ async function insertRuns(url: string, rows: ReadonlyArray<SeedRow>): Promise<vo
   }
 }
 
-describe("listRunPage cursor paging and server-side filtering", () => {
-  dbTest("pages cleanly across timestamp ties, microsecond differences, and id tie-breaks", async () => {
-    const { db, url } = await freshDb();
-    const rows: Array<SeedRow> = [
-      // Distinct created_at within the same millisecond (microsecond difference)
-      {
-        id: "run-us-2",
-        factory: "alpha",
-        issueNumber: 1,
-        state: "DONE",
-        createdAt: "2026-05-01T12:00:00.123456Z",
-        arrivalAt: "2026-05-01T12:00:00.000000Z",
-      },
-      {
-        id: "run-us-1",
-        factory: "alpha",
-        issueNumber: 2,
-        state: "DONE",
-        createdAt: "2026-05-01T12:00:00.123100Z",
-        arrivalAt: "2026-05-01T12:00:00.000000Z",
-      },
-      // Identical created_at, broken by arrival_at DESC
-      {
-        id: "run-arr-b",
-        factory: "alpha",
-        issueNumber: 3,
-        state: "DONE",
-        createdAt: "2026-05-01T11:00:00.000000Z",
-        arrivalAt: "2026-05-01T11:00:02.000000Z",
-      },
-      {
-        id: "run-arr-a",
-        factory: "alpha",
-        issueNumber: 4,
-        state: "DONE",
-        createdAt: "2026-05-01T11:00:00.000000Z",
-        arrivalAt: "2026-05-01T11:00:01.000000Z",
-      },
-      // Identical created_at AND arrival_at, broken by id ASC
-      {
-        id: "run-tie-a",
-        factory: "alpha",
-        issueNumber: 5,
-        state: "DONE",
-        createdAt: "2026-05-01T10:00:00.000000Z",
-        arrivalAt: "2026-05-01T10:00:00.000000Z",
-      },
-      {
-        id: "run-tie-b",
-        factory: "alpha",
-        issueNumber: 6,
-        state: "DONE",
-        createdAt: "2026-05-01T10:00:00.000000Z",
-        arrivalAt: "2026-05-01T10:00:00.000000Z",
-      },
-      {
-        id: "run-tie-c",
-        factory: "alpha",
-        issueNumber: 7,
-        state: "DONE",
-        createdAt: "2026-05-01T10:00:00.000000Z",
-        arrivalAt: "2026-05-01T10:00:00.000000Z",
-      },
-    ];
-    await insertRuns(url, rows);
+describe("newestRuns: order, limit and server-side filters", () => {
+  dbTest(
+    "every limit returns the head of the same order across timestamp ties, microsecond differences and id tie-breaks",
+    async () => {
+      const { db, url } = await freshDb();
+      const rows: Array<SeedRow> = [
+        // Distinct created_at within the same millisecond (microsecond difference)
+        {
+          id: "run-us-2",
+          factory: "alpha",
+          issueNumber: 1,
+          state: "DONE",
+          createdAt: "2026-05-01T12:00:00.123456Z",
+          arrivalAt: "2026-05-01T12:00:00.000000Z",
+        },
+        {
+          id: "run-us-1",
+          factory: "alpha",
+          issueNumber: 2,
+          state: "DONE",
+          createdAt: "2026-05-01T12:00:00.123100Z",
+          arrivalAt: "2026-05-01T12:00:00.000000Z",
+        },
+        // Identical created_at, broken by arrival_at DESC
+        {
+          id: "run-arr-b",
+          factory: "alpha",
+          issueNumber: 3,
+          state: "DONE",
+          createdAt: "2026-05-01T11:00:00.000000Z",
+          arrivalAt: "2026-05-01T11:00:02.000000Z",
+        },
+        {
+          id: "run-arr-a",
+          factory: "alpha",
+          issueNumber: 4,
+          state: "DONE",
+          createdAt: "2026-05-01T11:00:00.000000Z",
+          arrivalAt: "2026-05-01T11:00:01.000000Z",
+        },
+        // Identical created_at AND arrival_at, broken by id ASC
+        {
+          id: "run-tie-a",
+          factory: "alpha",
+          issueNumber: 5,
+          state: "DONE",
+          createdAt: "2026-05-01T10:00:00.000000Z",
+          arrivalAt: "2026-05-01T10:00:00.000000Z",
+        },
+        {
+          id: "run-tie-b",
+          factory: "alpha",
+          issueNumber: 6,
+          state: "DONE",
+          createdAt: "2026-05-01T10:00:00.000000Z",
+          arrivalAt: "2026-05-01T10:00:00.000000Z",
+        },
+        {
+          id: "run-tie-c",
+          factory: "alpha",
+          issueNumber: 7,
+          state: "DONE",
+          createdAt: "2026-05-01T10:00:00.000000Z",
+          arrivalAt: "2026-05-01T10:00:00.000000Z",
+        },
+      ];
+      await insertRuns(url, rows);
 
-    const expectedOrder = (await db.listRuns()).map((run) => run.id);
-    const collected: Array<string> = [];
-    let cursor = undefined;
-    for (let guard = 0; guard < 10; guard += 1) {
-      const page = await db.listRunPage({ limit: 2, cursor });
-      collected.push(...page.runs.map((run) => run.id));
-      if (!page.nextCursor) break;
-      // Round-trip through wire encoding to verify microsecond fidelity.
-      cursor = decodeRunCursor(encodeRunCursor(page.nextCursor)) ?? undefined;
-    }
+      const expectedOrder = (await db.listRuns()).map((run) => run.id);
+      const byLimit = await Promise.all(rows.map((_, index) => db.newestRuns({ limit: index + 1 })));
+      const everything = await db.newestRuns({});
 
-    expect(expectedOrder).toEqual([
-      "run-us-2",
-      "run-us-1",
-      "run-arr-b",
-      "run-arr-a",
-      "run-tie-a",
-      "run-tie-b",
-      "run-tie-c",
-    ]);
-    expect(collected).toEqual(expectedOrder);
-  });
-
-  dbTest("cursor stays stable when new runs arrive between pages", async () => {
-    const { db, url } = await freshDb();
-    await insertRuns(url, [
-      {
-        id: "run-1",
-        factory: "alpha",
-        issueNumber: 1,
-        state: "DONE",
-        createdAt: "2026-05-01T10:01:00Z",
-        arrivalAt: "2026-05-01T10:01:00Z",
-      },
-      {
-        id: "run-2",
-        factory: "alpha",
-        issueNumber: 2,
-        state: "DONE",
-        createdAt: "2026-05-01T10:02:00Z",
-        arrivalAt: "2026-05-01T10:02:00Z",
-      },
-      {
-        id: "run-3",
-        factory: "alpha",
-        issueNumber: 3,
-        state: "DONE",
-        createdAt: "2026-05-01T10:03:00Z",
-        arrivalAt: "2026-05-01T10:03:00Z",
-      },
-      {
-        id: "run-4",
-        factory: "alpha",
-        issueNumber: 4,
-        state: "DONE",
-        createdAt: "2026-05-01T10:04:00Z",
-        arrivalAt: "2026-05-01T10:04:00Z",
-      },
-    ]);
-
-    const firstPage = await db.listRunPage({ limit: 2 });
-    // Two brand-new runs arrive before the operator clicks "Load more".
-    await insertRuns(url, [
-      {
-        id: "run-5",
-        factory: "alpha",
-        issueNumber: 5,
-        state: "implement",
-        createdAt: "2026-05-01T10:05:00Z",
-        arrivalAt: "2026-05-01T10:05:00Z",
-      },
-      {
-        id: "run-6",
-        factory: "alpha",
-        issueNumber: 6,
-        state: "RECEIVED",
-        createdAt: "2026-05-01T10:06:00Z",
-        arrivalAt: "2026-05-01T10:06:00Z",
-      },
-    ]);
-    const secondPage = await db.listRunPage({ limit: 2, cursor: firstPage.nextCursor ?? undefined });
-
-    expect(firstPage.runs.map((run) => run.id)).toEqual(["run-4", "run-3"]);
-    expect(secondPage.runs.map((run) => run.id)).toEqual(["run-2", "run-1"]);
-    expect(secondPage.nextCursor).toBeNull();
-  });
+      expect(expectedOrder).toEqual([
+        "run-us-2",
+        "run-us-1",
+        "run-arr-b",
+        "run-arr-a",
+        "run-tie-a",
+        "run-tie-b",
+        "run-tie-c",
+      ]);
+      expect(byLimit.map((page) => page.runs.map((run) => run.id))).toEqual(
+        rows.map((_, index) => expectedOrder.slice(0, index + 1)),
+      );
+      expect(byLimit.map((page) => page.hasMore)).toEqual(rows.map((_, index) => index + 1 < rows.length));
+      expect(everything.runs.map((run) => run.id)).toEqual(expectedOrder);
+      expect(everything.hasMore).toBe(false);
+    },
+  );
 
   dbTest(
     "stateClassFilter in SQL agrees with stateClass() and runPhase() for known, unknown, and edge states",
@@ -316,7 +246,7 @@ describe("listRunPage cursor paging and server-side filtering", () => {
         );
       const sqlMismatches: Array<string> = [];
       for (const klass of RUN_STATE_CLASS_NAMES) {
-        const page = await db.listRunPage({ stateFilter: stateClassFilter(klass), limit: 100 });
+        const page = await db.newestRuns({ stateFilter: stateClassFilter(klass), limit: 100 });
         const sqlIds = page.runs.map((run) => run.id);
         const jsIds = allRuns.filter((run) => expectedClassFromEngine(run.state) === klass).map((run) => run.id);
         if (JSON.stringify(sqlIds) !== JSON.stringify(jsIds)) {
@@ -329,10 +259,10 @@ describe("listRunPage cursor paging and server-side filtering", () => {
     },
   );
 
-  dbTest("server filters reach old runs beyond page 1 and report hasAnyRuns accurately", async () => {
+  dbTest("server filters reach old runs beyond the first limit and report hasAnyRuns accurately", async () => {
     const { db, url } = await freshDb();
-    const emptyUnfiltered = await db.listRunPage({ limit: 2 });
-    const emptyFiltered = await db.listRunPage({
+    const emptyUnfiltered = await db.newestRuns({ limit: 2 });
+    const emptyFiltered = await db.newestRuns({
       factory: "alpha",
       stateFilter: stateClassFilter("escalated"),
       limit: 2,
@@ -382,91 +312,34 @@ describe("listRunPage cursor paging and server-side filtering", () => {
     expect(emptyFiltered.hasAnyRuns).toBe(false);
     expect(filteredHit.runs.map((run) => run.id)).toEqual(["old-match"]);
     expect(filteredHit.hasAnyRuns).toBe(true);
-    expect(filteredHit.nextCursor).toBeNull();
+    expect(filteredHit.hasMore).toBe(false);
     expect(filteredMiss.runs).toEqual([]);
     expect(filteredMiss.hasAnyRuns).toBe(true);
   });
 
-  dbTest(
-    "updatedSince returns changed older runs within refreshUntil while excluding unchanged rows and head rows",
-    async () => {
-      const { db, url } = await freshDb();
-      await insertRuns(url, [
-        {
-          id: "run-1",
-          factory: "alpha",
-          issueNumber: 1,
-          state: "STOPPED",
-          createdAt: "2026-05-01T10:01:00Z",
-          arrivalAt: "2026-05-01T10:01:00Z",
-        },
-        {
-          id: "run-2",
-          factory: "alpha",
-          issueNumber: 2,
-          state: "STOPPED",
-          createdAt: "2026-05-01T10:02:00Z",
-          arrivalAt: "2026-05-01T10:02:00Z",
-        },
-        {
-          id: "run-3",
-          factory: "alpha",
-          issueNumber: 3,
-          state: "DONE",
-          createdAt: "2026-05-01T10:03:00Z",
-          arrivalAt: "2026-05-01T10:03:00Z",
-        },
-        {
-          id: "run-4",
-          factory: "alpha",
-          issueNumber: 4,
-          state: "DONE",
-          createdAt: "2026-05-01T10:04:00Z",
-          arrivalAt: "2026-05-01T10:04:00Z",
-        },
-        {
-          id: "run-5",
-          factory: "alpha",
-          issueNumber: 5,
-          state: "DONE",
-          createdAt: "2026-05-01T10:05:00Z",
-          arrivalAt: "2026-05-01T10:05:00Z",
-        },
-      ]);
-      // Put seeded updated_at in the past so only real subsequent mutations match updatedSince.
-      const client = new pg.Client({ connectionString: url });
-      await client.connect();
-      try {
-        await client.query("UPDATE runs SET updated_at = '2026-05-01T10:05:00Z'");
-      } finally {
-        await client.end();
-      }
+  dbTest("the list redacts each run as its own factory says", async () => {
+    const { db, url } = await freshDb();
+    const at = "2026-05-01T09:00:00Z";
+    await insertRuns(url, [
+      { id: "a", factory: "alpha", issueNumber: 1, state: "DONE", createdAt: at, arrivalAt: at },
+      { id: "b", factory: "beta", issueNumber: 1, state: "DONE", createdAt: at, arrivalAt: at },
+    ]);
+    const factory = (name: string, text: (value: string) => string) => ({
+      name,
+      redactor: { text },
+      definition: { workerForRole: () => null },
+    });
+    const views = runViews(
+      {
+        factories: [
+          factory("alpha", (text) => text.replaceAll("Issue", "[REDACTED]")),
+          factory("beta", (text) => text),
+        ],
+        dataDir: "/nonexistent",
+      },
+      db,
+    );
 
-      const page1 = await db.listRunPage({ limit: 2 });
-      const page2 = await db.listRunPage({ limit: 2, cursor: page1.nextCursor ?? undefined });
-      // Now move run-2 (on page 2) and run-1 (older than page 2's refreshUntil) and run-5 (on page 1).
-      await db.move("run-2", "CANCELLED", "operator cancelled");
-      await db.move("run-1", "implement", "operator continued");
-      await db.move("run-5", "implement", "moved on head");
-
-      const polledBounded = await db.listRunPage({
-        limit: 2,
-        updatedSince: page2.syncedAt,
-        refreshUntil: page2.nextCursor ?? undefined,
-      });
-      const polledUnbounded = await db.listRunPage({
-        limit: 2,
-        updatedSince: page2.syncedAt,
-      });
-
-      expect(polledBounded.runs.map((run) => run.id)).toEqual(["run-5", "run-4"]);
-      expect(polledBounded.updatedRuns?.map((run) => ({ id: run.id, state: run.state }))).toEqual([
-        { id: "run-2", state: "CANCELLED" },
-      ]);
-      expect(polledUnbounded.updatedRuns?.map((run) => ({ id: run.id, state: run.state }))).toEqual([
-        { id: "run-2", state: "CANCELLED" },
-        { id: "run-1", state: "implement" },
-      ]);
-    },
-  );
+    expect((await views.runs()).runs.map((run) => run.issue.title)).toEqual(["[REDACTED] 1", "Issue 1"]);
+  });
 });
