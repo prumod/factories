@@ -222,7 +222,7 @@ export async function independentReview(
     throw new StepFailure("Independent reviewer model family could not be verified");
   const report = assessRisk(factory, review, head, base, evidence, ratings, authors);
   await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
-    await ctx.db.updateRun(run.id, { pr: { ...run.pr, risk: report } });
+    await ctx.db.patchRunPr(run.id, { risk: report });
   });
   return report;
 }

@@ -513,6 +513,15 @@ describe("store", () => {
     expect(await db.states("run-a")).toHaveLength(2);
   });
 
+  dbTest("pull-request patches preserve all concurrent keys", async () => {
+    const { db } = await freshDb();
+    const run = (await db.createRun("pr-patch", F, makeTicket(), "v", "x"))!;
+    await Promise.all(Array.from({ length: 50 }, (_, index) => db.patchRunPr(run.id, { [`key_${index}`]: index })));
+    const pr = (await db.getRun(run.id))!.pr!;
+    expect(Object.keys(pr)).toHaveLength(50);
+    expect(pr).toMatchObject(Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`key_${index}`, index])));
+  });
+
   dbTest("open_runs leaves out terminal runs including DONE, oldest arrival first", async () => {
     const { db } = await freshDb();
     const t1 = makeTicket({ created_at: "2026-01-02T00:00:00Z" });
