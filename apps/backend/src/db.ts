@@ -1756,24 +1756,26 @@ export class PgDb implements Db {
           let phase = row.phase;
           let dueAt = row.due_at;
           let lapses = row.lapses;
-          if (row.content_hash !== hash) {
-            if (row.content_hash !== null && row.lapses >= scheduler.stuck_threshold_lapses) {
-              await c.query(
-                `UPDATE stake_schedules
-                 SET phase = 'learning', step_index = 0, gap_days = 0, ease_percent = $3, lapses = 0, due_at = $4, reviewed_at = NULL, content_hash = $5
-                 WHERE factory = $1 AND stake = $2`,
-                [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
-              );
-              phase = "learning";
-              dueAt = at;
-              lapses = 0;
-            } else {
-              await c.query("UPDATE stake_schedules SET content_hash = $3 WHERE factory = $1 AND stake = $2", [
-                run.factory,
-                s.name,
-                hash,
-              ]);
-            }
+          if (
+            row.content_hash !== hash &&
+            row.content_hash !== null &&
+            row.lapses >= scheduler.stuck_threshold_lapses
+          ) {
+            await c.query(
+              `UPDATE stake_schedules
+               SET phase = 'learning', step_index = 0, gap_days = 0, ease_percent = $3, lapses = 0, due_at = $4, reviewed_at = NULL, content_hash = $5
+               WHERE factory = $1 AND stake = $2`,
+              [run.factory, s.name, scheduler.starting_ease_percent, at, hash],
+            );
+            phase = "learning";
+            dueAt = at;
+            lapses = 0;
+          } else if (row.content_hash !== hash) {
+            await c.query("UPDATE stake_schedules SET content_hash = $3 WHERE factory = $1 AND stake = $2", [
+              run.factory,
+              s.name,
+              hash,
+            ]);
           }
           if (lapses >= scheduler.stuck_threshold_lapses || dueAt > at) continue;
           await c.query(

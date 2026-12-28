@@ -180,9 +180,15 @@ export async function downloadCommit(
       `definitions repo ${repo}: the tree of ${sha} is too large for GitHub to list in one call`,
     );
   const prefix = source.path === "" ? "" : `${source.path}/`;
-  const files: Array<{ path: string; sha: string }> = (listing?.tree ?? [])
-    .filter((e: any) => e.type === "blob" && typeof e.path === "string" && e.path.startsWith(prefix))
-    .map((e: any) => ({ path: e.path.slice(prefix.length), sha: e.sha }));
+  if (!Array.isArray(listing?.tree))
+    throw new DefinitionsError(`definitions repo ${repo}: git tree for ${sha} is missing its entries`);
+  const tree: ReadonlyArray<{ type?: string; path?: string; sha?: string }> = listing.tree;
+  const files: Array<{ path: string; sha: string }> = tree.flatMap((entry) => {
+    if (entry.type !== "blob" || typeof entry.path !== "string" || !entry.path.startsWith(prefix)) return [];
+    if (typeof entry.sha !== "string" || entry.sha === "")
+      throw new DefinitionsError(`definitions repo ${repo}: missing blob sha for ${JSON.stringify(entry.path)}`);
+    return [{ path: entry.path.slice(prefix.length), sha: entry.sha }];
+  });
   if (files.length === 0)
     throw new NoFilesError(`definitions repo ${repo}: no files under ${source.path || "the repo root"} at ${sha}`);
 

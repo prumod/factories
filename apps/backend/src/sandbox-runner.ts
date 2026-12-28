@@ -755,38 +755,42 @@ export class AgentSandbox {
     return { exitCode: r.exitCode, output };
   }
 
+  private async prepareFactoryMcp(): Promise<{ config?: string; agyRegistrationAttempted: boolean }> {
+    let agyRegistrationAttempted = false;
+    try {
+      if (this.agentBegan()) {
+        // A re-attached turn may still be using its original snapshot.
+        const config = (await this.fetch(FACTORY_MCP_CONFIG)) ? FACTORY_MCP_CONFIG : undefined;
+        return { config, agyRegistrationAttempted };
+      }
+      await this.putInputs({
+        "factory-read-server.mjs": readFileSync(join(this.ctx.cfg.coreDir, "dist/factory-read-server.mjs"), "utf8"),
+        "factory-runs.json": JSON.stringify(await factoryRunSnapshot(this.ctx)),
+        "factory-mcp.json": JSON.stringify(factoryMcpConfig),
+      });
+      if (this.assignment.provider === "agy") {
+        agyRegistrationAttempted = true;
+        const added = await this.sh(
+          `agy mcp add factory ${FACTORY_MCP_COMMAND} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`,
+          agy.env(),
+        );
+        if (added.exitCode !== 0) throw new Error("agy refused MCP registration");
+        return { agyRegistrationAttempted };
+      }
+      return { config: FACTORY_MCP_CONFIG, agyRegistrationAttempted };
+    } catch (error) {
+      log.warning(`Foreman turn proceeding without factory read tools: ${this.ctx.redactor.text(String(error))}`);
+      return { agyRegistrationAttempted };
+    }
+  }
+
   private async withFactoryMcp<T>(turn: (config?: string) => Promise<T>): Promise<T> {
     const blueprint = this.ctx.cfg.blueprint;
     if (!this.step.follow_up_id || !blueprint || this.assignment.worker !== blueprint.worker) {
       return turn();
     }
-    let config: string | undefined;
-    let agyRegistrationAttempted = false;
+    const { config, agyRegistrationAttempted } = await this.prepareFactoryMcp();
     try {
-      try {
-        if (this.agentBegan()) {
-          // A re-attached turn may still be using its original snapshot.
-          if (await this.fetch(FACTORY_MCP_CONFIG)) config = FACTORY_MCP_CONFIG;
-        } else {
-          await this.putInputs({
-            "factory-read-server.mjs": readFileSync(join(this.ctx.cfg.coreDir, "dist/factory-read-server.mjs"), "utf8"),
-            "factory-runs.json": JSON.stringify(await factoryRunSnapshot(this.ctx)),
-            "factory-mcp.json": JSON.stringify(factoryMcpConfig),
-          });
-          if (this.assignment.provider === "agy") {
-            agyRegistrationAttempted = true;
-            const added = await this.sh(
-              `agy mcp add factory ${FACTORY_MCP_COMMAND} ${FACTORY_MCP_SERVER} ${FACTORY_MCP_DATA}`,
-              agy.env(),
-            );
-            if (added.exitCode !== 0) throw new Error("agy refused MCP registration");
-          } else {
-            config = FACTORY_MCP_CONFIG;
-          }
-        }
-      } catch (error) {
-        log.warning(`Foreman turn proceeding without factory read tools: ${this.ctx.redactor.text(String(error))}`);
-      }
       return await turn(config);
     } finally {
       await this.clearFactoryMcp(agyRegistrationAttempted);

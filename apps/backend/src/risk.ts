@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv";
 import {
   assess,
   diffFacts,
@@ -50,9 +51,17 @@ export function mergeRisk(ratings: Ratings): Level {
   return score < 1.5 ? "low" : score < 2.25 ? "medium" : "high";
 }
 
+const riskValidators = new Map<string, ValidateFunction>();
+
 function validateReport(factory: Config, value: unknown): value is RiskReport {
-  const schema = JSON.parse(readFileSync(factory.schemaPath("risk.schema.json"), "utf8"));
-  return new Ajv2020({ strict: false }).validate(schema, value) === true;
+  const schemaPath = factory.schemaPath("risk.schema.json");
+  let validate = riskValidators.get(schemaPath);
+  if (!validate) {
+    const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
+    validate = new Ajv2020({ strict: false }).compile(schema);
+    riskValidators.set(schemaPath, validate);
+  }
+  return validate(value) === true;
 }
 
 function readPatterns(factory: Config): Array<string> {
@@ -221,8 +230,8 @@ export async function independentReview(
   if (!used?.length || used.some((model) => reviewerFamily(model) !== reviewerFamily(review.model)))
     throw new StepFailure("Independent reviewer model family could not be verified");
   const report = assessRisk(factory, review, head, base, evidence, ratings, authors);
-  await ctx.pushBroker.fenced(run.id, fenceOf(step), async () => {
-    await ctx.db.updateRun(run.id, { pr: { ...run.pr, risk: report } });
+  await ctx.pushBroker.fenced(run.id, fenceOf(step), async (current) => {
+    await ctx.db.updateRun(run.id, { pr: { ...current.pr, risk: report } });
   });
   return report;
 }

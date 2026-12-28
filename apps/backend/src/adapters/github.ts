@@ -372,24 +372,56 @@ function holds(values: ReadonlyArray<string>, included: ReadonlySet<string>, exc
   return (included.size === 0 || values.some((v) => included.has(v))) && !values.some((v) => excluded.has(v));
 }
 
+interface GitHubActor {
+  login?: string | null;
+  type?: string | null;
+}
+
+interface GitHubLabel {
+  name: string;
+}
+
+interface GitHubIssue {
+  number: number;
+  title: string;
+  body?: string | null;
+  html_url: string;
+  user?: GitHubActor | null;
+  assignees?: ReadonlyArray<GitHubActor> | null;
+  labels?: ReadonlyArray<GitHubLabel> | null;
+  state: string;
+  created_at: string;
+  pull_request?: unknown;
+}
+
+interface GitHubComment {
+  id: number;
+  user?: GitHubActor | null;
+  body?: string | null;
+  created_at: string;
+  html_url: string;
+  issue_url?: string | null;
+  author_association?: string | null;
+}
+
 /** The issue has no assignee filter or is assigned to one of `assignees`, and is assigned to none of the excluded. */
-function assignedTo(issue: any, t: Filters): boolean {
+function assignedTo(issue: Pick<GitHubIssue, "assignees">, t: Filters): boolean {
   return holds(
-    (issue.assignees ?? []).map((a: any) => loginOf(a.login)),
+    (issue.assignees ?? []).map((assignee) => loginOf(assignee.login)),
     t.assignees,
     t.exclude.assignees,
   );
 }
 
 /** The issue is assigned to someone now, and to one of `assignees` when the trigger lists any. */
-function assignedNow(issue: any, t: Filters): boolean {
+function assignedNow(issue: Pick<GitHubIssue, "assignees">, t: Filters): boolean {
   return (issue.assignees ?? []).length > 0 && assignedTo(issue, t);
 }
 
 /** The issue has no label filter or carries one of `labels`, and carries none of the excluded. */
-function carries(issue: any, t: Filters): boolean {
+function carries(issue: Pick<GitHubIssue, "labels">, t: Filters): boolean {
   return holds(
-    (issue.labels ?? []).map((l: any) => l.name),
+    (issue.labels ?? []).map((label) => label.name),
     t.labels,
     t.exclude.labels,
   );
@@ -451,7 +483,7 @@ export class GitHubIntake implements IntakeAdapter {
     }
   }
 
-  private ticket(issue: any, comments: Array<any>): Ticket {
+  private ticket(issue: GitHubIssue, comments: ReadonlyArray<GitHubComment>): Ticket {
     return {
       source: "github",
       ref: `${this.repo}#${issue.number}`,
@@ -462,7 +494,7 @@ export class GitHubIntake implements IntakeAdapter {
       body: issue.body || "",
       url: issue.html_url,
       author: issue.user?.login ?? "",
-      labels: (issue.labels ?? []).map((lbl: any) => lbl.name),
+      labels: (issue.labels ?? []).map((lbl) => lbl.name),
       state: issue.state,
       created_at: issue.created_at,
       comments: comments.map((c) => ({
@@ -478,7 +510,7 @@ export class GitHubIntake implements IntakeAdapter {
     };
   }
 
-  private comments(number: number): Promise<Array<any>> {
+  private comments(number: number): Promise<Array<GitHubComment>> {
     return this.gh.paged(`/repos/${this.repo}/issues/${number}/comments`);
   }
 
@@ -500,9 +532,9 @@ export class GitHubIntake implements IntakeAdapter {
   private async searched(
     trigger: Filters,
     searches: ReadonlyArray<Params>,
-    keep: (issue: any) => boolean,
-  ): Promise<Map<number, any>> {
-    const found = new Map<number, any>();
+    keep: (issue: GitHubIssue) => boolean,
+  ): Promise<Map<number, GitHubIssue>> {
+    const found = new Map<number, GitHubIssue>();
     for (const search of searches) {
       const issues = await this.gh.paged(
         `/repos/${this.repo}/issues`,
@@ -556,7 +588,7 @@ export class GitHubIntake implements IntakeAdapter {
       const events = await this.timeline(t, number);
       const assignedAt = lastAssignment(events, t);
       if (assignedAt === null) continue;
-      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: assignedAt }]);
+      matched.set(number, [t.name, { ...this.ticket(found.get(number)!, []), assigned_at: assignedAt }]);
     }
   }
 
@@ -576,12 +608,12 @@ export class GitHubIntake implements IntakeAdapter {
       const events = await this.timeline(t, number);
       const labeledAt = lastLabeling(events, t);
       if (labeledAt === null) continue;
-      matched.set(number, [t.name, { ...this.ticket(found.get(number), []), assigned_at: labeledAt }]);
+      matched.set(number, [t.name, { ...this.ticket(found.get(number)!, []), assigned_at: labeledAt }]);
     }
   }
 
   /** The comment's author matches when included and not excluded. */
-  private commentAllowed(t: Filters, comment: any): boolean {
+  private commentAllowed(t: Filters, comment: Pick<GitHubComment, "user">): boolean {
     const login = loginOf(comment.user?.login);
     if (t.exclude.authors.has(login)) return false;
     return t.authors.size === 0 || t.authors.has(login);
@@ -620,7 +652,8 @@ export class GitHubIntake implements IntakeAdapter {
     const [repo, number] = splitRef(ref);
     const path = `/repos/${repo}/issues/${number}/comments`;
     // Ours: a Bot's comment that ends with the key's footer. A person's comment that quotes or copies the marker is not.
-    const ours = (comments: Array<any>) => comments.find((c) => c.user?.type === "Bot" && footerKey(c.body) === key);
+    const ours = (comments: ReadonlyArray<GitHubComment>) =>
+      comments.find((c) => c.user?.type === "Bot" && footerKey(c.body) === key);
     const existing = ours(await this.gh.paged(path));
     if (existing) return existing.html_url;
     // A comment that landed in this call is newer than the call: its listing reads only what changed since, so a long
@@ -657,7 +690,8 @@ export class GitHubIncidents implements IncidentTracker {
 
   async file({ repository, key, title, body, labels }: IncidentIssue, since: Date): Promise<FiledIssue> {
     const path = `/repos/${repository}/issues`;
-    const ours = (issues: Array<any>) => issues.find((i) => i.user?.type === "Bot" && footerKey(i.body) === key);
+    const ours = (issues: ReadonlyArray<GitHubIssue>) =>
+      issues.find((i) => i.user?.type === "Bot" && footerKey(i.body) === key);
     // An issue opened for the key is no older than its first attempt; the margin covers GitHub's clock.
     const changed = { state: "all", since: new Date(since.getTime() - CLOCK_MARGIN_MS).toISOString() };
     const listed = () => this.gh.paged(path, changed, Number.POSITIVE_INFINITY);
@@ -679,7 +713,8 @@ export class GitHubIncidents implements IncidentTracker {
     const answer = await this.gh.json("POST", "/graphql", {
       json: { query: CLOSER_QUERY, variables: { owner, name, number } },
     });
-    if (answer?.errors?.length) throw new Error(`GraphQL: ${answer.errors.map((e: any) => e.message).join("; ")}`);
+    if (answer?.errors?.length)
+      throw new Error(`GraphQL: ${answer.errors.map((err: { message?: string }) => err.message).join("; ")}`);
     const issue = answer?.data?.repository?.issue;
     if (!issue) throw new Error(`no issue ${repository}#${number}`);
     if (issue.state === "OPEN") return { state: "open" };

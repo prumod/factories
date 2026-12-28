@@ -139,29 +139,31 @@ async function ready(risk?: { method: "pr-risk" | "merge-risk"; files: Record<st
   const published: Array<Dict> = [];
   ctx.gh = {
     text: gh.text.bind(gh),
-    paged: async (path, params, limit) =>
-      path.includes("/rules/branches/")
-        ? [
-            {
-              type: "required_status_checks",
-              ruleset_id: 15,
-              parameters: {
-                strict_required_status_checks_policy: settings.strict,
-                required_status_checks: [
-                  { context: "test", integration_id: 15_368 },
-                  ...["factory/verdict", "factory/tamper", "factory/risk"].map((context) => ({
-                    context,
-                    integration_id: 42,
-                  })),
-                ],
-              },
+    paged: async (path, params, limit) => {
+      if (path.includes("/rules/branches/")) {
+        return [
+          {
+            type: "required_status_checks",
+            ruleset_id: 15,
+            parameters: {
+              strict_required_status_checks_policy: settings.strict,
+              required_status_checks: [
+                { context: "test", integration_id: 15_368 },
+                ...["factory/verdict", "factory/tamper", "factory/risk"].map((context) => ({
+                  context,
+                  integration_id: 42,
+                })),
+              ],
             },
-          ]
-        : path.endsWith("/reviews")
-          ? settings.reviews
-          : path.endsWith("/reviews/76/comments")
-            ? [{ user: review.user, path: "payments/bill.ts", line: 1, body: "Check the total" }]
-            : gh.paged(path, params, limit),
+          },
+        ];
+      }
+      if (path.endsWith("/reviews")) return settings.reviews;
+      if (path.endsWith("/reviews/76/comments")) {
+        return [{ user: review.user, path: "payments/bill.ts", line: 1, body: "Check the total" }];
+      }
+      return gh.paged(path, params, limit);
+    },
     json: async (method, path, options) => {
       if (path.endsWith("/rulesets/15"))
         return { id: 15, enforcement: "active", current_user_can_bypass: settings.bypass };
@@ -483,4 +485,22 @@ test("even strict checks cannot authorize an App with bypass access", async () =
   await expect(open()).rejects.toThrow(/bypass/);
   expect(published).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+test("recording an independent risk report preserves concurrent updates to run.pr", async () => {
+  const { scenario, open } = await ready({ method: "merge-risk", files: { "docs/a.md": "fix" } });
+  const originalRisk = scenario.results.risk;
+  let concurrentUpdate: Promise<void> = Promise.resolve();
+  scenario.results.risk = (call) => {
+    concurrentUpdate = scenario.ctx.db.getRun(scenario.run.id).then(async (live) => {
+      if (live)
+        await scenario.ctx.db.updateRun(scenario.run.id, { pr: { ...live.pr, concurrent_marker: "preserved" } });
+    });
+    return originalRisk!(call);
+  };
+  await open();
+  await concurrentUpdate;
+  const stored = await scenario.ctx.db.getRun(scenario.run.id);
+  expect(stored?.pr?.concurrent_marker).toBe("preserved");
+  expect(stored?.pr?.risk?.overall).toBe("low");
 });

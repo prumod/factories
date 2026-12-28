@@ -76,6 +76,13 @@ function GradeHistory({ grades }: { grades: Array<StakeGradeHistoryEntry> }) {
   );
 }
 
+function NextDue({ stake }: { stake: StakeSummary }) {
+  if (stake.state === "stuck") return <span className="text-muted-foreground">Until edited</span>;
+  if (stake.dueAt) return <time dateTime={stake.dueAt}>{startTime(stake.dueAt)}</time>;
+  if (stake.suspended) return <span className="text-muted-foreground">Not scheduled</span>;
+  return <span>Next run</span>;
+}
+
 function StakeCard({ stake }: { stake: StakeSummary }) {
   const heading = `stake-${stake.name}`;
   return (
@@ -91,15 +98,7 @@ function StakeCard({ stake }: { stake: StakeSummary }) {
         <Fact term="Ease">{Math.round(stake.easePercent)}%</Fact>
         <Fact term="Lapses">{stake.lapses}</Fact>
         <Fact term="Next due">
-          {stake.state === "stuck" ? (
-            <span className="text-muted-foreground">Until edited</span>
-          ) : stake.dueAt ? (
-            <time dateTime={stake.dueAt}>{startTime(stake.dueAt)}</time>
-          ) : stake.suspended ? (
-            <span className="text-muted-foreground">Not scheduled</span>
-          ) : (
-            <span>Next run</span>
-          )}
+          <NextDue stake={stake} />
         </Fact>
       </dl>
       <h3 className="mt-5 mb-1.5 text-xs font-medium text-muted-foreground">Rule</h3>

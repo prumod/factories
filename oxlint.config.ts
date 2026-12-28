@@ -35,6 +35,8 @@ export default defineConfig({
   rules: {
     // Active custom guardrails (zero existing violations on main)
     "factory/no-disabled-type-assertion-rules": "error",
+    "max-depth": "error",
+    "factory/max-ternary-depth": "error",
 
     // Ratcheted: each rule below is on for every file except those listed for it in oxlint.baseline.ts, which break it today.
     // A new file is never listed, so it must pass. Fix a listed file, then delete its entry; do not add one.
@@ -48,8 +50,6 @@ export default defineConfig({
     "factory/no-statements-between-expects": "warn",
 
     // TODO(oxlint-migration): enable cherry-picked anti-slop / code-smell rules one by one
-    "max-depth": "off", // 7 existing hits
-    "factory/max-ternary-depth": "off", // 5 existing hits
     "factory/no-module-mocking": "off", // 1 existing hit
     "factory/long-function": "off", // 22 existing hits
     "factory/long-parameter-list": "off", // 23 existing hits

@@ -66,16 +66,13 @@ function world(): World {
       const line = [cmd, ...args].join(" ");
       w.calls.push(line);
       for (const [prefix, r] of w.exec) if (line.startsWith(prefix)) return r;
+      let stdout = "";
+      if (cmd === "docker" && args[0] === "compose") stdout = "2.30.0\n";
+      else if (cmd === "docker" && args[0] === "version") stdout = "27.0.0\n";
+      else if (cmd === "gh" && args[0] === "label") stdout = "[]";
       return {
         code: 0,
-        stdout:
-          cmd === "docker" && args[0] === "compose"
-            ? "2.30.0\n"
-            : cmd === "docker" && args[0] === "version"
-              ? "27.0.0\n"
-              : cmd === "gh" && args[0] === "label"
-                ? "[]"
-                : "",
+        stdout,
         stderr: "",
       };
     },

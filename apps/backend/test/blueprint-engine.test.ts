@@ -1174,7 +1174,9 @@ dbTest("a Scope's start choice and first Stage alone read send-back feedback aft
   world.results.transition = (call) => {
     const { stage } = transitionContext(call);
     capture(`route:${stage}`, call);
-    const route = stage === "review" ? "plan" : stage === "verify" ? (rootVerifyFailed ? "work" : "end") : undefined;
+    let route: string | undefined;
+    if (stage === "review") route = "plan";
+    else if (stage === "verify") route = rootVerifyFailed ? "work" : "end";
     return chooseTransition(call, route);
   };
   const { db } = await freshDb();
