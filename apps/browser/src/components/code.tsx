@@ -7,9 +7,13 @@ import type { BundledLanguage } from "shiki/langs";
 
 import { cn } from "@/lib/utils";
 
+function isBundledLanguage(ext: string): ext is BundledLanguage {
+  return Object.hasOwn(bundledLanguages, ext);
+}
+
 function language(path: string): BundledLanguage | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return Object.hasOwn(bundledLanguages, ext) ? (ext as BundledLanguage) : null;
+  return isBundledLanguage(ext) ? ext : null;
 }
 
 const THEME = "github-dark-default";
@@ -22,26 +26,35 @@ async function highlight(code: string, lang: BundledLanguage): Promise<string> {
     langs: [],
     engine: createJavaScriptRegexEngine(),
   });
-  const h = await highlighter;
-  if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(bundledLanguages[lang]);
-  return h.codeToHtml(code, { lang, theme: THEME });
+  const instance = await highlighter;
+  if (!instance.getLoadedLanguages().includes(lang)) await instance.loadLanguage(bundledLanguages[lang]);
+  return instance.codeToHtml(code, { lang, theme: THEME });
+}
+
+interface Highlighted {
+  path: string;
+  code: string;
+  html: string;
 }
 
 export function Code({ path, code, className }: { path: string; code: string; className?: string }) {
-  const [html, setHtml] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState<Highlighted | null>(null);
   useEffect(() => {
     const lang = language(path);
     if (!lang) return;
     let live = true;
     // Shiki escapes the code: its output holds no markup from the file.
     highlight(code, lang)
-      .then((h) => live && setHtml(h))
+      .then((markup) => {
+        if (live) setHighlighted({ path, code, html: markup });
+      })
       // The file stays readable as plain text when its grammar does not load.
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [path, code]);
+  const html = highlighted && highlighted.path === path && highlighted.code === code ? highlighted.html : null;
   const box = cn("overflow-auto rounded-md border p-3 font-mono text-xs [&_pre]:bg-transparent!", className);
   return html ? (
     <div className={box} dangerouslySetInnerHTML={{ __html: html }} />

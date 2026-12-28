@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { phaseLook, TRY_RESULTS } from "@/components/run/phases";
 import { RawLines } from "@/components/run/raw-lines";
 import { useTranscript } from "@/components/run/use-transcript";
-import { TooLarge } from "@/lib/api";
+import { SignedOut, TooLarge } from "@/lib/api";
 import { duration, startTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -113,8 +113,13 @@ const TranscriptEvents = lazy(() =>
 
 function TranscriptState({ query, ended }: { query: ReturnType<typeof useTranscript>; ended: boolean }) {
   const say = (text: string) => <p className="py-6 text-center text-sm text-muted-foreground">{text}</p>;
-  if (query.error instanceof TooLarge) return say(query.error.message);
-  if (query.error && !query.data) return say("The transcript could not be loaded. Retrying…");
+  if (query.error instanceof TooLarge || query.error instanceof SignedOut) return say(query.error.message);
+  if ((query.error || query.failureCount > 0) && !query.data)
+    return say(
+      query.failureCount > 0 || !ended
+        ? "The transcript could not be loaded. Retrying…"
+        : "The transcript could not be loaded.",
+    );
   if (!query.data) return say("Loading the transcript…");
   return say(
     ended

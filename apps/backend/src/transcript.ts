@@ -107,6 +107,24 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
   const turnOf = new WeakMap<TranscriptMessage, string>();
   const containerOf = (parent: string | null) => (parent && calls.get(parent)?.activity) || events;
 
+  const appendText = (parentId: string | null, turn: string, textValue: string, lineIndex: number) => {
+    const container = containerOf(parentId);
+    const last = container.at(-1);
+    if (last?.kind === "message" && turnOf.get(last) === turn) {
+      last.text += `\n\n${textValue}`;
+      return;
+    }
+    const entry: TranscriptMessage = {
+      kind: "message",
+      id: `${turn}@${lineIndex}`,
+      text: textValue,
+      line: lineIndex,
+      parentId,
+    };
+    turnOf.set(entry, turn);
+    container.push(entry);
+  };
+
   for (const { index, value: line } of lines) {
     const at = stringOrNull(line.timestamp);
     if (at && !Number.isNaN(Date.parse(at))) times.set(index, Date.parse(at));
@@ -118,22 +136,7 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
       const turn = stringOrNull(message.id) ?? `line-${index}`;
       for (const block of message.content.filter(isObject)) {
         if (block.type === "text" && stringOrNull(block.text)) {
-          const container = containerOf(parentId);
-          const last = container.at(-1);
-          const piece = { text: block.text as string, line: index };
-          if (last?.kind === "message" && turnOf.get(last) === turn) {
-            last.text += `\n\n${piece.text}`;
-          } else {
-            const m: TranscriptMessage = {
-              kind: "message",
-              id: `${turn}@${index}`,
-              text: piece.text,
-              line: index,
-              parentId,
-            };
-            turnOf.set(m, turn);
-            container.push(m);
-          }
+          appendText(parentId, turn, block.text as string, index);
         } else if (block.type === "tool_use" && stringOrNull(block.id)) {
           const call = newToolCall(
             block.id as string,
@@ -259,15 +262,7 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
           (update.step_type === "subagent" ? "subagent" : call.name);
         if (isObject(info?.parameters)) call.input = info.parameters;
         if (started.length > 0 || update.step_type === "subagent") {
-          const first = started[0];
-          call.subagent = {
-            type: text(first?.type_name) || call.subagent?.type || "subagent",
-            description: firstLine(text(first?.initial_prompt)) || call.subagent?.description || "",
-          };
-          if (Object.keys(call.input).length === 0 && call.subagent.description)
-            call.input = { description: call.subagent.description };
-          for (const s of started)
-            if (stringOrNull(s.conversation_id)) subagentCalls.set(s.conversation_id as string, call);
+          attachSubagentInfo(call, started, subagentCalls);
         }
         call.summary = summarise(call.input);
         call.path = repoFile(call.input) || null;
@@ -285,6 +280,26 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
     }
   }
   return { events, models };
+}
+
+function attachSubagentInfo(
+  call: TranscriptToolCall,
+  started: ReadonlyArray<Record<string, unknown>>,
+  subagentCalls: Map<string, TranscriptToolCall>,
+): void {
+  const first = started[0];
+  call.subagent = {
+    type: text(first?.type_name) || call.subagent?.type || "subagent",
+    description: firstLine(text(first?.initial_prompt)) || call.subagent?.description || "",
+  };
+  if (Object.keys(call.input).length === 0 && call.subagent.description) {
+    call.input = { description: call.subagent.description };
+  }
+  for (const startedSubagent of started) {
+    if (stringOrNull(startedSubagent.conversation_id)) {
+      subagentCalls.set(startedSubagent.conversation_id as string, call);
+    }
+  }
 }
 
 /** The adapter of each Harness: a new one is a type error until it has an adapter here. */

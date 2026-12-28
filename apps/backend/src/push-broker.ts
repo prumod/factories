@@ -72,7 +72,7 @@ export interface PushBroker {
    * Run `work` under the run's push lock, after `fence` has read the run's current row. `fence` throws to refuse
    * (the steps throw Superseded once the run has moved on or a Revert is pending).
    */
-  fenced<T>(runId: string, fence: (current: Run) => void, work: () => Promise<T>): Promise<T>;
+  fenced<T>(runId: string, fence: (current: Run) => void, work: (current: Run) => Promise<T>): Promise<T>;
   /**
    * Reset the run's factory branch to the Revert target and make `req.move`. Needs `run.branch`. False, with nothing
    * pushed, when the claim lost: another move or Revert came first at `run.state_seq`. Throws PolicyError when the
@@ -217,8 +217,9 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
 
     fenced(runId, fence, work) {
       return locked(runId, async () => {
-        fence(await currentRun(runId));
-        return work();
+        const current = await currentRun(runId);
+        fence(current);
+        return work(current);
       });
     },
 

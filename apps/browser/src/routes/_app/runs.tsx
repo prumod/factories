@@ -9,7 +9,7 @@ import { useMemo } from "react";
 import { NewRunDialog } from "@/components/new-run-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
-import { api } from "@/lib/api";
+import { api, SignedOut } from "@/lib/api";
 import { useFactoryList } from "@/lib/factories";
 import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
@@ -109,7 +109,7 @@ function Duration({ run }: { run: RunSummary }) {
 }
 
 function Runs() {
-  const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
+  const { data, error } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter, factory } = Route.useSearch();
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -155,6 +155,16 @@ function Runs() {
             </option>
           ))}
         </select>
+        {error instanceof SignedOut && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            {error.message}
+          </p>
+        )}
+        {error && !(error instanceof SignedOut) && !data && (
+          <p role="alert" className="py-12 text-center text-sm text-muted-foreground">
+            Runs could not be loaded. Retrying…
+          </p>
+        )}
         {data && runs.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-24 text-center">
             <Zap aria-hidden className="size-6 text-muted-foreground" />

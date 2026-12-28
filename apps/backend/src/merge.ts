@@ -213,10 +213,7 @@ export async function mergePull(ctx: StepCtx, step: Step) {
   // Sandbox work and its own database fences must finish before taking the push lock.
   const risk = await prepareRisk(ctx, step);
   if (risk && !risk.report) return risk;
-  return ctx.pushBroker.fenced(step.run_id, fenceOf(step), async () => {
-    const run = await ctx.db.getRun(step.run_id);
-    if (!run) throw new Error("Missing merge run");
-    fenceOf(step)(run);
+  return ctx.pushBroker.fenced(step.run_id, fenceOf(step), async (run) => {
     const { cfg: factory, gh } = ctx;
     const repo = factory.currentTargetRepo;
     const requirements = factory.blueprint?.mergeActions?.get(run.pr?.merge_action);

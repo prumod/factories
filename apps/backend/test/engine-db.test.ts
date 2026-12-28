@@ -94,16 +94,10 @@ function makeTicket(over: Partial<Ticket> = {}): Ticket {
  */
 function withRoute(state: string, out: Dict): Dict {
   if (out.route !== undefined) return out;
-  const route =
-    state === "triage" && out.decision === "accept"
-      ? "plan"
-      : state === "plan"
-        ? "implement"
-        : state === "verify"
-          ? out.verdict === "pass"
-            ? "done"
-            : "implement"
-          : undefined;
+  let route: string | undefined;
+  if (state === "triage" && out.decision === "accept") route = "plan";
+  else if (state === "plan") route = "implement";
+  else if (state === "verify") route = out.verdict === "pass" ? "done" : "implement";
   return route === undefined ? out : { ...out, route };
 }
 

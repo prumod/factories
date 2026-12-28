@@ -86,3 +86,35 @@ describe("idleTogether", () => {
     expect(await wait).toBe(true);
   });
 });
+
+describe("fenced", () => {
+  test("passes the freshly loaded Run into work so concurrent run.pr updates are preserved", async () => {
+    const db = new MemDb();
+    db.addRun({
+      id: RUN,
+      ticket: { ref: "example-org/example-repo#7", number: 7, title: "Add subtraction" },
+      pr: { number: 12, ci: "pending" },
+    });
+    const broker = createPushBroker({ db: db.asDb(), ["cfg"]: CFG });
+    // Simulate a concurrent PR update landing before fenced() acquires the lock.
+    await db.asDb().updateRun(RUN, { pr: { number: 12, ci: "success", awaiting_merge: true } });
+
+    const observed = await broker.fenced(
+      RUN,
+      () => undefined,
+      async (current) => {
+        await db.asDb().updateRun(RUN, { pr: { ...current.pr, risk: { overall: "low" } } });
+        return current;
+      },
+    );
+    const stored = await db.asDb().getRun(RUN);
+
+    expect(observed.pr).toEqual({ number: 12, ci: "success", awaiting_merge: true });
+    expect(stored?.pr).toEqual({
+      number: 12,
+      ci: "success",
+      awaiting_merge: true,
+      risk: { overall: "low" },
+    });
+  });
+});

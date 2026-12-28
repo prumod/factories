@@ -161,8 +161,12 @@ function compareSegments(a: Array<string>, b: Array<string>): number {
     const y = b[i]!;
     const nx = /^\d+$/.test(x);
     const ny = /^\d+$/.test(y);
-    const d = nx && ny ? Number(x) - Number(y) : x < y ? -1 : x > y ? 1 : 0;
-    if (d !== 0) return d;
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+      continue;
+    }
+    if (x !== y) return x < y ? -1 : 1;
   }
   return a.length - b.length;
 }
