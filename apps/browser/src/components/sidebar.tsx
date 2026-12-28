@@ -1,8 +1,3 @@
-/**
- * The shell's sidebar, laid out like the reference dashboard's: the workspace screens with icons, then each
- * factory as a collapsible group (initial badge, name, chevron) whose screens are indented and have
- * no icons, and the signed-in user at the bottom.
- */
 import type { CurrentUser, RegisteredRepository } from "@factory/api";
 import { Link } from "@tanstack/react-router";
 import { Blocks, Inbox, KeyRound, LogOut, Users, Zap } from "lucide-react";
@@ -26,11 +21,8 @@ type FactoryScreen =
 
 interface Item {
   label: string;
-  /** Workspace screens have one; the factory's screens do not (as in the reference dashboard). */
   icon?: LucideIcon;
-  /** The route of a built screen. Items without one are shown greyed out and are not links. */
   to?: "/access" | "/runs" | FactoryScreen;
-  /** Shown only to the deployment owner. */
   ownerOnly?: boolean;
 }
 
@@ -56,7 +48,6 @@ const FACTORY: Array<Item> = [
 
 const row = "flex h-8 items-center gap-2.5 rounded-md text-sm [&_svg]:size-4 [&_svg]:shrink-0";
 
-/** `factory` fills the $factory parameter of a factory's screens. */
 function NavItem({ item, factory }: { item: Item; factory?: string }) {
   const nested = factory !== undefined;
   const Icon = item.icon;
@@ -119,7 +110,6 @@ const STATUS_LABEL: Record<RegisteredRepository["status"], string> = {
   unreachable: "unreachable",
 };
 
-/** A registered repository with the state of its factory folder. */
 function Registration({ repo, status, reason }: RegisteredRepository) {
   return (
     <li className="px-2 py-1 text-sm">

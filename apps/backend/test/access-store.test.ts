@@ -1,4 +1,3 @@
-/** Access requests: one contract, run against the in-memory store and real Postgres. */
 import { describe, expect, test } from "vitest";
 
 import type { AccessStore } from "../src/db.js";
@@ -54,7 +53,6 @@ describe.each(STORES)("access requests (%s)", (_store, storeTest, open) => {
         request: expect.objectContaining({ login: "carol", status: "denied", decided_at: deniedAt }),
       });
 
-      // Signing in again returns the decided row without creating a second request or resetting status.
       expect(await db.recordAccessRequest(BOB)).toMatchObject({
         login: "Bob",
         status: "approved",

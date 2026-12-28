@@ -1,9 +1,3 @@
-/**
- * Vercel Board client and adapter implementations:
- * - BoardIntake (IntakeAdapter)
- * - BoardNotifier (Notifier)
- * - BoardThreadSync (ThreadSyncAdapter)
- */
 import { createHash } from "node:crypto";
 import { board } from "@vercel/board";
 import type { Board, MessageView } from "@vercel/board";
@@ -14,7 +8,6 @@ import type { IntakeAdapter, Ticket, TicketComment } from "./intake.js";
 import type { Notifier } from "./notify.js";
 import type { ThreadSyncAdapter } from "./thread-sync.js";
 
-/** Minimal subset of `@vercel/board`'s `Board` handle used by the adapters. */
 export type BoardHandle = Pick<Board, "url" | "post" | "reply" | "thread" | "threads">;
 
 export interface BoardClientOptions {
@@ -81,10 +74,6 @@ export interface BoardIntakeOptions {
   triggers: ReadonlyArray<BoardTrigger>;
 }
 
-/**
- * IntakeAdapter backed by a Vercel Board channel. Threads in `channel` become tickets with
- * `source: "board"` and `ref: "board:<threadId>"`.
- */
 export class BoardIntake implements IntakeAdapter {
   readonly #board: BoardHandle;
   readonly #repo: string;
@@ -176,7 +165,6 @@ export interface BoardNotifierOptions {
   escalationChannel?: string;
 }
 
-/** Notifier backed by Vercel Board channels. */
 export class BoardNotifier implements Notifier {
   readonly #board: BoardHandle;
   readonly #channel: string;
@@ -204,10 +192,6 @@ export interface BoardThreadSyncOptions {
   channel: string;
 }
 
-/**
- * ThreadSyncAdapter backed by a Vercel Board channel. Creates one Board thread per factory run,
- * posts gate prompts and operator actions, and polls human replies back into the engine.
- */
 export class BoardThreadSync implements ThreadSyncAdapter {
   readonly #board: BoardHandle;
   readonly #channel: string;

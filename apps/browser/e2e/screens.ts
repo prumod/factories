@@ -1,7 +1,3 @@
-/**
- * Every built screen of the dashboard, reachable the way a person reaches it. The contrast spec
- * measures each one; a screenshot run can walk the same list.
- */
 import { expect } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
 
@@ -12,13 +8,11 @@ import { Transcript } from "./transcripts";
 import { ALLOWED, OTHER, workerBaseUrl } from "./world";
 
 const MIN = 60_000;
-/** Fixed, so a screenshot taken twice shows the same times. */
 const START = new Date("2026-03-04T09:00:00Z");
 const after = (ms: number) => new Date(START.getTime() + ms);
 
 const UPLOAD_OLD = "export function upload(file: File) {\n  return store.put(file);\n}\n";
 
-/** An implementer that runs the tests (they fail), edits a file, hands a search to a subagent and reports. */
 function transcript() {
   return new Transcript()
     .say(
@@ -59,11 +53,9 @@ function transcript() {
 }
 
 export interface Fixture {
-  /** The run the run-page screens open. */
   runId: string;
 }
 
-/** Runs of every state class, and one whose implementer left a transcript. */
 export async function seedFixture(seed: Seed): Promise<Fixture> {
   await seed.reset();
   const runId = await seed.add({
@@ -240,7 +232,6 @@ async function openTry(page: Page, runId: string, view: "Summary" | "Transcript"
   return panel;
 }
 
-/** The screens a signed-in person sees, in the order the contrast spec visits them. */
 export function signedInScreens({ runId }: Fixture): Array<Screen> {
   return [
     {
@@ -374,14 +365,12 @@ export function signedInScreens({ runId }: Fixture): Array<Screen> {
   ];
 }
 
-/** Sign in as the allowed login and land on /runs. */
 export async function signIn(page: Page): Promise<void> {
   await page.goto("/runs");
   await signInOnGitHub(page, ALLOWED.login);
   await heading(page, "Runs");
 }
 
-/** The screens a person sees without being allowed in: each opens in a fresh browser context. */
 export const signedOutScreens: Array<{ name: string; open: (browser: Browser) => Promise<Page> }> = [
   {
     name: "signed-out",

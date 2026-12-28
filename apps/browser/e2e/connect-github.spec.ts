@@ -5,7 +5,6 @@ import { Deployment } from "./deployment";
 import { signInOnGitHub } from "./sign-in-helper";
 import { ALLOWED, OTHER } from "./world";
 
-/** Installations on the GitHub fake: `acme` and `globex`, each with the repositories its owner allowed. */
 const ACME = 1001;
 const GLOBEX = 1002;
 
@@ -15,7 +14,6 @@ test.describe("connecting a GitHub account from the dashboard", () => {
 
   test.beforeEach(async () => {
     deployment = new Deployment();
-    // No installation-id file: the owner connects from the dashboard.
     await deployment.start({ installationFile: false });
   });
   test.afterEach(async () => {
@@ -36,13 +34,11 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     return page.getByRole("dialog", { name: "Add a factory" });
   };
 
-  /** From the dialog's Connect GitHub to the dialog reopened: choose `account` on GitHub's install page, then confirm who you are. */
   const connect = async (page: Page, dialog: ReturnType<Page["getByRole"]>, account: string) => {
     await dialog.getByRole("button", { name: /^Connect/ }).click();
     await expect(page.getByRole("heading", { name: "Install the factory's GitHub App" })).toBeVisible();
     await page.getByLabel("Account").selectOption({ label: account });
     await page.getByRole("button", { name: "Install" }).click();
-    // The dashboard checks who returned: GitHub's sign-in page, as the owner.
     await signInOnGitHub(page, ALLOWED.login);
   };
 
@@ -85,7 +81,6 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     expect(state).toMatch(/^[A-Za-z0-9_-]{32}$/);
     for (const secret of [ALLOWED.login, ALLOWED.name, "acme"])
       expect(installPages[0]).not.toContain(encodeURIComponent(secret));
-    // The factory keeps the draft only until the owner returns.
     expect(await deployment.seed.drafts()).toEqual([]);
   });
 
@@ -136,7 +131,6 @@ test.describe("connecting a GitHub account from the dashboard", () => {
       accounts: { [ACME]: { name: "acme" }, [GLOBEX]: { name: "globex", owners: ["mallory"] } },
     });
     await signIn(page);
-    // A real draft of the owner's, but the return names someone else's installation.
     const started = await page.request.post(`${deployment.url}/api/dashboard/connections`, {
       headers: { Origin: deployment.url },
     });
@@ -152,7 +146,6 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await expect(dialog.getByRole("alert")).toContainText("cannot connect this factory, so nothing was connected");
     await expect(dialog.getByRole("option")).toHaveCount(0);
     expect(await deployment.seed.connections()).toEqual([]);
-    // The draft is single-use: replaying the same return finds nothing.
     expect(await deployment.seed.drafts()).toEqual([]);
   });
 
@@ -191,7 +184,6 @@ test.describe("connecting a GitHub account from the dashboard", () => {
     await expect(dialog).toBeHidden();
     await expect(sidebar(page).getByRole("link", { name: "Runs", exact: true })).toBeVisible();
 
-    // The same flow works once GitHub answers again.
     deployment.setGitHub({ installations: { [ACME]: ["acme/api"] }, accounts: { [ACME]: { name: "acme" } } });
     await connect(page, await openDialog(page), "acme");
     await expect(page.getByRole("dialog", { name: "Add a factory" }).getByRole("option")).toHaveText(["acme/api"]);

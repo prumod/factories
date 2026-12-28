@@ -13,7 +13,6 @@ type LifecycleAction = "stop" | "continue" | "cancel" | "restart" | "restart-on-
 
 export type StepAction = "rewind" | "rerun";
 
-/** Rewind or Rerun a run to one of the step states it reached: the run's own state_seq is the gate. */
 export function useStepControls(run: RunDetail) {
   const queryClient = useQueryClient();
   const mutation = useMutation<RunActionResponse, Error, { action: StepAction; step: string; revert: boolean }>({
@@ -48,7 +47,6 @@ export function useRunLifecycleControls(run: RunDetail) {
   const canContinue = canContinueRun(run.state, run.resumeState);
   const canCancel = canCancelRunState(run.state);
   const canRestart = run.kind !== "question";
-  // A run's branch is its Workspace: a new run can start in it only once the run has one.
   const canRestartOnBranch = run.branch !== null;
 
   const mutation = useMutation<RunActionResponse, Error, LifecycleAction>({

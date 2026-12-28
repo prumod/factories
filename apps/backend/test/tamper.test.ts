@@ -80,7 +80,6 @@ describe("gaps", () => {
   });
 });
 
-// Expected values come from running orchestrator/tamper.py (`python3 -I`) on the same inputs.
 interface Case {
   name: string;
   nameStatus: Array<[string, string]>;

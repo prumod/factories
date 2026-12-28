@@ -1,4 +1,3 @@
-/** Where the backend sends a GitHub user whose access request was denied. Shows no factory data. */
 import { createFileRoute } from "@tanstack/react-router";
 import { ShieldX } from "lucide-react";
 

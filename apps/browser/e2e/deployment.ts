@@ -34,32 +34,27 @@ function freePort(): Promise<number> {
   });
 }
 
-/** How many ports `Deployment.start` tries before it gives up. */
 const PORT_ATTEMPTS = 5;
 
 interface StartOptions {
   installationFile?: boolean;
   accountLookup?: "ok" | "fail";
   factories?: boolean;
-  /** The engine drives the runs the suite seeds, with sandboxes that outlive the server (spec #282). */
   runsDriven?: boolean;
   inlineStages?: boolean;
   nestedScopes?: boolean;
   holdStage?: string;
 }
 
-/** How a factory process ended: its exit code, or the signal that ended it. */
 export interface Ended {
   code: number | null;
   signal: NodeJS.Signals | null;
 }
 
-/** Whether the process has ended, by an exit or by a signal. An 'exit' event that came before a listener is not seen again. */
 function hasEnded(server: ChildProcess): boolean {
   return server.exitCode !== null || server.signalCode !== null;
 }
 
-/** How the process ends: at once when it has already ended, else when it does. */
 function endOf(server: ChildProcess): Promise<Ended> {
   if (hasEnded(server)) return Promise.resolve({ code: server.exitCode, signal: server.signalCode });
   return new Promise((resolve) => {
@@ -67,7 +62,6 @@ function endOf(server: ChildProcess): Promise<Ended> {
   });
 }
 
-/** How the process ends, or null when it has not ended within `ms`. The timer is cleared once the process ends first. */
 function endWithin(server: ChildProcess, ms: number): Promise<Ended | null> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
@@ -76,14 +70,12 @@ function endWithin(server: ChildProcess, ms: number): Promise<Ended | null> {
   return Promise.race([endOf(server), timeout]).finally(() => clearTimeout(timer));
 }
 
-/** One deployment across restarts: its own database and data directory. */
 export class Deployment {
   readonly dataDir = mkdtempSync(join(tmpdir(), "factory-e2e-deployment-"));
   readonly databaseUrl: string;
   readonly seed: Seed;
   private server: ChildProcess | null = null;
   url = "";
-  /** Everything the factory's processes printed, in order: what a failing spec shows. */
   log = "";
 
   constructor() {
@@ -91,11 +83,6 @@ export class Deployment {
     this.seed = new Seed({ databaseUrl: this.databaseUrl, factory: FACTORY_NAME });
   }
 
-  /**
-   * Start the factory's real `serve` command; resolves when the dashboard answers. The server must know its
-   * public URL before it listens, so it gets a port probed free, and another process can take that port before
-   * the server binds it (#238). That server exits on EADDRINUSE; a new port is tried then.
-   */
   async start(options: StartOptions = {}): Promise<void> {
     for (let attempt = 1; ; attempt++) {
       const started = await this.startOnce(await freePort(), options);
@@ -169,45 +156,34 @@ export class Deployment {
     return "port taken";
   }
 
-  /** Whether the factory's process is still the one that started: a restart would have ended it. */
   alive(): boolean {
     return this.server !== null && this.server.exitCode === null && this.server.signalCode === null;
   }
 
-  /** The factory process's exit code, or null while it runs. */
   exitCode(): number | null {
     return this.server?.exitCode ?? null;
   }
 
-  /** The sandboxes of a runs-driven server live here, and outlive it. */
   get sandboxDir(): string {
     return join(this.dataDir, "sandboxes");
   }
 
-  /** What the agent of a step with this skill leaves in its sandbox once released. */
   agentResult(skill: string, result: unknown): void {
     cannedResult(this.sandboxDir, skill, result);
   }
 
-  /** Let every agent, running or started later, finish. */
   releaseAgents(): void {
     releaseAgents(this.sandboxDir);
   }
 
-  /** Whether an agent is running in a sandbox now. */
   agentRunning(): boolean {
     return agentRunning(this.sandboxDir);
   }
 
-  /** Whether an agent runs and its step has recorded its command's id: the server then waits on it, and an Orchestrator restart re-attaches it. */
   async agentWorking(): Promise<boolean> {
     return this.agentRunning() && (await this.seed.agentRecorded());
   }
 
-  /**
-   * Send `signal` to the factory's process and resolve with how it ended. When it does not end within `withinMs`, it is
-   * killed with SIGKILL and this throws; the process still counts as this deployment's, so close() ends it.
-   */
   async terminate(signal: "SIGTERM" | "SIGKILL", withinMs = 30_000): Promise<Ended> {
     const server = this.server;
     if (!server) throw new Error("the factory is not running");
@@ -221,7 +197,6 @@ export class Deployment {
     return ended;
   }
 
-  /** Stop the factory: SIGTERM, then SIGKILL after 3 s. A factory that already ended, by a signal or an exit, needs nothing. */
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
@@ -235,18 +210,15 @@ export class Deployment {
     }
   }
 
-  /** Set what the GitHub fake holds; it reads the file on every request. */
   setGitHub(world: FakeWorld): void {
     writeFileSync(join(this.dataDir, "github-world.json"), JSON.stringify(world));
   }
 
-  /** The requests that would have changed a repository, as the fake recorded them. */
   repositoryWrites(): Array<string> {
     const file = join(this.dataDir, WRITES_FILE);
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
   }
 
-  /** The installations the factory's GitHub tokens were minted for, in order. */
   tokenInstallations(): Array<number> {
     const file = join(this.dataDir, "token-installations");
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
@@ -256,7 +228,7 @@ export class Deployment {
     try {
       await this.stop();
     } finally {
-      killAgents(this.sandboxDir); // a stopped server leaves its agents running
+      killAgents(this.sandboxDir);
       await this.seed.close();
       rmSync(this.dataDir, { recursive: true, force: true });
     }

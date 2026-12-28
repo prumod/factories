@@ -1,4 +1,3 @@
-/** The engine test definition extends the shared fixture with a planning Stage. */
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
@@ -12,7 +11,6 @@ function write(dir: string, path: string, text: string): void {
   writeFileSync(join(dir, path), text);
 }
 
-/** A fresh copy of DEF with the engine scenarios' Stages, Workers and Skills. */
 export function engineDefinition(): string {
   const dir = tmpPath();
   for (const name of DEFINITION) cpSync(join(DEF, name), join(dir, name), { recursive: true });
@@ -70,16 +68,13 @@ export function engineDefinition(): string {
   return dir;
 }
 
-/** The engine definition, built once for the test file that imports it: load it, copy it, never write to it. */
 export const ENGINE_DEF = engineDefinition();
 
-/** A copy of ENGINE_DEF (into `dest`, a fresh directory unless given). */
 export function copyEngineDefinition(dest: string = tmpPath()): string {
   cpSync(ENGINE_DEF, dest, { recursive: true });
   return dest;
 }
 
-/** A copy of ENGINE_DEF after `edit` rewrites its parsed factory.yaml and its files. */
 export function variant(edit: (factory: Dict, dir: string) => void = () => undefined): string {
   const dir = tmpPath();
   cpSync(ENGINE_DEF, dir, { recursive: true });
@@ -93,7 +88,6 @@ export function stageOf(factory: Dict, id: string): Dict {
   return factory.blueprint.stages[id];
 }
 
-/** Place implement and verify in a Scope driven by the implementer. */
 export function nested(factory: Dict): void {
   const stages = factory.blueprint.stages;
   const { implement, verify } = stages;

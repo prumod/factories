@@ -1,7 +1,3 @@
-# Weekly update pull requests. A release must be 14 days old before Dependabot proposes it. Security updates are
-# not delayed.
-# Not covered: gitleaks, actionlint and zizmor, which scripts/secret-scan.sh and scripts/lint-workflows.sh pin by
-# version and SHA-256.
 version: 2
 updates:
   - package-ecosystem: github-actions

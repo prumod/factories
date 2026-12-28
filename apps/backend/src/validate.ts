@@ -1,12 +1,3 @@
-/**
- * Schema-check every file of a factory definition (Open Factory Spec 0.1).
- *
- * Usage: node dist/src/validate.js DIR. DIR is one definition when it holds factory.yaml (with workers/,
- * stages/, automations/, runners/, skills/, policies/ and optional stakes/); otherwise every subdirectory of
- * DIR that holds factory.yaml is one, and their factory names must differ. The JSON Schemas are the
- * core's (schemas/ in the core directory). Prints one line per checked file to stdout and every
- * problem to stderr. Exit 0 when all files are valid, 1 otherwise, 2 on bad usage.
- */
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -20,7 +11,6 @@ import { readOfsDefinition } from "./ofs-definition.js";
 import { codepointCompare, findCoreDir, globStar, isDir, isFile } from "./paths.js";
 import { readStakes, STAKE_SCHEMA } from "./stakes.js";
 
-// ajv-formats is CommonJS: under NodeNext its default import is the module object.
 const addFormats = addFormatsModule.default;
 const CORE = findCoreDir();
 
@@ -28,7 +18,6 @@ function listDir(base: string): Array<string> {
   return isDir(base) ? readdirSync(base) : [];
 }
 
-/** Paths of the `.json` files under `base`, relative to it, sorted like `globStar`. */
 function nestedJsonFiles(base: string): Array<string> {
   return listDir(base)
     .filter((name) => !name.startsWith("."))
@@ -43,7 +32,6 @@ function nestedJsonFiles(base: string): Array<string> {
 }
 
 function newAjv(): Ajv2020 {
-  // strict off: tolerate keywords the validator does not know.
   const ajv = new Ajv2020({ allErrors: true, strict: false });
   addFormats(ajv);
   return ajv;
@@ -122,7 +110,6 @@ export class Checker {
     return doc ?? null;
   }
 
-  /** Parsed front matter and body of a Markdown definition file, or `{ ok: false }` after recording an error. */
   frontMatter(path: string, required = true): { ok: false } | { ok: true; front: Dict | null; body: string } {
     const text = readFileSync(path, "utf8");
     const m = FRONT_MATTER.exec(text);
@@ -171,13 +158,9 @@ export class Checker {
     return problems.length === 0;
   }
 
-  // ---- core ----
-
-  /** Meta-validates every JSON file under `dir`, nested folders included, naming each by its path under `dir`. */
   schemas(dir = join(CORE, "schemas")): void {
     const files = nestedJsonFiles(dir);
     if (files.length === 0) this.errors.push("schemas/: no schemas found");
-    // One Ajv for all files: each new one rebuilds the JSON Schema meta-schema, and that cost was most of a check.
     const ajv = newAjv();
     for (const file of files) {
       const name = `schemas/${file}`;
@@ -222,7 +205,6 @@ export class Checker {
     }
   }
 
-  /** stakes/<name>.md: front matter against stake.schema.json, and a body. The directory is optional. */
   stakes(): void {
     const { checked, ok, errors } = readStakes(this.root, CORE);
     this.checked += checked.length;
@@ -230,7 +212,6 @@ export class Checker {
     this.errors.push(...errors);
   }
 
-  /** `name` in factory.yaml, once run() has read it. */
   factoryName: string | null = null;
   run(): number {
     const path = join(this.root, "factory.yaml");
@@ -260,7 +241,6 @@ export interface Io {
   err: Sink;
 }
 
-/** The validator's command line: `validate DIR`. Returns the exit code. */
 export function main(
   argv: Array<string>,
   io: Io = { out: (l) => void process.stdout.write(l + "\n"), err: (l) => void process.stderr.write(l + "\n") },
@@ -273,7 +253,6 @@ export function main(
   const defs = isFile(join(dir, "factory.yaml"))
     ? []
     : globStar(dir, listDir(dir), (n) => isFile(join(dir, n, "factory.yaml")));
-  // One definition, or a directory without any: the checker reports what is missing.
   if (defs.length === 0) return new Checker(dir, io.out, io.err).run();
   let code = 0;
   const names = new Map<string, string>();

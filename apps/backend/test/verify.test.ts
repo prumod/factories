@@ -1,4 +1,3 @@
-/** VERIFY (doVerify in src/steps.ts). The world they run in is in step-harness.ts. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -39,7 +38,7 @@ describe("VERIFY", () => {
     expect(w.mem.steps.get(step.id)!.evidence).toEqual(v.evidence_files);
     expect(readFileSync(join(dir, "test-command-output.txt"), "utf8")).toBe("tests ran\n");
     expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("checked with [REDACTED]\n");
-    expect(readFileSync(join(dir, "shot.png"), "latin1")).toContain(GH_TOKEN); // media is stored as is
+    expect(readFileSync(join(dir, "shot.png"), "latin1")).toContain(GH_TOKEN);
     const ctxFile = JSON.parse(
       readFileSync(join(w.sb.roots.get("sb-2")!, "workspace/.factory/verify-context.json"), "utf8"),
     );

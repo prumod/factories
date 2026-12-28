@@ -47,7 +47,6 @@ export function isTestFile(filename: string): boolean {
   return testFilePattern.test(filename);
 }
 
-/** Test files follow different size and setup conventions, so rules skip them unless `ignoreTests: false`. */
 export function isIgnoredTestFile(context: Context): boolean {
   return booleanOption(context.options, "ignoreTests", true) && isTestFile(context.filename);
 }
@@ -58,7 +57,6 @@ export function isFunctionNode(node: ESTree.Node): node is FunctionNode {
   );
 }
 
-/** Strip parentheses, TypeScript-only wrappers, and optional-chain wrappers. */
 export function unwrap(node: ESTree.Expression): ESTree.Expression {
   let current = node;
   while (
@@ -90,7 +88,6 @@ function isNode(value: unknown): value is ESTree.Node {
   return typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
 }
 
-/** Direct AST children, excluding the `parent` back-reference. */
 export function childNodes(node: ESTree.Node): ReadonlyArray<ESTree.Node> {
   const children: Array<ESTree.Node> = [];
   for (const [key, value] of Object.entries(node)) {
@@ -112,7 +109,6 @@ export function lineSpan(node: ESTree.Node): number {
   return node.loc.end.line - node.loc.start.line + 1;
 }
 
-/** Resolve an identifier to its binding by walking lexical scopes upward. */
 export function resolveVariable(
   sourceCode: SourceCode,
   identifier: ESTree.Node & { readonly name: string },
@@ -143,7 +139,6 @@ function isEffectConstructor(callee: ESTree.Expression): boolean {
   );
 }
 
-/** The binding, key, or assignment target that names `holder`, the expression `parent` holds. */
 function holderNameNode(holder: ESTree.Node, parent: ESTree.Node | null): ESTree.Node | undefined {
   if (parent === null) return undefined;
   if (parent.type === "VariableDeclarator") return parent.id.type === "Identifier" ? parent.id : undefined;
@@ -154,11 +149,6 @@ function holderNameNode(holder: ESTree.Node, parent: ESTree.Node | null): ESTree
   return undefined;
 }
 
-/**
- * The node that names a function: its own id, the `Effect.fn("name")` label, or the binding,
- * property key, or assignment target that holds it, also through `Effect.fn`/`Effect.gen` calls
- * (so `make: Effect.gen(function* ...)` is named by `make`). Undefined for anonymous callbacks.
- */
 export function functionNameNode(node: FunctionNode): ESTree.Node | undefined {
   if (node.type !== "ArrowFunctionExpression" && node.id !== null && node.id !== undefined) {
     return node.id;
@@ -197,7 +187,6 @@ function isComputedKey(name: ESTree.Node): boolean {
   );
 }
 
-/** Name a function from its own id or the binding, key, or `Effect.fn("name")` that holds it. */
 export function functionName(node: FunctionNode, sourceCode: SourceCode): string | undefined {
   const name = functionNameNode(node);
   if (name === undefined || isComputedKey(name)) return undefined;
@@ -208,12 +197,10 @@ export function functionName(node: FunctionNode, sourceCode: SourceCode): string
   return sourceCode.getText(name);
 }
 
-/** Where to report a function: its name when it has one, otherwise the function's first line. */
 export function functionReportLoc(node: FunctionNode, sourceCode: SourceCode): Location {
   return firstLineLoc(sourceCode, (functionNameNode(node) ?? node).loc);
 }
 
-/** `` `name` `` after a smell name in a message, or nothing for an anonymous function. */
 export function namedSubject(name: string | undefined): string {
   return name === undefined ? "" : ` \`${name}\``;
 }

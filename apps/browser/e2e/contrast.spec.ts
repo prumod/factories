@@ -1,8 +1,3 @@
-/**
- * Colour contrast on every built screen (issue #40), measured in the browser: text 4.5:1 (large text
- * 3:1), and control edges, state fills, icons and focus rings 3:1. Translucent colours are blended over
- * what is really behind them. Inactive (disabled) components are exempt, as in WCAG.
- */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -19,10 +14,8 @@ test.use({ baseURL: workerBaseUrl() });
 const seed = new Seed({ databaseUrl: workerDatabaseUrl(), dataDir: workerDataDir(), factory: FACTORY_NAME });
 test.afterAll(() => seed.close());
 
-/** A row of each kind that lights up under the pointer. */
 const HOVERABLE = ['[data-slot="collapsible-trigger"]', '[data-slot="tree-label"]', "tbody tr", '[data-slot="button"]'];
 
-/** Screens whose subject opens under the pointer: it stays where it is. */
 const KEEP_POINTER = new Set(["run-tooltip"]);
 
 const FOCUSABLE = 'a[href], button, select, input, textarea, [role="tab"], [data-slot="tree-label"]';

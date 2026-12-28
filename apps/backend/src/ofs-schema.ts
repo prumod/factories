@@ -31,7 +31,6 @@ const factoryKeys = [
 ];
 const stageSkills = { $ref: `${extensions}#/$defs/stage/properties/skills` };
 
-/** Adds our keys to an upstream `properties` object; a key upstream already defines means the overlay no longer matches. */
 function addKeys(name: string, pointer: string, target: unknown, keys: Dict): void {
   if (!target || typeof target !== "object") throw new Error(`${name}: ${pointer} missing`);
   const taken = Object.keys(keys).filter((key) => Object.hasOwn(target, key));
@@ -47,7 +46,6 @@ export function overlaySchema(name: string, schema: Dict): Dict {
       schema.properties,
       Object.fromEntries(factoryKeys.map((key) => [key, { $ref: `${extensions}#/properties/${key}` }])),
     );
-    // A trusted action is a root delivery target. Nested Scopes keep the upstream Stage schema.
     const stages = schema.$defs.blueprintStages;
     schema.$defs.blueprint.properties.stages = {
       ...stages,

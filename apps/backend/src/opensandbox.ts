@@ -1,10 +1,3 @@
-/**
- * OpenSandbox client: one fresh sandbox per agent step, destroyed afterwards (orchestrator/opensandbox.py).
- *
- * Uses the lifecycle API (server) and the execd API (inside the sandbox, reached
- * through the server proxy). Specs: OpenSandbox specs/sandbox-lifecycle.yml and
- * specs/execd-api.yaml, release-1.2.0.
- */
 import { z } from "zod";
 
 import type {
@@ -21,9 +14,6 @@ import { getLogger } from "./log.js";
 const log = getLogger("factory.sandbox");
 
 export const EXECD_PORT = 44_772;
-// The factory's own agent tools (Claude Code, the screenshot helper, git, curl), mounted
-// read-only into every sandbox on top of whatever image the runner names. Last on PATH,
-// so the runner image's own tools win.
 export const TOOLS_DIR = "/opt/factory-tools";
 export const SANDBOX_HOME = "/home/agent";
 export const SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + TOOLS_DIR + "/bin";
@@ -32,23 +22,14 @@ export class SandboxError extends Error {
   override name = "SandboxError";
 }
 
-/**
- * A command call that dropped after the command was sent: the connection reset, the call timed out, or the stream
- * ended without a completion event. The command may still be running in the sandbox. A non-zero exit code is not one.
- */
 export class SandboxTransportError extends SandboxError {
   override name = "SandboxTransportError";
 }
 
-/**
- * A command call the server could not take: its connection failed, its lookup timed out, or it answered 502, 503 or
- * 504 (restarting, or a proxy that is down). The command was not sent, so it is not running in the sandbox.
- */
 export class SandboxUnreachableError extends SandboxError {
   override name = "SandboxUnreachableError";
 }
 
-/** An HTTP error answer of the server, with its status. */
 class SandboxStatusError extends SandboxError {
   constructor(
     message: string,
@@ -60,7 +41,6 @@ class SandboxStatusError extends SandboxError {
 
 const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
 
-/** GET /command/status/{id}: `exit_code` and `finished_at` once the command ended, `error` when it did not exit 0. */
 const commandStatusBody = z.object({
   running: z.boolean(),
   exit_code: z.number().int().nullish(),
@@ -72,23 +52,15 @@ function errorText(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)) + cause;
 }
 
-/** Python's s[:n] by code points. */
 function head(s: string, n: number): string {
   return Array.from(s).slice(0, n).join("");
 }
 
-/** The request body of POST /sandboxes: image, sandbox user dirs, limits, env and the egress allowlist. */
 export function sandboxSpec(opts: CreateSandbox, toolsVolume: string | null = null): Record<string, unknown> {
-  // A create names the image, or the snapshot to restore when the caller sets restoreFrom.
   const source = opts.restoreFrom ? { snapshotId: opts.restoreFrom } : { image: { uri: opts.image } };
   return { ...source, ...startSpec(opts, toolsVolume) };
 }
 
-/**
- * The request body of POST /sandboxes that restores a snapshot. It names no image: the snapshot holds the filesystem
- * and the image it was taken from. The other fields are the create spec's, so a restored sandbox has the same volume,
- * egress allowlist and create-time environment.
- */
 export function restoreSpec(
   opts: RestoreSandbox,
   toolsVolume: string | null,
@@ -97,12 +69,9 @@ export function restoreSpec(
   return { snapshotId, ...startSpec(opts, toolsVolume) };
 }
 
-/** The body fields a create and a restore share. */
 function startSpec(opts: RestoreSandbox, toolsVolume: string | null): Record<string, unknown> {
   const uid = Math.trunc(opts.uid);
   const gid = Math.trunc(opts.gid);
-  // The container's own user (root in most images) only prepares the directories
-  // the non-root sandbox user writes; every command then runs as uid:gid.
   const prepare = `mkdir -p /workspace ${opts.home} && chown ${uid}:${gid} /workspace ${opts.home} || true; exec tail -f /dev/null`;
   const body: Record<string, unknown> = {
     entrypoint: ["sh", "-c", prepare],
@@ -132,12 +101,7 @@ export interface OpenSandboxOptions {
   toolsVolume?: string | null;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  /**
-   * How long create() waits for the sandbox: for the create request, which the server
-   * answers only after pulling the image, then for Running and for execd (default 300 s).
-   */
   readyTimeoutS?: number;
-  /** How long any other request may take (default 60 s). */
   requestTimeoutS?: number;
 }
 
@@ -146,7 +110,6 @@ interface Execd {
   headers: Record<string, string>;
 }
 
-/** Python's json.loads of one event line: an object, else null. */
 function parseEvent(line: string): Record<string, any> | null {
   try {
     const v = JSON.parse(line);
@@ -201,8 +164,6 @@ export class OpenSandbox implements SandboxClient {
     });
   }
 
-  // ---- lifecycle ----
-
   async create(opts: CreateSandbox): Promise<string> {
     return this.#start(sandboxSpec(opts, this.toolsVolume), "create sandbox");
   }
@@ -211,7 +172,6 @@ export class OpenSandbox implements SandboxClient {
     return this.#start(restoreSpec(opts, this.toolsVolume, snapshotId), "restore sandbox");
   }
 
-  /** POST /sandboxes, then waits for Running. The server answers only once the image is pulled, which on a cold host takes minutes. */
   async #start(body: Record<string, unknown>, what: string): Promise<string> {
     const r = await this.#api("POST", "/sandboxes", { json: body, timeoutMs: this.#readyTimeoutS * 1000 });
     if (![200, 201, 202].includes(r.status)) {
@@ -244,7 +204,6 @@ export class OpenSandbox implements SandboxClient {
       await this.#sleep(2000);
     }
     if (!running) throw new SandboxError(`sandbox ${sid} not running after ${timeoutS}s (state ${state})`);
-    // execd answers once the sandbox is ready for commands.
     while (Date.now() < deadline) {
       try {
         const ex = await this.#execd(sid);
@@ -256,7 +215,6 @@ export class OpenSandbox implements SandboxClient {
         if (p.status === 200) return;
       } catch (error) {
         if (error instanceof SandboxError) throw error;
-        // a transport error: execd is not up yet
       }
       await this.#sleep(2000);
     }
@@ -273,8 +231,6 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  // ---- snapshots: a wait releases its sandbox and restores it later (docs/adr/0002-waits-snapshot-the-sandbox.md) ----
-
   async snapshot(sid: string): Promise<string> {
     const r = await this.#api("POST", `/sandboxes/${sid}/snapshots`, {
       json: {},
@@ -288,7 +244,6 @@ export class OpenSandbox implements SandboxClient {
     return id;
   }
 
-  /** Polls the snapshot until it is Ready. A Failed or Deleting snapshot, or one not Ready in time, is an error. */
   async #waitSnapshotReady(id: string): Promise<void> {
     const deadline = Date.now() + this.#readyTimeoutS * 1000;
     let state = "?";
@@ -309,7 +264,6 @@ export class OpenSandbox implements SandboxClient {
     throw new SandboxError(`snapshot ${id} not ready after ${this.#readyTimeoutS}s (state ${state})`);
   }
 
-  /** A snapshot already gone is fine. Durable release requests use strict mode to retry other failures. */
   async deleteSnapshot(snapshotId: string, strict = false): Promise<void> {
     try {
       const r = await this.#api("DELETE", `/snapshots/${snapshotId}`);
@@ -338,8 +292,6 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  // ---- execd ----
-
   async #execd(sid: string): Promise<Execd> {
     const r = await this.#api("GET", `/sandboxes/${sid}/endpoints/${EXECD_PORT}`, {
       params: { use_server_proxy: "true" },
@@ -350,18 +302,11 @@ export class OpenSandbox implements SandboxClient {
         r.status,
       );
     const ep = await r.json();
-    // The proxy URL names the server by the host it saw; keep our own base URL
-    // and take only the path, so this works from any container on the network.
     const endpoint: string = ep.endpoint;
     const path = new URL(endpoint.includes("://") ? endpoint : "http://" + endpoint).pathname.replace(/\/$/, "");
     return { base: this.baseUrl + path, headers: ep.headers || {} };
   }
 
-  /**
-   * The execd endpoint of a command call. A lookup that fails before the server answers, or that the server answers with
-   * 502, 503 or 504, means the command was not sent: SandboxUnreachableError. Any other answer (404: the sandbox is gone)
-   * stays an error of its own.
-   */
   private async commandEndpoint(sid: string): Promise<Execd> {
     try {
       return await this.#execd(sid);
@@ -375,16 +320,11 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  /**
-   * Run a command in the sandbox and wait for it. A call the server cannot take throws SandboxUnreachableError (the command
-   * was not sent). A call that drops after the command was sent throws SandboxTransportError, including one that times out.
-   */
   async run(sid: string, command: string, opts: RunOptions): Promise<CommandResult> {
     const ex = await this.commandEndpoint(sid);
     try {
       return await this.runCommand(ex, command, opts);
     } catch (error) {
-      // An HTTP error or a non-zero exit is the server's own answer; anything else is a call that dropped.
       if (error instanceof SandboxError) throw error;
       throw new SandboxTransportError(`command call dropped: ${errorText(error)}`);
     }
@@ -405,13 +345,10 @@ export class OpenSandbox implements SandboxClient {
       method: "POST",
       headers: { ...ex.headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      // Whole milliseconds: AbortSignal.timeout throws on a fraction, before the request is sent. A bound from the step's
-      // time left (867.959 s) is seldom whole once multiplied in floating point.
       signal: AbortSignal.timeout(Math.trunc((opts.abortS ?? timeoutS + 120) * 1000)),
     });
     if (r.status !== 200) {
       const detail = `run command: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`;
-      // The server could not take the command (restarting, or a proxy that is down): it was not sent, as a failed lookup says.
       if (UNREACHABLE_STATUSES.has(r.status)) throw new SandboxUnreachableError(detail);
       throw new SandboxError(detail);
     }
@@ -459,11 +396,6 @@ export class OpenSandbox implements SandboxClient {
     return { exitCode: Math.trunc(Number(code)), stdout: out.join(""), stderr: err.join("") };
   }
 
-  /**
-   * Start a command in the background and return its id, the text of the stream's `init` event, as soon as the server sends
-   * it; the command goes on without the caller. Errors are classified as `run` classifies them. A call that drops before the
-   * id arrives throws SandboxTransportError: the command may be running, and its id is not known.
-   */
   async startCommand(sid: string, command: string, opts: RunOptions): Promise<string> {
     const ex = await this.commandEndpoint(sid);
     try {
@@ -491,10 +423,6 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  /**
-   * The text of the stream's first `init` event; the rest of the stream is not read. Null when the stream ends without one.
-   * Ending the read never discards an id already parsed: a cancel that fails is ignored.
-   */
   private async initId(r: Response): Promise<string | null> {
     const reader = r.body?.getReader();
     if (reader === undefined) return null;
@@ -527,10 +455,6 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  /**
-   * A background command's status; null when the server does not know the id (HTTP 404). `abortS` bounds the call (default:
-   * the request timeout). Errors are classified as `run` classifies them; a status read changes nothing in the sandbox.
-   */
   async commandStatus(sid: string, id: string, abortS?: number): Promise<CommandStatus | null> {
     const ex = await this.commandEndpoint(sid);
     try {
@@ -557,11 +481,6 @@ export class OpenSandbox implements SandboxClient {
     }
   }
 
-  /**
-   * Interrupt a background command and the processes it started. HTTP 200 is enough: the process may take a moment to exit
-   * after its signal. A command that already ended, or one the server does not know, is fine: execd refuses to interrupt it
-   * (HTTP 500), and its status says it is not running.
-   */
   async interruptCommand(sid: string, id: string): Promise<void> {
     const ex = await this.commandEndpoint(sid);
     let answer: string;
@@ -582,7 +501,6 @@ export class OpenSandbox implements SandboxClient {
       throw new SandboxError(`command ${id} still runs after its interrupt (${answer})`);
   }
 
-  /** Throws for an answer that is not 200: 502, 503 and 504 as SandboxUnreachableError, others as SandboxError. */
   private async ensureAnswered(r: Response, what: string): Promise<void> {
     if (r.status === 200) return;
     const detail = `${what}: HTTP ${r.status}: ${head(await r.text().catch(() => ""), 300)}`;

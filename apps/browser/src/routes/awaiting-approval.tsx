@@ -1,4 +1,3 @@
-/** Where the backend sends a non-owner GitHub user whose request is waiting for the owner's decision. */
 import { createFileRoute } from "@tanstack/react-router";
 import { Clock } from "lucide-react";
 

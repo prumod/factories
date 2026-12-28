@@ -28,7 +28,6 @@ export function findTry(run: RunDetail, id: string | undefined): SelectedTry | n
   return null;
 }
 
-/** What a try's stored result is, by its content: a verdict, a plan, or any other result. */
 const outcomeKind = (outcome: Record<string, unknown>) =>
   "verdict" in outcome ? "Verdict" : "steps" in outcome || "risk" in outcome ? "Plan" : "Result";
 
@@ -106,7 +105,6 @@ function Summary({ selected, now }: { selected: SelectedTry; now: number }) {
   );
 }
 
-// Markdown, diffs and highlighting load with the Transcript tab, not with the run page.
 const TranscriptEvents = lazy(() =>
   import("@/components/run/transcript-view").then((m) => ({ default: m.TranscriptEvents })),
 );

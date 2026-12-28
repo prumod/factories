@@ -1,4 +1,3 @@
-/** TRIAGE (doTriage in src/steps.ts). The world they run in is in step-harness.ts. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -38,12 +37,10 @@ describe("TRIAGE", () => {
         timeoutS: CFG.timeoutS("triage") + 600,
       },
     ]);
-    // The egress allowlist is the core allowlist plus the factory network policy, nothing else.
     expect(spec.egress).toEqual([...new Set([...CFG.egressAllow, ...CFG.raw.networkPolicy.allowedHosts])]);
     expect(w.sb.deleted).toEqual(["sb-1"]);
     expect(w.mem.steps.get(step.id)!.sandbox_id).toBe("sb-1");
 
-    // Inputs: the ticket, the schemas, the skills and the repo at the base commit.
     const files = w.sb.extracted[0]!;
     expect(files).toContain("workspace/.factory/ticket.json");
     expect(files).toContain("workspace/schemas/triage.result.schema.json");

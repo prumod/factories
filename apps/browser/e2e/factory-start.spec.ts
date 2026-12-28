@@ -14,7 +14,6 @@ import { ALLOWED, FACTORY_NAME, INSTALLATION_ID, SECOND_FACTORY_NAME } from "./w
 
 const API = "/api/dashboard";
 
-/** A registered repository starts as a factory in the running process, with no restart and no click. */
 test.describe("a registered repository becomes a running factory", () => {
   test.describe.configure({ mode: "serial" });
   test.setTimeout(90_000);
@@ -74,7 +73,6 @@ test.describe("a registered repository becomes a running factory", () => {
 
     await register(page, "acme/api");
 
-    // The sidebar learns of it without a reload.
     await expect(factoryButton(page, "acme-api")).toBeVisible({ timeout: 20_000 });
     await expect(registration(page, "acme/api")).toContainText("running");
     for (const factory of [FACTORY_NAME, SECOND_FACTORY_NAME]) await expect(factoryButton(page, factory)).toBeVisible();
@@ -84,7 +82,6 @@ test.describe("a registered repository becomes a running factory", () => {
         (f: { name: string }) => f.name,
       ),
     ).toContain("acme-api");
-    // The same process, and the other factory's step still runs (a restart would have interrupted it).
     expect(deployment.alive()).toBe(true);
     expect(await deployment.seed.stepStatuses()).toEqual(["running"]);
     expect(running).toBeTruthy();
@@ -127,7 +124,6 @@ test.describe("a registered repository becomes a running factory", () => {
     await expect(clash).toContainText("invalid configuration");
     await expect(clash).toContainText(SECOND_FACTORY_NAME);
     await expect(clash).toContainText("already used");
-    // Still one factory of that name, the one that was running.
     await expect(factoryButton(page, SECOND_FACTORY_NAME)).toHaveCount(1);
     await expect(factoryButton(page, FACTORY_NAME)).toBeVisible();
     expect(deployment.alive()).toBe(true);
@@ -146,11 +142,9 @@ test.describe("a registered repository becomes a running factory", () => {
       installations: { [INSTALLATION_ID]: ["acme/steady"] },
       repos: { "acme/steady": { files: invalidFactoryFolder() } },
     });
-    // Several polls pass (the harness polls every second).
     await page.waitForTimeout(4000);
     await page.reload();
 
-    // The broken folder is shown, and the factory keeps running on its last good commit (no restart).
     await expect(factoryButton(page, "acme-steady")).toBeVisible();
     await expect(registration(page, "acme/steady")).toContainText("invalid configuration");
     await expect(registration(page, "acme/steady")).toContainText(INVALID_FIRST_REASON);
@@ -168,7 +162,6 @@ test.describe("a registered repository becomes a running factory", () => {
     await signIn(page);
     await register(page, "acme/gone");
     await expect(factoryButton(page, "acme-gone")).toBeVisible({ timeout: 20_000 });
-    // The App can no longer see it.
     deployment.setGitHub({
       installations: { [INSTALLATION_ID]: ["acme/other"] },
       repos: {
@@ -209,7 +202,7 @@ test.describe("a factory that starts with nothing registered", () => {
     await signInOnGitHub(page, ALLOWED.login);
     const sidebar = page.getByRole("complementary");
     await expect(sidebar.getByText("Factories", { exact: true })).toBeVisible();
-    await expect(sidebar.getByRole("navigation").getByRole("button")).toHaveCount(1); // only the add button's row holds a button
+    await expect(sidebar.getByRole("navigation").getByRole("button")).toHaveCount(1);
     await expect(sidebar.getByRole("button", { name: "Add a factory" })).toHaveCount(1);
     expect(await (await page.request.get(`${deployment.url}${API}/factories`)).json()).toEqual({
       factories: [],
@@ -268,7 +261,6 @@ test.describe("a changed definition of a running registered factory", () => {
       },
     });
 
-    // serve exits with the restart code (75): the container restarts and loads the new commit.
     await expect.poll(() => deployment.exitCode(), { timeout: 20_000 }).toBe(75);
   });
 });

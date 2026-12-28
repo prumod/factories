@@ -6,7 +6,6 @@ import { load } from "../src/config.js";
 import { main } from "../src/validate.js";
 import { AUTOMATION, DEF, SHIPPED_DEF, copyDefinition, edit, tmpPath, validate, write } from "./helpers.js";
 
-/** Each invalid-definition case: a name, the mutation, and what stderr must show. */
 interface Case {
   name: string;
   mutate: (d: string) => void;
@@ -16,7 +15,6 @@ interface Case {
 const SPEC_WORKER =
   "---\ndescription: Writes the implementation plan for the scoped deliverable.\nworkerRole: spec\n---\n# Spec\n";
 
-/** A 0.1 definition rejects each key of the earlier format at load, and the error names the key. */
 const RETIRED_KEYS: Array<Case> = (() => {
   const factory = (d: string) => join(d, "factory.yaml");
   const worker = (d: string) => join(d, "workers/foreman/worker.md");
@@ -121,7 +119,6 @@ const INVALID: Array<Case> = [
   },
 ];
 
-// Further invalid cases.
 const EXTRA_INVALID: Array<Case> = [
   { name: "empty factory.yaml", mutate: (d) => write(join(d, "factory.yaml"), ""), stderr: "must be object" },
   { name: "missing factory.yaml", mutate: (d) => rmSync(join(d, "factory.yaml")), stderr: "factory.yaml: missing" },

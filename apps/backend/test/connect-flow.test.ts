@@ -1,4 +1,3 @@
-/** The owner's connect flow (src/connections.ts): the draft kept while the owner is on GitHub, and the connection it ends in. */
 import { describe, expect, test } from "vitest";
 
 import { createConnector, DRAFT_TTL_MS } from "../src/connections.js";

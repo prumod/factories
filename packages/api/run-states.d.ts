@@ -1,6 +1,4 @@
-/** An operator action on a run: POST /api/dashboard/runs/:id/<action>. */
 export type RunAction = "answer" | "reply" | "retry";
-/** The states each action accepts a run in. */
 export declare const ACTION_STATES: { readonly [Action in RunAction]: ReadonlyArray<string> };
 export declare const QUEUED_STATE: "RECEIVED";
 export declare const CORE_PHASES: ReadonlyArray<string>;

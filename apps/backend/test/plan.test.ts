@@ -1,4 +1,3 @@
-/** PLAN (doPlan in src/steps.ts). The world they run in is in step-harness.ts. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -59,7 +58,6 @@ describe("PLAN", () => {
   });
 });
 
-// Every definition owns its plan prompt and skill: each must tell the planner what the operator's feedback is.
 describe.each(loadAll(SHIPPED_DEF).map((cfg) => [cfg.name, cfg] as const))(
   "the plan prompt and skill of %s",
   (name, cfg) => {

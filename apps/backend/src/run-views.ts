@@ -1,9 +1,3 @@
-/**
- * The run read model: the runs as the dashboard shows them (the Runs list and the run page, the HTTP
- * API) and as the Foreman's read tools see them. Everything stored passes through the redactor
- * first. Depends on the database and the run data directory only, so both the dashboard and the Foreman
- * can use it.
- */
 import { z } from "zod";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
@@ -41,14 +35,8 @@ import { readStageOutputs } from "./worker-session.js";
 
 const log = getLogger("factory.dashboard");
 
-/**
- * The browser holds a whole transcript in memory to pair calls with results, and the Raw tab draws
- * every line, so a larger file is refused rather than streamed: streaming would not shrink what the
- * browser keeps. A step of 80 turns writes a few MB; this leaves room for long tool outputs.
- */
 export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
-/** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state">): RunStateClass {
   if (run.state === "STOPPED") return "stopped";
   if (run.state === "CANCELLED") return "cancelled";
@@ -59,11 +47,9 @@ export function stateClass(run: Pick<Run, "state">): RunStateClass {
   return phase === "waiting" ? "waiting" : "running";
 }
 
-/** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
 export const ticketOf = (run: Pick<Run, "ticket">) =>
   run.ticket as { repo: string; number: number; title: string; url: string };
 
-/** A run as the dashboard shows it. The ticket and the PR link are agent- and issue-authored text: they pass through `redact` here, so no route that lists or acts on a run can leak them. */
 export function summary(run: Run, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
@@ -87,18 +73,13 @@ export function summary(run: Run, redact: (text: string) => string): RunSummary 
   };
 }
 
-/** How the timeline draws a phase, by what a run in its state is doing (the engine's runPhase). */
 const PHASE_KIND: Record<Exclude<RunPhase, "done">, PhaseKind> = { queued: "queued", active: "work", waiting: "wait" };
 
-/** What the dashboard does to stored text before it leaves the factory, how it names Workers, and what a try's transcript records. */
 interface Disclosure {
   redact: (text: string) => string;
   workerName: (role: string, state: string) => string;
-  /** Whether a step runs in the state: a leaf stage of the factory's blueprint, or a core phase. */
   isStep: (state: string) => boolean;
-  /** The blueprint Stage that runs in the state: its label and its parent Scope. Null for any other state (a wait, a core phase, a factory this process does not load). */
   stage: (state: string) => { label: string; group: string | null; scope: boolean } | null;
-  /** The tool calls of a step's stored transcript (null: none, or too large to read). */
   toolCalls: (stepId: string) => TryToolCalls | null;
 }
 
@@ -113,7 +94,6 @@ export function tryResult(step: Step): TryResult {
     case "interrupted":
       return "interrupted";
     case "succeeded":
-      // A verifier's verdict that did not pass rejects the candidate.
       return step.role === "verifier" && typeof step.outcome?.verdict === "string" && step.outcome.verdict !== "pass"
         ? "rejected"
         : "succeeded";
@@ -137,7 +117,6 @@ function workerTry(step: Step, position: number, { redact, toolCalls }: Disclosu
   };
 }
 
-/** The Worker sub-lanes of each state: one per Worker, ordered by first try. Steps without a Worker (OPEN_PR) have none. */
 function workerLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Array<WorkerLane>> {
   const byState = new Map<string, Map<string, WorkerLane>>();
   const ordered = [...steps].sort(
@@ -156,10 +135,6 @@ function workerLanes(steps: Array<Step>, disclosure: Disclosure): Map<string, Ar
   return new Map([...byState].map(([state, lanes]) => [state, [...lanes.values()]]));
 }
 
-/**
- * The timeline's phases from the run's run_states rows: each row starts a stay that lasts until the
- * next row, or until `endedAt` (null: still there) for the last. A terminal state is no stay.
- */
 function timelinePhases(
   states: Array<RunState>,
   steps: Array<Step>,
@@ -196,24 +171,17 @@ function timelinePhases(
     entry.stays.push(stay);
     phases.set(move.state, entry);
   });
-  // The blueprint decides the order, not the code: phases stand in the order the run first entered them, and a state outside the pipeline (STOPPED) goes last.
   const first = new Map<string, number>();
   states.forEach((move, i) => first.has(move.state) || first.set(move.state, i));
   const order = (state: string) => (state === "STOPPED" ? Infinity : (first.get(state) ?? Infinity));
   return [...phases.values()].sort((a, b) => order(a.state) - order(b.state));
 }
 
-/** The repository on the GitHub the ticket lives on; null for a ticket with no such page, like a question's `urn:` URL. */
 function repoUrlOf(ticket: { url: string; repo: string }): string | null {
   const url = URL.parse(ticket.url);
   return url?.protocol === "https:" || url?.protocol === "http:" ? `${url.origin}/${ticket.repo}` : null;
 }
 
-/**
- * The workspace lane's markers: the run branch's pushes, and the PR's opening, from the events the
- * step handlers record (push-broker.ts). The PR marker links the run's PR. A run from before
- * those events were recorded has none for its PR: its marker stands where the run first entered OPEN_PR.
- */
 function workspaceEvents(
   events: Array<EventRow>,
   states: Array<RunState>,
@@ -239,7 +207,6 @@ function workspaceEvents(
   return markers.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-/** When the run's PR opened: its recorded event, or where a run from before those events first entered OPEN_PR. */
 function pullRequestOpenedAt(events: Array<EventRow>, states: Array<RunState>, pr: RunSummary["pr"]): Date | null {
   if (!pr) return null;
   return (
@@ -266,7 +233,6 @@ function gateMilestones(step: Step, redact: (text: string) => string): Array<Run
 
 const undeliveredComment = z.object({ output: z.string(), reason: z.string() });
 
-/** A comment the Code host refused for good, recorded by the Stage's Step. */
 function undeliveredCommentMilestones(step: Step, redact: (text: string) => string): Array<RunMilestone> {
   const parsed = undeliveredComment.safeParse(step.comment_undelivered);
   if (step.finished_at === null || !parsed.success) return [];
@@ -281,7 +247,6 @@ function undeliveredCommentMilestones(step: Step, redact: (text: string) => stri
   ];
 }
 
-/** A run's milestones from its moves, completed Steps and PR record, in recorded order. */
 export function runMilestones(
   run: Run,
   states: Array<RunState>,
@@ -305,8 +270,6 @@ export function runMilestones(
   const opened = pullRequestOpenedAt(events, states, pr);
   if (pr && opened) {
     const milestone: RunMilestone = { kind: "pull_request", at: opened.toISOString(), number: pr.number, url: pr.url };
-    // State moves keep their recorded order: a clock that stepped back must not reorder them. The PR
-    // follows the move into OPEN_PR; a run without one places it by time.
     const into = states.findLastIndex((s) => s.state === "OPEN_PR");
     const index = into >= 0 ? into + 1 : states.findIndex((s) => s.at > opened);
     milestones.splice(index < 0 ? milestones.length : index, 0, milestone);
@@ -325,7 +288,6 @@ export function runMilestones(
       ]);
     }
   }
-  // The initial RECEIVED move is sequence 1. PR milestones do not advance it.
   let sequence = 0;
   return milestones.flatMap((milestone) =>
     milestone.kind === "state"
@@ -350,7 +312,6 @@ function gatePrompt(asked: Step | undefined, redact: (text: string) => string): 
   };
 }
 
-/** Render the current Gate, Question or escalation from the recorded run. */
 export function runPrompt(
   run: Run,
   states: Array<RunState>,
@@ -361,7 +322,6 @@ export function runPrompt(
     case "AWAIT_GATE":
       return gatePrompt(askingStep(steps, run.state), redact);
     case "AWAIT_ANSWER": {
-      // The Worker's Question is its step's result: what it asks, and the options it offers.
       const asked = askingStep(steps, run.state);
       const { prompt, choices } = questionOf(asked?.outcome);
       return { kind: "question", stage: asked?.state ?? "", prompt: redact(prompt), choices: choices.map(redact) };
@@ -381,11 +341,6 @@ export interface StoredFile {
   mtimeMs: number;
 }
 
-/**
- * The transcript and stderr files a step recorded in `steps.transcripts`, as they are on disk: only
- * a path that stays inside the run's own transcripts directory once symlinks are resolved. The
- * request names the try, never a path.
- */
 export async function recordedFiles(
   dataDir: string,
   runId: string,
@@ -415,7 +370,6 @@ export async function recordedFiles(
 
 export const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
-/** A transcript's tool calls by file and version: a stored transcript does not change, so each is read once. */
 const toolCallsCache = new Map<string, { key: string; value: TryToolCalls }>();
 const TOOL_CALLS_CACHE_SIZE = 1000;
 
@@ -449,7 +403,6 @@ function runAttachment(a: StakeAttachment, redact: (text: string) => string): Ru
   };
 }
 
-/** Recorded reasons, outcomes and errors can hold agent text: they are redacted like everything else the factory shows. */
 function detail(
   run: Run,
   states: Array<RunState>,
@@ -484,46 +437,27 @@ function detail(
   };
 }
 
-/**
- * The dashboard's Runs list and run details.
- */
 export interface RunViews {
-  /** Every run, newest first. */
   runs(): Promise<Array<RunSummary>>;
-  /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
 }
 
-/** One loaded factory as the views need it. */
 export interface RunViewFactory {
-  /** `name` in factory.yaml: the `factory` its runs carry. */
   name: string;
-  /** The definition's redaction policy: its runs' recorded text passes through it before it leaves the factory. */
   redactor: { text(text: string): string };
-  /** A Worker sub-lane is named after the Worker that has the step's role. */
   definition: Pick<Config, "workerForRole"> & Partial<Pick<Config, "blueprint">>;
 }
 
-/** What the views need of the dashboard's settings. */
 export interface RunViewSettings {
-  /** Every factory the process runs. */
   factories: ReadonlyArray<RunViewFactory>;
-  /** The run data root (FACTORY_DATA_DIR): a try's transcripts live in <dataDir>/runs/<run>/transcripts. */
   dataDir: string;
-  /** The largest transcript or stderr file read (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
 }
 
-/** Text that belongs to no one factory (or to one this process no longer loads): every loaded policy redacts it. */
 export function redactAll(settings: Pick<RunViewSettings, "factories">): (text: string) => string {
   return (text) => settings.factories.reduce((t, f) => f.redactor.text(t), text);
 }
 
-/**
- * How a run's stored text is shown: redacted through its own factory's policy, with each step's role
- * named after its definition's Worker. A run of a factory this process no longer loads goes through
- * every policy, and its roles keep their names.
- */
 export function disclosureOf(
   settings: Pick<RunViewSettings, "factories">,
 ): (factory: string) => Omit<Disclosure, "toolCalls"> {
@@ -534,7 +468,6 @@ export function disclosureOf(
     stage: () => null,
   };
   return (name) => {
-    // Read live: a factory that starts while the process runs joins settings.factories.
     const factory = settings.factories.find((f) => f.name === name);
     if (!factory) return unknown;
     return {
@@ -561,7 +494,6 @@ export function disclosureOf(
         try {
           return factory.definition.workerForRole(role)?.name ?? role;
         } catch {
-          // The definition has no one Worker for the role (any more): the step's own record names it.
           return role;
         }
       },
@@ -569,7 +501,6 @@ export function disclosureOf(
   };
 }
 
-/** The runs of every factory, each shown as its own factory's definition says. */
 export function runViews(
   settings: RunViewSettings,
   db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">,

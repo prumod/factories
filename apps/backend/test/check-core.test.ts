@@ -1,7 +1,3 @@
-/**
- * scripts/check-core.sh on a scratch copy: it fails on an organization literal in apps/ or packages/ and on reads of
- * variables outside the allowed list. test/core-split.test.ts covers the other violation kinds.
- */
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,7 +6,6 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { REPO, tmpPath } from "./helpers.js";
 
 const COPY = [".prumod-factory", "apps", "packages", "scripts", "docker", "deploy", "Dockerfile"];
-// Build output, installed dependencies and run data are not code.
 const SKIP = [
   join(REPO, "deploy", "data"),
   ...["backend", "browser"].flatMap((app) => [
@@ -23,7 +18,6 @@ const SKIP = [
 
 let dir: string;
 
-/** A copy of the repo's core and definition in its own git repository, so a planted file never touches the real checkout. */
 beforeEach(() => {
   dir = tmpPath();
   for (const name of COPY)
@@ -45,7 +39,6 @@ function check(definitionsDir = ""): { status: number | null; stdout: string; st
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-/** Write `text` to `file`, a path below apps/backend/src unless it names its own place in the repo. */
 function plant(file: string, text: string): void {
   const path = file.includes("/") ? join(dir, file) : join(dir, "apps", "backend", "src", file);
   mkdirSync(dirname(path), { recursive: true });

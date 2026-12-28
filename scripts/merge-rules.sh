@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Print by default. --apply requires an authorized repository administrator.
 cd "$(dirname "$0")/.."
 mode=${1:-}
 directory=${2:-}

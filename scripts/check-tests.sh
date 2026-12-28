@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Fail if any test file focuses tests with .only( or leaves an unapproved .skip(.
-# To keep a deliberate .skip(, add `// allow-skip: <reason>` on the same line.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

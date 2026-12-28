@@ -1,9 +1,3 @@
-/**
- * The run's swimlane timeline, hand-made: a time axis, then one group row per phase the run entered,
- * with one bar per stay placed as a percentage of the run's length. A phase still going ends at now.
- * Every row is a Lane (label column + time lane) and every stay a Bar, so later lanes (Workers, the
- * workspace) can sit under a phase's group row with the same frame and bars.
- */
 import type {
   WorkerLane,
   WorkerTry,
@@ -40,12 +34,9 @@ import { RUN_STATE_CLASSES } from "@/components/run-state";
 import { duration, startTime, subagentName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** Width of the label column. */
 const LABEL_COLUMN = "w-44 shrink-0";
-/** A label inside its bar needs this much room around it: padding (px-1 each side) and the borders. */
 const LABEL_ROOM_PX = 10;
 
-/** "0", "45s", "2m", "1h 30m": an offset on the axis. */
 function tickLabel(ms: number): string {
   if (ms === 0) return "0";
   const s = Math.round(ms / 1000);
@@ -64,23 +55,19 @@ function tickLabel(ms: number): string {
 
 interface Axis {
   start: number;
-  /** Percent of the axis's width at time `t` (ms since the epoch). */
   x: (t: number) => number;
-  /** Offsets from the start (ms) that get a tick. */
   ticks: Array<number>;
 }
 
 function timeAxis(startedAt: string, end: number): Axis {
   const start = Date.parse(startedAt);
   const length = Math.max(end - start, 1000);
-  // Offsets as UTC dates from the epoch: d3 then picks ticks at round minutes, hours and days.
   const scale = scaleUtc()
     .domain([new Date(0), new Date(length)])
     .range([0, 100]);
   return { start, x: (t) => scale(new Date(t - start)), ticks: scale.ticks(6).map((d) => d.getTime()) };
 }
 
-/** What every lane and bar of one timeline shares: the axis and the current time. */
 const TimelineContext = createContext<{ axis: Axis; now: number } | null>(null);
 function useTimeline() {
   const t = useContext(TimelineContext);
@@ -100,7 +87,6 @@ function GridLines() {
   ));
 }
 
-/** One row of the timeline: its label on the left, its time lane (with the axis's grid) on the right. */
 function Lane({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex border-t">
@@ -150,7 +136,6 @@ function useSpan(from: string, to: string | null) {
   return { start, end, left, width: axis.x(end) - left };
 }
 
-// The calls of one bar as ticks, each where its line stands between the bar's first line and its last.
 function Ticks({
   name,
   from,
@@ -187,10 +172,6 @@ function Ticks({
   );
 }
 
-/**
- * A stretch of time on a lane, from `from` to `to` (ISO 8601; null: still going, so up to now),
- * labelled with its duration: inside the bar when the label fits, right beside it when not.
- */
 function Bar({
   name,
   from,
@@ -282,8 +263,6 @@ interface SubagentSpan {
   lastLine: number;
 }
 
-// A subagent's bar starts where its call stands in the try's lines and lasts as long as Claude Code
-// recorded, else up to its answer's line.
 function subagentSpans(t: WorkerTry, now: number): Array<SubagentSpan> {
   const calls = t.toolCalls;
   if (!calls) return [];
@@ -389,7 +368,6 @@ function WorkerLaneRow({ lane, look, selected, onSelect }: { lane: WorkerLane; l
   );
 }
 
-/** Rewind and Rerun to a reached step row, with an opt-in Revert branch toggle (off by default). */
 function StepButtons({ phase, step, hasBranch }: { phase: TimelinePhase; step: StepControls; hasBranch: boolean }) {
   const look = phaseLook(phase);
   const [revert, setRevert] = useState(false);
@@ -520,7 +498,6 @@ function Marker({
   children: ReactNode;
 } & HTMLAttributes<HTMLElement>) {
   const { axis } = useTimeline();
-  // A tooltip trigger rendering a Marker hands its handlers and ref down through `trigger`.
   const props = {
     ...trigger,
     "aria-label": label,
@@ -542,7 +519,6 @@ function Marker({
   );
 }
 
-/** The terminal state as the timeline's last row: a marker at the moment the run ended, its reason beside it. */
 function EndRow({ end, stateClass }: { end: RunEnd; stateClass: RunStateClass }) {
   const { axis } = useTimeline();
   const { label, icon: Icon, tone } = RUN_STATE_CLASSES[stateClass];
@@ -608,7 +584,6 @@ function WorkspaceRow({ events }: { events: Array<WorkspaceEvent> }) {
   );
 }
 
-/** The ticks over the lanes, in the lanes' frame. */
 function AxisRow() {
   const { axis } = useTimeline();
   return (

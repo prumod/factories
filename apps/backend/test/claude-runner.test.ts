@@ -1,7 +1,3 @@
-/**
- * The Claude Code runner (src/claude.ts). The first cases port tests/test_claude_runner.py 1:1;
- * the rest cover shell quoting and the sandbox environment.
- */
 import { spawnSync } from "node:child_process";
 import { describe, expect, test } from "vitest";
 

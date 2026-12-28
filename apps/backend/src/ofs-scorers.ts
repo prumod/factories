@@ -1,7 +1,3 @@
-/**
- * The scorer rules of SPEC.md section 5.7 that the schema cannot express: a rubric that is not empty (M31), the Workers
- * and Stages a scorer names exist (M32), its `name` is unique (M33) and its labels can pass and fail (M34).
- */
 import { relative } from "node:path";
 
 import type { Dict } from "./config.js";
@@ -12,7 +8,6 @@ export interface ScorerFile {
   body: string;
 }
 
-/** The rules that read one scorer's own file. */
 export function checkScorer(
   { path, front, body }: ScorerFile,
   workers: ReadonlyMap<string, unknown>,
@@ -34,7 +29,6 @@ export function checkScorer(
     throw new Error(`${path}: labels need one scoring below passingScore ${front.passingScore}`);
 }
 
-/** M33: no two scorers share a `name`. `scorers` is in folder order, so the later file is the one reported. */
 export function checkScorerNames(root: string, scorers: ReadonlyArray<ScorerFile>): void {
   const owners = new Map<string, string>();
   for (const { path, front } of scorers) {

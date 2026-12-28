@@ -1,4 +1,3 @@
-/** The core loads any organization's definition from its directory, and only from it. */
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -14,12 +13,10 @@ import { runWith } from "./fixtures.js";
 import { AUTOMATION, DEF, SHIPPED_DEF, copyDefinition, read, tmpPath, validate, write } from "./helpers.js";
 import { ENGINE_DEF, copyEngineDefinition } from "./engine-definition.js";
 
-/** The workerRole of the Worker that runs a state. */
 function workerRole(cfg: config.Config, state: string): string {
   return assignmentFor(cfg, state).workerRole;
 }
 
-/** A copy of this repo's definition rewritten for another organization. */
 function otherOrg(tmp: string): string {
   const d = copyDefinition(tmp);
   const cfg = config.load(DEF);
@@ -139,7 +136,6 @@ describe("definition", () => {
     expect(runBranch(4, "x".repeat(200), "run-20261128-abc123").length).toBeLessThanOrEqual(
       "factory/issue-4-".length + 40 + "-20261128-abc123".length,
     );
-    // Two runs for one issue never share a branch.
     expect(runBranch(5, "Same", "run-20261128-aaaaaa")).not.toBe(runBranch(5, "Same", "run-20261128-bbbbbb"));
   });
 
@@ -150,7 +146,6 @@ describe("definition", () => {
     let text = read(join(d, AUTOMATION));
     text = text.replace('labels: ["factory:Prumod"]', 'labels: ["factory:bug"]');
     const parts = text.split("---\n");
-    // Python: text.split("---\n", 2)[1], the front matter between the first two separators.
     write(join(bug, "automation.md"), "---\n" + parts[1] + "---\nReproduce the bug first.\n");
     const cfg = config.load(d);
     expect(cfg.issueTriggers().map((t) => t.name)).toEqual(["bug-assigned", "issue-assigned"]);

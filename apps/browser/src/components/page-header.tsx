@@ -3,12 +3,10 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Fragment } from "react";
 
-/** A screen above this one in the header. */
 type Parent =
   | { label: string; to: "/runs" }
   | { label: string; to: "/factories/$factory/workers" | "/factories/$factory/threads"; params: { factory: string } };
 
-/** The bar on top of every screen, like the reference dashboard's breadcrumb header: the factory a screen belongs to, the parent screen, then this one. */
 export function PageHeader({
   title,
   factory,

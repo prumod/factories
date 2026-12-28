@@ -19,7 +19,6 @@ export async function factoryRunSnapshot({ cfg: definition, db, redactor }: Step
   const redact = (text: string) => redactor.text(text);
   const recent = await db.listRuns(definition.name, MAX_SNAPSHOT_RUNS + 1);
   const runs = recent.slice(0, MAX_SNAPSHOT_RUNS);
-  // Only IDs from the factory-scoped query reach the milestone queries. The sandbox receives no store credentials.
   const history = await db.runHistory(runs.map((run) => run.id));
   return {
     truncated: recent.length > MAX_SNAPSHOT_RUNS,

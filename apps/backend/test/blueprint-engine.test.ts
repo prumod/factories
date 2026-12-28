@@ -1,12 +1,3 @@
-/**
- * The blueprint interpreter, as an operator sees it: the real engine, the real step handlers, real Postgres and a real
- * git remote on disk. Only the outside services are fakes: GitHub, OpenSandbox and Claude Code.
- *
- * What these tests prove (issue #151): a run walks an Open Factory Spec Blueprint through flat and nested Stages on the routes its
- * Workers choose; each Stage gets its own fresh sandbox; the core puts the run context around the Stage's Markdown; no
- * route a Worker chooses gets past the hard guardrails; and unaided Stake attachments are graded by the core.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -48,8 +39,6 @@ const { dbTest, freshDb } = usePostgres("blueprint-engine.test.ts");
 const ISSUE = 7;
 const TITLE = "Add subtraction";
 
-// ---- the Workers' answers, as Claude Code would leave them in the sandbox ----
-
 const TRIAGE = {
   skill: "triage",
   decision: "accept",
@@ -80,7 +69,6 @@ function implementOk(call: AgentCall): Dict {
   };
 }
 
-/** An implement Worker that changes the file on every round, so each round commits something new. */
 function implementEachRound(o: Outside): void {
   let round = 0;
   o.results.implement = (call) => {
@@ -123,7 +111,6 @@ function chooseTransition(call: AgentCall, route?: string, reason = "Follow the 
   return { skill: "transition", route: route ?? transitionContext(call).routes[0].to, reason };
 }
 
-/** What each implement call finds in `.factory/feedback.json`, in call order: null when the file is absent. */
 function recordImplementFeedback(world: Outside): Array<Dict | null> {
   const seen: Array<Dict | null> = [];
   const implement = world.results.implement!;
@@ -134,8 +121,6 @@ function recordImplementFeedback(world: Outside): Array<Dict | null> {
   };
   return seen;
 }
-
-// ---- the outside world ----
 
 class FakeClock implements Clock {
   t = 1_000_000;
@@ -155,7 +140,6 @@ interface Outside {
   base: string;
   dataDir: string;
   agentCalls: Array<AgentCall>;
-  /** The canned result per step kind; a test replaces one to change what its Worker answers. */
   results: Record<string, (call: AgentCall) => Dict>;
   intake: GitHubIntake;
   clock: FakeClock;
@@ -214,7 +198,6 @@ function outside(dir: string): Outside {
   };
 }
 
-/** The grader's answer: Good for every unaided attachment it is given. */
 function grade(call: AgentCall): Dict {
   const context = JSON.parse(readFileSync(join(call.root, "workspace/.factory/grade-context.json"), "utf8"));
   return {
@@ -285,7 +268,6 @@ async function sweepDuringTurn(eng: Engine<StepCtx>, db: PgDb, world: Outside, r
 
 const ENDED = new Set(["DONE", "ESCALATED", "REJECTED", "CANCELLED"]);
 
-/** Tick until the run ends: finished with its PR (DONE), escalated, rejected or cancelled. */
 async function runToEnd(eng: Engine<StepCtx>, db: PgDb, o: Outside, max = 40): Promise<Run> {
   const ref = `${o.gh.repo}#${ISSUE}`;
   for (let i = 0; i < max; i++) {
@@ -303,7 +285,6 @@ async function history(db: PgDb, run: Run): Promise<Array<string>> {
   return (await db.states(run.id)).map((s) => s.state);
 }
 
-/** Start a world on `dir`, run it to its end and hand back everything a test looks at. */
 async function play(dir: string, setup: (o: Outside) => void = () => undefined) {
   const o = outside(dir);
   setup(o);
@@ -313,7 +294,6 @@ async function play(dir: string, setup: (o: Outside) => void = () => undefined) 
   return { o, db, eng, run };
 }
 
-/** The lines the continuation prompt (wait-reply-prompt) shows between `heading` and the next paragraph, fences dropped. */
 function blockAfter(command: string, heading: string): string {
   const start = command.indexOf(heading);
   if (start < 0) return "";
@@ -329,8 +309,6 @@ const replyBlockOf = (command: string): string => blockAfter(command, "Their rep
 const requestBlockOf = (command: string): string => blockAfter(command, "You asked:");
 
 const lastReason = async (db: PgDb, run: Run): Promise<string> => (await db.states(run.id)).at(-1)!.reason ?? "";
-
-// ---- routing through flat and nested Stages ----
 
 function verifyTransitions(stage: Dict): void {
   stage.to = [
@@ -590,7 +568,6 @@ const failingVerify = (to: string) => [
   { stage: "end", when: "The verdict passed" },
 ];
 
-/** Tick until a fix attempt has re-entered `state`: the run is in it with `fix_attempts` at 1. */
 async function untilFixEntered(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: string): Promise<Run> {
   const ref = `${o.gh.repo}#${ISSUE}`;
   for (let i = 0; i < 40; i++) {
@@ -603,7 +580,6 @@ async function untilFixEntered(eng: Engine<StepCtx>, db: PgDb, o: Outside, state
   throw new Error(`no fix attempt entered ${state}`);
 }
 
-/** `work` plans, then implements; `verify` always fails and sends the change back to `work`. One fix attempt is allowed. */
 function planThenImplement(definition: Record<string, any>): void {
   definition.max_fix_attempts = 1;
   const { work, verify } = definition.blueprint.stages;
@@ -740,7 +716,6 @@ dbTest(
   },
 );
 
-/** Tick until `done` holds for the run. A run that ends first fails the test. */
 async function untilRun(
   eng: Engine<StepCtx>,
   db: PgDb,
@@ -758,10 +733,6 @@ async function untilRun(
   throw new Error("the condition did not hold");
 }
 
-/**
- * `work` holds a Scope `prep` (drafts, then goes back to `prep` or on to `implement`) and an implement Stage; `verify` sends
- * the change back to `work`. The first `prep` exit goes to implement, the `prepRoutes` that follow are chosen per exit.
- */
 function scopeWithSiblingPrep(limit: number) {
   const directory = nestedOfs((definition) => {
     definition.max_fix_attempts = limit;
@@ -793,7 +764,6 @@ function scopeWithSiblingPrep(limit: number) {
   return directory;
 }
 
-/** Make the `prep` Scope choose `prep` on its `again`th exit and `implement` on every other. */
 function prepRepeatsOnExit(world: Outside, again: number): void {
   let exits = 0;
   world.results.transition = (call) =>
@@ -1043,7 +1013,6 @@ dbTest(
   },
 );
 
-/** `work` holds `plan`, then a nested Scope `inner` whose unconditional start enters `implement`. */
 function scopeWithNestedImplementStart() {
   const directory = nestedOfs((definition) => {
     definition.max_fix_attempts = 1;
@@ -1524,7 +1493,7 @@ describe("declared Gates in a 0.1 Stage", () => {
       expect((await history(db, run)).filter((state) => state === "AWAIT_GATE")).toHaveLength(1);
       expect(resumed.command).toContain("--continue");
       expect(replyBlockOf(resumed.command)).toBe("approved");
-      expect(feedback.at(-1)).toBeNull(); // the reply reaches the Worker through the prompt, not feedback.json
+      expect(feedback.at(-1)).toBeNull();
       expect(world.sb.snapshotsDeleted.filter((snapshot) => snapshot === wait.wait_snapshot_id)).toHaveLength(1);
     },
   );
@@ -1690,7 +1659,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest.each([false, true])("a conditional Gate opens only when its condition holds (%s)", async (holds) => {
-    // state verification
     const { o, db, eng } = await gatedWorld("Release risk is high", holds);
     const run = await untilState(eng, db, o, holds ? "AWAIT_GATE" : "implement");
     const steps = await db.stepsForRun(run.id);
@@ -1773,7 +1741,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest("a reply restores the Stage and drives the Foreman's Transition", async () => {
-    // state verification
     const { o, db, eng } = await gatedWorld();
     const waiting = await untilState(eng, db, o, "AWAIT_GATE");
     await eng.replyRun(waiting.id, waiting.state_seq, "approve and rotate sk-ant-abcdefghijklmnop");
@@ -1825,7 +1792,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest("successive completion Gates preserve both replies for the Foreman", async () => {
-    // communication verification
     const { o, db, eng } = await gatedWorld(undefined, false, true);
     const first = await untilState(eng, db, o, "AWAIT_GATE");
     await eng.replyRun(first.id, first.state_seq, "approve");
@@ -1841,7 +1807,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest("a stale reply is refused while a Gate waits", async () => {
-    // result verification
     const { o, db, eng } = await gatedWorld();
     const waiting = await untilState(eng, db, o, "AWAIT_GATE");
     await expect(eng.replyRun(waiting.id, waiting.state_seq - 1, "approve")).rejects.toMatchObject({
@@ -1859,7 +1824,6 @@ describe("declared Gates in a 0.1 Stage", () => {
     const bothLoaded = new Promise<void>((resolve) => {
       releaseReads = resolve;
     });
-    // Both actions must read the same persisted state before either can attempt the fenced move.
     const fencedReads = vi.spyOn(db, "getRun").mockImplementation(async (runId) => {
       const current = await getRun(runId);
       if (current?.state_seq === waiting.state_seq) {
@@ -1926,7 +1890,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest("a send-back after a reply counts toward the Stage's Rework limit", async () => {
-    // state verification
     const { o, db, eng } = await gatedWorld();
     const first = await untilState(eng, db, o, "AWAIT_GATE");
     await eng.replyRun(first.id, first.state_seq, "revise the criteria");
@@ -1940,7 +1903,6 @@ describe("declared Gates in a 0.1 Stage", () => {
   });
 
   dbTest("a timed-out Gate escalates and releases its snapshot", async () => {
-    // state verification
     const { o, db, eng } = await gatedWorld();
     const waiting = await untilState(eng, db, o, "AWAIT_GATE");
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -2004,7 +1966,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     return dir;
   }
 
-  /** The Foreman reads the triage outputs and the Gate replies, as the Stage's `to` conditions ask it to. */
   function foremanReads(o: Outside, reason = "The Foreman read the outputs"): void {
     o.results.transition = (call) => {
       const context = transitionContext(call);
@@ -2020,7 +1981,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     };
   }
 
-  /** A triage Worker that opens the `questions` Gate on its first turn and accepts once it has the reply. */
   function triageAsks(o: Outside): void {
     o.results.triage = (call) =>
       call.command.includes("Their reply:")
@@ -2041,7 +2001,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   ])(
     "a Gate on the triage Stage pauses the run and the reply %j sends it where the driver picks",
     async (reply, moves) => {
-      // state verification
       const o = outside(ruleDefinition({ gates: { questions: ambiguity } }));
       triageAsks(o);
       foremanReads(o);
@@ -2060,7 +2019,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   );
 
   dbTest("a triage that needs information asks through a Gate and asks through the Run Thread", async () => {
-    // state verification
     const o = outside(ruleDefinition({ gates: { questions: ambiguity } }));
     triageAsks(o);
     foremanReads(o);
@@ -2073,7 +2031,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   });
 
   dbTest("a triage result that says needs_info is data for the Foreman, not a wait", async () => {
-    // state verification
     const o = outside(ruleDefinition());
     o.results.triage = () => ({
       skill: "triage",
@@ -2091,7 +2048,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   });
 
   dbTest("a needs_info result stops nothing when the triage Stage routes unconditionally to plan", async () => {
-    // state verification: documents that the definition, not the core, decides what a needs_info result does
     const o = outside(ruleDefinition({ to: "plan" }));
     o.results.triage = () => ({ skill: "triage", decision: "needs_info", summary: "unclear", questions: ["Which?"] });
     const routed: Array<string> = [];
@@ -2107,7 +2063,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   });
 
   dbTest("a triage that rejects the issue ends in REJECTED through a Transition to rejected", async () => {
-    // state verification
     const world = outside(ruleDefinition());
     world.results.triage = () => ({ skill: "triage", decision: "reject", summary: "no", reason: "Out of scope" });
     foremanReads(world, "The issue asks for a new product");
@@ -2119,7 +2074,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
   });
 
   dbTest.each([false, true])("a Gate on the plan Stage opens only when its condition holds (%s)", async (high) => {
-    // state verification
     const o = outside(ruleDefinition({}, { gates: { approval: highRisk } }));
     o.results.plan = (call) =>
       high && !call.command.includes("Their reply:")
@@ -2151,7 +2105,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     const accepted = (visit: number): Dict => ({ ...TRIAGE, deliverable: `A subtract function, visit ${visit}` });
 
     dbTest("posts the deliverable once when the Stage completes", async () => {
-      // state verification
       const o = outside(ruleDefinition({ comment: "deliverable" }));
       foremanReads(o);
       const { db } = await freshDb();
@@ -2165,7 +2118,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     });
 
     dbTest("posts once per visit when the Stage is entered again", async () => {
-      // state verification
       const o = outside(ruleDefinition({ comment: "deliverable" }));
       let visit = 0;
       o.results.triage = () => accepted(++visit);
@@ -2186,7 +2138,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     });
 
     dbTest("a Gate holds the post until its reply completes the Stage", async () => {
-      // state verification
       const o = outside(ruleDefinition({ comment: "deliverable", gates: { questions: ambiguity } }));
       triageAsks(o);
       foremanReads(o);
@@ -2203,7 +2154,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     });
 
     dbTest("posts a named output of the Stage's result through the core's output template, redacted", async () => {
-      // state verification
       const o = outside(ruleDefinition({ comment: "assessment", outputs: "An assessment of the issue" }));
       o.results.triage = () => ({ ...TRIAGE, outputs: { assessment: "Rotate sk-ant-abcdefghijklmnop first" } });
       foremanReads(o);
@@ -2217,7 +2167,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     });
 
     dbTest("an implement Stage's named output reaches the Foreman and the issue as the same value", async () => {
-      // state verification
       const dir = flatOfs((definition: Dict) => {
         definition.blueprint.stages.implement = {
           ...definition.blueprint.stages.implement,
@@ -2252,7 +2201,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       const delivery = (milestones: Array<Dict>) => milestones.filter(({ kind }) => kind === "comment_undelivered");
 
       dbTest("a report longer than GitHub's body limit is posted cut, with a note saying so", async () => {
-        // state verification
         const o = outside(reporting());
         o.results.triage = () => report("x".repeat(70_000));
         foremanReads(o);
@@ -2266,7 +2214,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       });
 
       dbTest("a refusal that retrying cannot cure is recorded as a milestone and routing goes on", async () => {
-        // state verification
         const o = outside(reporting());
         o.results.triage = () => report("A report GitHub refuses");
         o.gh.commentFailure = (body) =>
@@ -2292,7 +2239,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       });
 
       dbTest("a failure that may pass is tried again, and posts once when it does", async () => {
-        // state verification
         const o = outside(reporting());
         o.results.triage = () => report("A report that waits");
         let refusals = 0;
@@ -2321,7 +2267,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       dbTest(
         "the Foreman's input, the saved plan and the route are the same whether the comments were delivered or refused",
         async () => {
-          // state verification
           const play = async (refused: boolean) => {
             const o = outside(
               ruleDefinition(
@@ -2344,7 +2289,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
             const steps = await db.stepsForRun(run.id);
             return {
               fed,
-              // The child session's id holds the run's own id.
               plan: JSON.parse(JSON.stringify(run.plan).replaceAll(run.id, "RUN")),
               route: await history(db, run),
               polluted: steps.filter(({ outcome }) => outcome && "comment_undelivered" in outcome),
@@ -2364,14 +2308,12 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       );
 
       dbTest("a replay that delivers the comment clears the refusal that was recorded before it", async () => {
-        // state verification
         const o = outside(reporting());
         o.results.triage = () => report("A report GitHub takes the second time");
         let refusals = 0;
         o.gh.commentFailure = () => (++refusals === 1 ? refusal() : undefined);
         foremanReads(o);
         const { db } = await freshDb();
-        // The process stops after the refusal is recorded and before the routing turn is created.
         const create = db.createStep.bind(db);
         let stopped = false;
         vi.spyOn(db, "createStep").mockImplementation(async (...args) => {
@@ -2390,7 +2332,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
       });
 
       dbTest("a delivery record written after the Stage's visit ended changes nothing", async () => {
-        // state verification
         const o = outside(reporting());
         o.results.triage = () => report("A report GitHub refuses");
         o.gh.commentFailure = (body) => (body.includes("A report GitHub refuses") ? refusal() : undefined);
@@ -2409,7 +2350,6 @@ describe("the triage and plan rules live in a 0.1 Blueprint", () => {
     });
 
     dbTest("posts nothing when the result holds no such output", async () => {
-      // state verification
       const o = outside(ruleDefinition({ comment: "deliverable" }));
       o.results.triage = () => ({ skill: "triage", decision: "reject", summary: "no", reason: "Out of scope" });
       foremanReads(o);
@@ -2771,7 +2711,6 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
               gate: "approval",
               gate_verdicts: [{ name: "approval", opened: true, reason: "The plan changes the schema" }],
             };
-      // The choice follows the Gate reply the Foreman is shown: it cannot pick `implement` without having read it.
       world.results.transition = (call) => {
         const context = transitionContext(call);
         return chooseTransition(
@@ -2784,7 +2723,6 @@ describe("a run walks a flat Open Factory Spec Blueprint", () => {
       const { db } = await freshDb();
       const engine = factory(db, world);
       const waiting = await untilState(engine, db, world, "AWAIT_GATE");
-      // Every read of the run's Steps comes back newest first, so nothing may rely on the listing's order.
       const original = db.stepsForRun.bind(db);
       const listing = vi.spyOn(db, "stepsForRun").mockImplementation(async (id) => (await original(id)).toReversed());
       const steps = await db.stepsForRun(waiting.id);
@@ -3252,7 +3190,6 @@ Use the automation's entry.
       ? JSON.parse(readFileSync(turn.transcripts[0], "utf8").split("\n")[0]!).session_id
       : null;
 
-    // state verification
     expect(received).toMatchObject({ text: "Is the issue within scope?", author: "alice" });
     expect(session).toBe("session-sb-1");
     expect(detail?.conversation?.messages).toContainEqual(
@@ -3319,7 +3256,6 @@ Use the automation's entry.
     await cycle(eng);
     const ended = await threads.read(run.factory, thread.id);
 
-    // state verification
     expect(working?.conversation?.followUps[0]?.reply).toBeNull();
     expect(handedBack?.conversation?.followUps[0]?.reply).toBe("The issue has already been handled.");
     expect(received).toMatchObject({ outputs: { finding: "Already handled" } });
@@ -3434,7 +3370,6 @@ Use the automation's entry.
       sh(repo, "git init -q && echo original > tracked && git add tracked && git commit -qm original", AUTHOR);
     });
     world.results.followup = (call) => {
-      // A restored sandbox gives files new inodes; a Harness then reads the repo's status, which rewrites .git/index.
       const repo = join(call.root, "workspace/repo");
       sh(repo, "sleep 1.1 && cp tracked copy && mv copy tracked && git status --porcelain");
       return { skill: "followup", reply: "Nothing to change." };
@@ -4042,7 +3977,6 @@ Use the automation's entry.
     const { o, db, run } = await play(dir, (world) => {
       world.results.verify = (call) => verdict(call);
     });
-    // state verification
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"]);
     expect(run.pr).toMatchObject({ done: true });
     expect(o.gh.pulls).toHaveLength(1);
@@ -4112,7 +4046,6 @@ Use the automation's entry.
           );
       });
       const review = (await db.stepsForRun(run.id)).find((step) => step.state === "review");
-      // state verification
       expect(review).toMatchObject({ status: "succeeded", outcome: { summary } });
       expect(run.state).toBe(state);
       expect(run.verdict_history).toEqual([
@@ -4180,7 +4113,6 @@ Use the automation's entry.
           world.results.implement = (call) => ({ ...implementOk(call), route: target });
           world.results.verify = (call) => verdict(call, { route: "end" });
         });
-        // state verification
         expect(await history(db, run)).toEqual(
           sibling
             ? ["RECEIVED", "implement", target, "OPEN_PR", "DONE"]
@@ -4248,15 +4180,11 @@ describe("each Stage runs in its own fresh sandbox", () => {
       "triage",
       "verify",
     ]);
-    // The foreman's sandbox does not get the implementer's own Skill.
     expect(skills(o.sb.extracted[0]!)).toEqual(["grade", "implement", "plan", "triage", "verify"]);
   });
 });
 
-// ---- the context the core puts around a Stage's instructions ----
-
 describe("the core wraps each Stage's Markdown in the run's context", () => {
-  /** The prompt a Worker received: the command carries it, shell-quoted. */
   const promptOf = (call: AgentCall): string => call.command;
 
   dbTest(
@@ -4322,14 +4250,11 @@ describe("the core wraps each Stage's Markdown in the run's context", () => {
     expect(promptOf(o.agentCalls.find((c) => c.skill === "implement")!)).toContain(
       "Never use the any type in new code.",
     );
-    // The reviewer does not see the rules the coder was held to.
     expect(promptOf(o.agentCalls.find((c) => c.skill === "verify")!)).not.toContain(
       "Never use the any type in new code.",
     );
   });
 });
-
-// ---- hard guardrails ----
 
 describe("no route a Worker chooses gets past the hard guardrails", () => {
   dbTest("a change to a protected path is refused before it is pushed, and goes back as feedback", async () => {
@@ -4364,13 +4289,11 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
       const eng = factory(db, o);
       const ref = `${o.gh.repo}#${ISSUE}`;
       let run = (await db.runForIssue(ref))!;
-      // Tick until the implement stage has pushed its change and the run waits for verification.
       for (let i = 0; i < 40 && !(run?.state === "verify" && run.head_sha); i++) {
         await cycle(eng);
         run = (await db.runForIssue(ref))!;
       }
       expect(run.state).toBe("verify");
-      // An external commit lands on the run branch after the push: only verification can still catch it.
       const clone = tmp("factory-external-");
       sh(
         clone,
@@ -4504,13 +4427,10 @@ describe("no route a Worker chooses gets past the hard guardrails", () => {
   });
 });
 
-// ---- grading ----
-
 describe("Grading of unaided Stake attachments is a core phase after verification", () => {
   const stake = "---\ncheck: No new any.\nsuspended: false\n---\nNever use the any type in new code.\n";
   const withStake = () => variant((_f, d) => writeOfsFile(d, "stakes/no-any.md", stake));
 
-  /** The run takes the stake as an unaided attachment, as the schedule decides for a stake that is due for recall. */
   async function attachUnaided(db: PgDb, o: Outside): Promise<void> {
     const ref = `${o.gh.repo}#${ISSUE}`;
     const run = (await db.runForIssue(ref))!;
@@ -4540,7 +4460,6 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
     await attachUnaided(db, o);
     const run = await runToEnd(eng, db, o);
     const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
-    // state verification
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
     expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
     expect(gradeCall?.command).toContain("--model stake-judge");
@@ -4561,7 +4480,6 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
     await attachUnaided(db, o);
     const run = await runToEnd(eng, db, o);
     const gradeCall = o.agentCalls.find((call) => call.skill === "grade");
-    // state verification
     expect(await history(db, run)).toEqual(["RECEIVED", "implement", "verify", "GRADE", "OPEN_PR", "DONE"]);
     expect(await db.attachmentsForRun(run.id)).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
     expect(gradeCall?.command).not.toContain("--model");
@@ -4574,7 +4492,7 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       const o = outside(withStake());
       const { db } = await freshDb();
       const eng = factory(db, o);
-      await cycle(eng); // intake creates the run
+      await cycle(eng);
       await attachUnaided(db, o);
       const run = await runToEnd(eng, db, o);
       expect(await history(db, run)).toEqual([
@@ -4590,11 +4508,9 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       expect(o.cfg.blueprint!.stages.has("GRADE")).toBe(false);
       const attachments = await db.attachmentsForRun(run.id);
       expect(attachments).toMatchObject([{ stake: "no-any", kind: "unaided", grade: "good" }]);
-      // The unaided rule is not in the coder's prompt: the coder is being recalled on it.
       expect(o.agentCalls.find((c) => c.skill === "implement")!.command).not.toContain(
         "Never use the any type in new code.",
       );
-      // Grading uses the configured Stake judge model.
       const gradeStep = (await db.stepsForRun(run.id)).find((s) => s.state === "GRADE")!;
       expect(gradeStep.model).toBe("claude-opus-5-5");
       expect(o.gh.pulls).toHaveLength(1);
@@ -4626,7 +4542,6 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       const eng = factory(db, o);
       await cycle(eng);
       await attachUnaided(db, o);
-      // The stake is in review, due for recall, with no lapse yet.
       const seeded = (await db.runForIssue(`${o.gh.repo}#${ISSUE}`))!;
       await db.q(
         "INSERT INTO stake_schedules (factory, stake, phase, gap_days, ease_percent, due_at) VALUES ($1, 'no-any', 'review', 5, 250, now())",
@@ -4639,7 +4554,6 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
       if (resume === "Continue") await eng.continueRun(paused.id, paused.state_seq);
       else await eng.rerunRun(paused.id, "OPEN_PR", paused.state_seq);
       const run = await runToEnd(eng, db, o);
-      // state verification
       expect(await history(db, run)).toEqual([
         "RECEIVED",
         "triage",
@@ -4686,16 +4600,12 @@ describe("Grading of unaided Stake attachments is a core phase after verificatio
   );
 });
 
-/** The content of a file on the run's pushed branch. */
 async function read2(o: Outside, run: Run, path: string): Promise<string> {
   const { spawnSync } = await import("node:child_process");
   const r = spawnSync("git", ["-C", o.remote, "show", `${run.head_sha}:${path}`], { encoding: "utf8" });
   return r.stdout;
 }
 
-// ---- an approved plan enters its Stage as any other route does ----
-
-/** Tick until the run waits in `state`. A run that ends first fails the test. */
 async function untilState(eng: Engine<StepCtx>, db: PgDb, o: Outside, state: string, max = 40): Promise<Run> {
   const ref = `${o.gh.repo}#${ISSUE}`;
   for (let i = 0; i < max; i++) {

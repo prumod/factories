@@ -1,9 +1,3 @@
-/**
- * The spec conformance corpus (ticket #340), at the engine: every corpus definition that loads (`corpus/outcomes.ts`)
- * starts a run from its own automation and walks its Blueprint to `end`, and our own fixture with nested Scopes and
- * Gates runs from start to `end`. The real engine, step handlers, Postgres and a git remote on disk; GitHub,
- * OpenSandbox and Claude Code are fakes. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { fileURLToPath } from "node:url";
 import { describe, expect, test, vi } from "vitest";
 
@@ -28,17 +22,13 @@ const { dbTest, freshDb } = usePostgres("ofs-corpus-run.test.ts");
 
 const OUR_FIXTURE = fileURLToPath(new URL("./corpus/our-fixture", import.meta.url));
 
-/** What a run of a definition does. A run that reaches `end` is delivered only when a `verify` Worker's verdict passes. */
 interface Walk {
   tree: () => string;
-  /** The Stage each Transition the Foreman picks goes to, in order. */
   choices: ReadonlyArray<string>;
-  /** The states of the run, from the issue to its last state. */
   history: ReadonlyArray<string>;
   final: "DONE" | "ESCALATED";
 }
 
-/** No verify-role Worker passes on the head commit, so the delivery guardrail stops these runs at their `end`. */
 const NO_VERIFIER = "no verify-role Stage passed on the head commit";
 
 const DELIVERED: ReadonlyArray<string> = ["RECEIVED", "implement", "verify", "OPEN_PR", "DONE"];
@@ -49,7 +39,6 @@ const delivered = (name: string): Walk => ({
   final: "DONE",
 });
 
-/** The Blueprints the spec's documentation shows: triage, then straight to implementation, then the hand-off. */
 const blueprintWalk = (name: string): Walk => ({
   tree: () => docTree(name),
   choices: ["implement"],
@@ -101,7 +90,6 @@ describe("a corpus definition runs from its automation to `end`", () => {
     const run = await runToEnd(engineFor(db, world), db, world);
 
     const history = await historyOf(db, run);
-    // A delivered run opens its pull request; one the delivery guardrail stops says why and opens none.
     const reachedDone = walk.final === "DONE";
     const reason = reachedDone ? "" : await lastReason(db, run);
 
@@ -109,14 +97,12 @@ describe("a corpus definition runs from its automation to `end`", () => {
     expect(run.state).toBe(walk.final);
     expect(world.gh.pulls).toHaveLength(reachedDone ? 1 : 0);
     expect(reason).toContain(reachedDone ? "" : NO_VERIFIER);
-    // Every Transition the script names was asked for, in order, and nothing was left unasked.
     expect(world.choices).toEqual([]);
   });
 });
 
 describe("our fixture with nested Scopes and Gates", () => {
   dbTest("runs from start to `end`, answering a Gate on the root Stage and one inside a Scope", async () => {
-    // The drivers pick: the Scope's driver sends the work back once, then on to docs.
     const world = corpusWorld(OUR_FIXTURE, ["implement", "docs"]);
     const routed: Array<Dict> = [];
     const pick = world.results.transition!;
@@ -158,7 +144,6 @@ describe("our fixture with nested Scopes and Gates", () => {
       "OPEN_PR",
       "DONE",
     ]);
-    // The Scope's driver reads each Gate reply of its Stage when it picks the Transition.
     expect(routed.flatMap(({ stage, gates }) => (stage === "review" ? [gates["design-check"].reply] : []))).toEqual([
       "revise the error message",
       "approve",

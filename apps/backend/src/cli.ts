@@ -1,15 +1,3 @@
-/**
- * Factory command line.
- *
- *   node dist/src/cli.js serve
- *   node dist/src/cli.js run-record --issue OWNER/REPO#N
- *   node dist/src/cli.js sandbox-exec [--factory NAME] -- CMD...
- *
- * `serve` loads every definition in FACTORY_DEFINITIONS_DIR and runs one engine per factory.
- *
- * Exit codes: 0 ok; 2 bad arguments or a refused start; 3 no run for the issue (run-record);
- * for sandbox-exec, the exit code of CMD.
- */
 import { readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { constants as osConstants } from "node:os";
@@ -61,10 +49,8 @@ export type Command =
   | { cmd: "run-record"; issue: string }
   | { cmd: "sandbox-exec"; factory: string | null; command: Array<string> };
 
-/** A bad command line: the message goes to stderr with the usage, exit code 2 (argparse's). */
 export class UsageError extends Error {}
 
-/** argparse's grammar for the three verbs. */
 export function parseArgs(argv: ReadonlyArray<string>): Command {
   const [cmd, ...rest] = argv;
   if (cmd === undefined) throw new UsageError("a command is required");
@@ -108,14 +94,12 @@ export function parseArgs(argv: ReadonlyArray<string>): Command {
   }
 }
 
-/** shlex.quote: the word as one shell word. */
 export function shellQuote(word: string): string {
   if (word === "") return "''";
   if (/^[A-Za-z0-9@%+=:,./-]+$/.test(word)) return word;
   return `'${word.replaceAll("'", `'"'"'`)}'`;
 }
 
-/** shlex.join. */
 export function shellJoin(words: ReadonlyArray<string>): string {
   return words.map(shellQuote).join(" ");
 }
@@ -128,24 +112,17 @@ function readSecret(path: string): string {
   return readFileSync(path, "utf8").trim();
 }
 
-/** The outside world the commands connect to. Tests replace these with fakes. */
 export interface Services {
-  /** Every factory definition (config.loadAll): from the folder in the image, or from `from`, a fetched definitions folder. */
   configs(from?: ReadonlyArray<FetchedDefinitions>): Array<Config>;
   db(): Db & { close(): Promise<void> };
-  /** The factory's GitHub App (github-app.ts). */
   githubApp(): GitHubApp;
   github: (tokens: TokenSource) => GitHubApi;
   sandboxes(): SandboxClient;
   notifier(webhookUrl: string): Notifier;
   board?(): BoardHandle;
-  /** The dashboard's settings from the deployment (dashboard.ts), or the names of the missing ones. */
   dashboard(cfgs: Array<Config>): DashboardSettings | { missing: Array<string> };
-  /** Start the health check (port 8080, internal); resolves when it listens. */
   api(db: Db, ready: Ready): Promise<Pick<Server, "close">>;
-  /** Start the dashboard on its own listener (port 8081, published); resolves when it listens. */
   dashboardServer(settings: DashboardSettings, services: DashboardServices): Promise<Pick<Server, "close">>;
-  /** Override the git remote URL for a repository (tests use a local bare remote). */
   gitRemote?: (repo: string) => string;
 }
 
@@ -180,25 +157,18 @@ export const processIo: Io = {
   err: (t) => void process.stderr.write(t),
 };
 
-/** The config of a fetched folder that holds one factory. */
 function loadOne(svc: Services, from: FetchedDefinitions): Config {
   const cfgs = svc.configs([from]);
   if (cfgs.length !== 1) throw new Error(`a factory folder holds one factory, not ${cfgs.length}`);
   return cfgs[0]!;
 }
 
-/** Why `cfg` cannot join the factories that `running` holds by name. Null when it can. */
 export function clash(running: ReadonlyArray<Config>, cfg: Config): string | null {
   if (running.some((c) => c.name === cfg.name))
     return `the factory name ${cfg.name} is already used by a running factory`;
   return null;
 }
 
-/**
- * The factories to run: the definitions folder in the image, which loads as it always did, its errors
- * included. With the registry on (`noneIsFine`) the folder may hold no factory: the registered
- * repositories bring them. The dashboard's settings are derived here, so a start that cannot build them throws.
- */
 function startingConfigs(
   svc: Services,
   noneIsFine: boolean,
@@ -213,32 +183,16 @@ function startingConfigs(
   return { cfgs, dashboard: svc.dashboard(cfgs) };
 }
 
-/** `serve`'s exit code when a new config is recorded: Docker restarts the container, which loads it. */
 export const RESTART_EXIT_CODE = 75;
 
-/**
- * How long a shutdown waits for a push in progress. The Orchestrator's compose service gives it 60 s to stop
- * (`stop_grace_period`); what is left covers closing the database and Docker's own work.
- */
 export const SHUTDOWN_PUSH_WAIT_MS = 25_000;
 
-/**
- * After `serve` returns: exit now when it was stopped by a signal or by a new definition (exit code 75). Steps still running
- * would keep the process alive; they are not waited for, and the next Orchestrator re-attaches to them (ADR 0005). A second
- * signal ends the process at once, as no handler is left for it.
- */
 export function exitIfStopped(stopped: AbortSignal, code: number): void {
   if (stopped.aborted || code === RESTART_EXIT_CODE) process.exit(code);
 }
 
-/** The signals that stop `serve`: a deploy sends SIGTERM, an operator at a terminal SIGINT. */
 export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
-/**
- * Stop `stop` on the first shutdown signal, of either kind. A second one, of either kind, exits the process at once: the first
- * already asked for a clean stop, and a shutdown that still waits for a push must not hold a second signal up. Returns a
- * function that removes the listeners.
- */
 export function stopOnShutdownSignals(
   stop: AbortController,
   exit: (code: number) => void = (code) => process.exit(code),
@@ -268,10 +222,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   const connections = connectOnDemand(() => svc.db(), app);
   const githubToken = connections.tokens;
   const gh = svc.github(githubToken);
-  // The folder of a factory repo that holds its factory: the deployment names it (compose defaults it).
   const registryFolder = process.env.FACTORY_DEFINITIONS_PATH?.trim().replaceAll(/^\/+|\/+$/g, "") ?? "";
   const registryOn = registryFolder !== "";
-  // The kill switch of re-attach: FACTORY_REATTACH=0 makes an Orchestrator restart interrupt every running step, as before.
   const reattach = process.env.FACTORY_REATTACH?.trim() !== "0";
   if (!reattach) log.info("re-attach is off (FACTORY_REATTACH=0): an Orchestrator restart interrupts running steps");
   try {
@@ -323,12 +275,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         ? new BoardThreadSync({ board: boardHandle, channel: boardThreadsChannel })
         : new NullThreadSync();
 
-    // One engine per factory: each polls its own repo and drives its own runs; they share the
-    // database, GitHub App, sandboxes and notifier. A registered repository's engine reads GitHub with
-    // the token of the connection that holds it (`github`, `tokens`).
-    /** The push broker of each started engine: a shutdown waits until none holds a push lock or awaits a step's end. */
     const pushBrokers: Array<PushBroker> = [];
-    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
     const engineFor = (
       cfg: Config,
       github: GitHubApi = gh,
@@ -376,7 +323,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       };
       return { engine: new Engine<StepCtx>(ctx), pushBroker };
     };
-    /** Start the engine of `cfg`: its push broker joins the ones a shutdown waits for. */
     const startEngine = (cfg: Config, github?: GitHubApi, tokens?: TokenSource): Engine<StepCtx> => {
       const { engine, pushBroker } = engineFor(cfg, github, tokens);
       pushBrokers.push(pushBroker);
@@ -389,7 +335,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       ];
       return `factory ${cfg.name} ${cfg.version} for ${cfg.targetRepo} (automations: ${automations.join(", ")})`;
     };
-    // The factories that run, which grows when the registry starts one. The dashboard and its operator actions read these live.
     const live: Array<Config> = [...cfgs];
     const engines = cfgs.map((cfg) => {
       const engine = startEngine(cfg);
@@ -400,10 +345,8 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     const server = await svc.api(db, ready);
     let dashboardServer: Pick<Server, "close"> | null = null;
     let newConfigReady = false;
-    // The engines stop when the caller stops the factory or when a new config is ready to run.
     const stop = new AbortController();
     const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    /** Everything that runs until `running` aborts: engine loops and the registry poll. */
     const loops = new Set<Promise<unknown>>();
     const track = (p: Promise<unknown>) => {
       loops.add(p);
@@ -412,7 +355,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         () => loops.delete(p),
       );
     };
-    /** One watch per registered repository; a new commit of any of them restarts the factory. */
     const watches: Array<Promise<boolean>> = [];
     const watch = (
       source: DefinitionSource,
@@ -465,7 +407,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               );
               refreshDashboard();
               track(engine.loop(running));
-              // A changed definition of a running factory keeps today's behaviour: validate, record, restart on the new commit.
               watch(source, sha, repoGh, (from) => {
                 const next = loadOne(svc, from);
                 engineFor(next, repoGh, tokens);
@@ -479,7 +420,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         });
         services.registry = createRegistry({ db, app, states: () => poller!.states, afterRegister: poller.sync });
       } else log.warning("repository registry off: FACTORY_DEFINITIONS_PATH is not set");
-      /** Refresh the dashboard's factory list from the running engines. */
       function refreshDashboard(): void {
         if ("missing" in dashboard) return;
         const next = svc.dashboard(live);
@@ -488,8 +428,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       }
       if ("missing" in dashboard) log.warning(`dashboard off: missing ${dashboard.missing.join(", ")}`);
       for (const engine of engines) await engine.recover();
-      // The dashboard listens once recovery has run, so an operator action (Answer, Approve, ...) cannot start a step beside a
-      // re-attached one. An action goes to the engine of the run's factory.
       if (!("missing" in dashboard)) dashboardServer = await svc.dashboardServer(dashboard, services);
       ready.set();
       for (const engine of engines) track(engine.loop(running));
@@ -504,8 +442,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         stop.abort();
       }
       newConfigReady = (await Promise.all(watches)).some(Boolean);
-      // Shut down: no new Owner action reaches the engines, then a push in progress finishes. Running agents are not waited
-      // for; the next Orchestrator re-attaches to them (ADR 0005).
       dashboardServer?.close();
       dashboardServer = null;
       await pushesFinished(pushBrokers, log);
@@ -519,16 +455,11 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   }
 }
 
-/**
- * Wait, for at most SHUTDOWN_PUSH_WAIT_MS in all, until no engine's push broker holds a push lock, or awaits a pushed step's
- * end, at the same moment.
- */
 async function pushesFinished(brokers: ReadonlyArray<PushBroker>, log: ReturnType<typeof getLogger>): Promise<void> {
   if (!(await idleTogether(brokers, SHUTDOWN_PUSH_WAIT_MS)))
     log.warning(`a push still held its lock after ${SHUTDOWN_PUSH_WAIT_MS / 1000} s; exiting`);
 }
 
-/** The factory named `name`; null means the first one. */
 function pick(cfgs: Array<Config>, name: string | null): Config {
   const cfg = name === null ? cfgs[0] : cfgs.find((c) => c.name === name);
   if (!cfg) throw new UsageError(`no factory named ${name} (factories: ${cfgs.map((c) => c.name).join(", ")})`);
@@ -551,7 +482,6 @@ export async function cmdRunRecord(svc: Services, issue: string, io: Io = proces
   }
 }
 
-/** Run CMD in a fresh sandbox with the factory's agent image, user and egress policy (default: the first factory). */
 export async function cmdSandboxExec(
   svc: Services,
   factory: string | null,
@@ -559,7 +489,7 @@ export async function cmdSandboxExec(
   io: Io = processIo,
 ): Promise<number> {
   const cfg = pick(svc.configs(), factory);
-  const spec = cfg.runner(cfg.defaultRunner); // the default Runner's spec; in 0.1 it has the factory's networkPolicy, not a Worker's
+  const spec = cfg.runner(cfg.defaultRunner);
   const [uid, gid] = cfg.sandboxUser;
   const client = svc.sandboxes();
   const sid = await client.create({
@@ -629,10 +559,6 @@ function isMain(): boolean {
   }
 }
 
-/**
- * Run the command line. `serve` stops on a shutdown signal (stopOnShutdownSignals): a deploy's SIGTERM or an operator's SIGINT
- * finishes a push in progress and closes the database. The other commands keep the default Ctrl-C.
- */
 export async function runCommandLine(argv: ReadonlyArray<string>): Promise<void> {
   const serving = argv[0] === "serve";
   const stopped = new AbortController();
@@ -643,7 +569,6 @@ export async function runCommandLine(argv: ReadonlyArray<string>): Promise<void>
     process.exitCode = code;
   } catch (error: unknown) {
     getLogger("factory").exception("factory failed", error);
-    // Exit now: a step still running would keep the process alive until Docker's SIGKILL.
     process.exit(1);
   }
 }

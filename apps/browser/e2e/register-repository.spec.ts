@@ -47,7 +47,6 @@ test.describe("registering a repository", () => {
       ).status(),
     ).toBe(401);
 
-    // Owner approves OTHER, who then signs in as a member and gets 403.
     const owner = await (await browser.newContext()).newPage();
     await owner.goto(`${deployment.url}/access`);
     await signInOnGitHub(owner, ALLOWED.login);
@@ -148,12 +147,10 @@ test.describe("registering a repository", () => {
     await page.mouse.move(700, 300);
     await expect(add).toHaveCSS("opacity", "0");
 
-    // The Runs link comes just before the button in tab order.
     await sidebar(page).getByRole("link", { name: "Runs", exact: true }).focus();
     await page.keyboard.press("Tab");
     await expect(add).toBeFocused();
     await expect(add).toHaveCSS("opacity", "1");
-    // It sits at the right of the heading's text, on the same row.
     const heading = (await sidebar(page).getByText("Factories", { exact: true }).boundingBox())!;
     const button = (await add.boundingBox())!;
     expect(button.x).toBeGreaterThan(heading.x + heading.width);
@@ -186,7 +183,6 @@ test.describe("registering a repository", () => {
     await expect(options.nth(0)).toBeEnabled();
     await expect(options.nth(1)).toHaveAttribute("aria-disabled", "true");
 
-    // A repository the owner stops allowing on GitHub is gone the next time the dialog opens.
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/web"] } });
@@ -238,7 +234,6 @@ test.describe("registering a repository", () => {
     await expect(page).toHaveURL(/\/runs$/);
     await expect(sidebar(page).getByRole("button", { name: FACTORY_NAME })).toBeVisible();
 
-    // The same dialog works once GitHub answers again.
     deployment.setGitHub({ installations: { [INSTALLATION_ID]: ["acme/api"] } });
     await expect((await openDialog(page)).getByRole("option")).toHaveText(["acme/api"]);
   });

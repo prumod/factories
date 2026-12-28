@@ -1,4 +1,3 @@
-/** Postgres persistence: runs, state moves, steps and the events outbox (orchestrator/db.py). */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -20,7 +19,6 @@ import { attachmentKind } from "./schedule.js";
 import type { AttachmentKind, Grade, Phase, Schedule } from "./schedule.js";
 import type { StakeCheck } from "./stakes.js";
 
-/** Every valid lifecycle status of a step row (steps.status CHECK constraint). */
 export const STEP_STATUSES = ["pending", "running", "succeeded", "failed", "interrupted"] as const;
 export type StepStatus = (typeof STEP_STATUSES)[number];
 
@@ -309,18 +307,13 @@ export const RUN_JSON: ReadonlyArray<string> = [
 export const STEP_JSON: ReadonlyArray<string> = ["outcome", "models_used", "transcripts", "evidence"];
 const MIGRATE_LOCK = 4242;
 const log = getLogger("factory.db");
-/** installation_id is a BIGINT, which the driver would return as text. */
 const CONNECTION_COLUMNS = "id, kind, installation_id::float8 AS installation_id, account_name, created_at";
-/** repo_id is a BIGINT too. */
 const REGISTRATION_COLUMNS = "id, repo, repo_id::float8 AS repo_id, connection_id, created_at";
 
 type Dict = Record<string, any>;
 
-// Rows keep the database column names (snake_case), as db.py returns them. TIMESTAMPTZ
-// columns come back as Date, JSONB columns parsed.
 export interface Run {
   id: string;
-  /** The definition's `name` (factory.yaml): which factory's engine owns the run. */
   factory: string;
   issue_ref: string;
   ticket: Dict;
@@ -332,11 +325,8 @@ export interface Run {
   definition_format: string | null;
   fix_attempts: number;
   rework_counts?: Record<string, number>;
-  /** The state sequence of the latest 0.1 Rewind or Rerun. */
   rework_start_seq?: number | null;
-  /** A nested Scope has ended and its enclosing Scope is ready to route on its output. */
   scope_handoff?: { stage: string; outputs: unknown } | null;
-  /** The Scope a fix attempt re-entered, while its first implement entry is still unpaid; null when no credit is held. */
   fix_credit_scope?: string | null;
   plan: Dict | null;
   verdict: Dict | null;
@@ -349,25 +339,18 @@ export interface Run {
   automation: string | null;
   waiting_since: Date | null;
   resume_state: string | null;
-  /** A Revert claimed but not yet pushed or finished. Set while the branch reset is pending; cleared by finishRevert or releaseRevert. */
   revert_pending?: RevertPending | null;
-  /** The snapshot of the sandbox the run's wait paused; null when no wait holds one. */
   wait_snapshot_id?: string | null;
   created_at: Date;
   updated_at: Date;
 }
 
-/** The Revert claim: which sha the branch will be reset to, and the move that completes it. */
 export interface RevertPending {
-  /** Unique per claim. Names the event that records the push. */
   token: string;
   sha: string;
-  /** The run's head_sha when the claim was taken: the push goes through only while the remote branch is still here. */
   expected_head: string;
   branch: string;
-  /** The state_seq the claim was taken at; the claim fences moves from that state. */
   state_seq: number;
-  /** The move that runs after the push: the state, the reason, the attempt and the fields. */
   move: { state: string; reason: string | null; attempt: number | null; fields: Dict };
 }
 
@@ -410,40 +393,29 @@ export interface Step {
   outcome: Dict | null;
   error: string | null;
   sandbox_id: string | null;
-  /** The stored Harness session this inline Stage hands back to its Scope. */
   follow_up_id?: string | null;
   follow_up_repo_digest?: string | null;
-  /** The comment this Stage's `comment` names that the Code host refused for good, kept apart from the Worker's result. Null when delivered or none. */
   comment_undelivered?: CommentUndelivered | null;
   session_snapshot_id?: string | null;
   session_scope?: string | null;
   models_used: Array<string> | null;
   transcripts: Array<string> | null;
   evidence: Array<string> | null;
-  /** When each Orchestrator restart re-attached the step to its sandbox, oldest first. */
   reattaches: Array<Date>;
-  /** The agent commands the step started in its sandbox, oldest first. */
   agent_commands: Array<AgentCommand>;
 }
 
-/** A Stage's comment the Code host refused for good: the output `comment` names and the redacted reason. */
 export interface CommentUndelivered {
   output: string;
   reason: string;
 }
 
-/**
- * One agent command a step started in its sandbox (a background command, sandbox-runner.ts). It is recorded with no id
- * before the command starts, and its id is set once the server returns it: an entry with no id is a start whose outcome is
- * unknown. `turn` counts the agent calls of the step from 1; `relaunch` is 0 for a turn's launch and n for the step's nth relaunch of a dead agent.
- */
 export interface AgentCommand {
   id: string | null;
   turn: number;
   relaunch: number;
 }
 
-/** A step with the run it belongs to: the dashboard's "recent tries" of an agent. */
 export interface StepOfRun extends Step {
   issue_ref: string;
   ticket: Dict;
@@ -473,7 +445,6 @@ function groupByRun<Row extends { run_id: string }>(rows: Array<Row>): Map<strin
   return groups;
 }
 
-/** One stake ready to attach: `rule` and `check` are already redacted for storage; `content_hash` is from the raw file. */
 export interface AttachableStake {
   name: string;
   rule: string;
@@ -481,7 +452,6 @@ export interface AttachableStake {
   content_hash: string;
 }
 
-/** One stake attached to one run. `rule` and `stake_check` do not follow later edits of the stake file. */
 export interface StakeAttachment {
   run_id: string;
   stake: string;
@@ -495,13 +465,11 @@ export interface StakeAttachment {
   attached_at: Date;
 }
 
-/** One line of the run's head commit that breaks a rule. */
 export interface CitedLine {
   path: string;
   line: number;
 }
 
-/** The grader's result for one unaided attachment. */
 export interface StakeGrade {
   stake: string;
   grade: Grade;
@@ -510,7 +478,6 @@ export interface StakeGrade {
   reason: string;
 }
 
-/** One row of `stake_schedules`: where a stake stands in its schedule (active or deleted). */
 export interface StakeScheduleRow extends Schedule {
   factory: string;
   stake: string;
@@ -518,7 +485,6 @@ export interface StakeScheduleRow extends Schedule {
   content_hash: string | null;
 }
 
-/** One graded unaided attachment of a factory, with the run that produced it (newest first). */
 export interface StakeGradeEntry {
   run_id: string;
   stake: string;
@@ -531,22 +497,18 @@ export interface StakeGradeEntry {
   attached_at: Date;
 }
 
-/** Columns update_run may set (db.py takes them as keyword arguments). */
 export type RunFields = Partial<Omit<Run, "id" | "factory" | "created_at" | "updated_at" | "definition_format">>;
 
-/** A run to insert: its id, factory, ticket snapshot, factory version and automation. */
 export interface NewRun {
   runId: string;
   factory: string;
   ticket: Dict;
   version: string;
   automation: string | null;
-  /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
   branch?: string | null;
 }
 export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "agent_commands">>;
 
-/** How a claimed step ended: what it produced, or why it failed or was interrupted, and when. */
 export type StepEnd =
   | {
       status: "succeeded";
@@ -558,38 +520,30 @@ export type StepEnd =
   | { status: "failed"; error: string; finished_at: Date; outcome?: Dict }
   | { status: "interrupted"; error: string; finished_at: Date };
 
-/** A run's thread, with the run it is bound to. */
 export interface RunThread {
   id: string;
   created_at: Date;
   run: Run;
 }
 
-/** One GitHub account that has allowed the factory's App to see its repositories. */
 export interface CodeHostConnection {
   id: number;
-  /** The Code host: "github". */
   kind: string;
   installation_id: number;
-  /** The account's name; null when GitHub could not tell it. */
   account_name: string | null;
   created_at: Date;
 }
 
 export type { RepositoryIdentity };
 
-/** A repository the owner registered, on the connection that holds it. */
 export interface Registration {
   id: number;
-  /** The repository's name when last seen. A rename changes it; `repo_id` does not. */
   repo: string;
-  /** GitHub's id of the repository; null for a registration older than the id, until the registry poller fills it in. */
   repo_id: number | null;
   connection_id: number;
   created_at: Date;
 }
 
-/** The state of a connect flow while the owner is on GitHub; only `id` leaves the factory. */
 export interface ConnectionDraft {
   id: string;
   owner_login: string;
@@ -598,7 +552,6 @@ export interface ConnectionDraft {
 
 export type AccessStatus = "pending" | "approved" | "denied";
 
-/** A non-owner GitHub user's request to use the dashboard. */
 export interface AccessRequestRow {
   id: number;
   login: string;
@@ -614,8 +567,6 @@ export type DecideAccessOutcome =
   | { kind: "not_found" }
   | { kind: "already_decided"; request: AccessRequestRow };
 
-/** Every database operation the engine and the step handlers use; one method per db.py function. */
-/** An incident issue filed for a run's escalation (`key`), and the state_seq that escalation gave the run. */
 export interface Incident {
   key: string;
   run_id: string;
@@ -626,25 +577,14 @@ export interface Incident {
 }
 
 export interface Db {
-  /** Run one statement ($1, $2... placeholders); its rows, or [] when it returns none. */
   q<T = Dict>(sql: string, ...args: Array<unknown>): Promise<Array<T>>;
   one<T = Dict>(sql: string, ...args: Array<unknown>): Promise<T | null>;
   migrate(): Promise<void>;
-  /** The threads of `factory`, newest first. */
   runThreads(factory: string): Promise<Array<RunThread>>;
-  /** One thread of `factory`; null when it has no such thread. */
   runThread(factory: string, threadId: string): Promise<RunThread | null>;
-  /** A thread by its id alone, whichever factory holds it; null when there is none. */
-  /** The thread bound to a run of `factory`, if any. */
   runThreadOfRun(factory: string, runId: string): Promise<RunThread | null>;
-  /** The run's thread, created under `id` when it has none; null when `factory` has no such run. */
   getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null>;
-  /** The ids of `factory`'s runs now in one of `states` that have no thread, oldest first. */
   runsWithoutThread(factory: string, states: ReadonlyArray<string>): Promise<Array<string>>;
-  /**
-   * Insert a RECEIVED run of `factory` for a ticket. With `after` (the id of the issue's latest run, or null for
-   * none) the run is created only if that is still the issue's latest run; null when another run came first.
-   */
   createRun(
     runId: string,
     factory: string,
@@ -655,34 +595,15 @@ export interface Db {
     branch?: string | null,
     approvalId?: string,
   ): Promise<Run | null>;
-  /**
-   * Cancel a run and insert its replacement in one transaction, so the run is never cancelled without it. With
-   * `fromSeq` the cancel applies only if the run is still at that state_seq; null, with nothing written, when it is not.
-   * Throws, with nothing written, when the replacement cannot be inserted.
-   */
   createQuestionRun(run: NewRun, turn: Pick<FollowUp, "id" | "author" | "text">): Promise<Run>;
   replaceRun(runId: string, fromSeq: number, reason: string, fields: RunFields, next: NewRun): Promise<Run | null>;
   getRun(runId: string): Promise<Run | null>;
-  /**
-   * The ref's latest run. With `factory`, a schedule ref answers for that factory only (see scopeOf); any other ref, and
-   * no factory, answers across the database.
-   */
   runForIssue(ref: string, factory?: string): Promise<Run | null>;
-  /** The factory's runs that are not over, oldest first. */
   openRuns(factory: string): Promise<Array<Run>>;
-  /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(factory?: string, limit?: number): Promise<Array<Run>>;
-  /** Ordered histories for the requested runs. */
   runHistory(runIds: Array<string>): Promise<RunHistory>;
-  /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
   updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
-  /** Clear the finished wait's snapshot and reply while the run is still in the same Stage visit. */
   clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean>;
-  /**
-   * Move a run to a new state. With `fromSeq` the move applies only if the run is still at that
-   * state_seq (no other move came first); false when it is not, with nothing changed. `events` are recorded in the
-   * move's transaction, only when the move applies. With `rework`, the move also adds one send-back to that Stage's count.
-   */
   move(
     runId: string,
     state: string,
@@ -693,21 +614,10 @@ export interface Db {
     events?: Array<NewEvent>,
     rework?: string | null,
   ): Promise<boolean>;
-  /** How many send-backs the run has sent to `stage`: the counts `move` raises with `rework`. Zero when there are none. */
   reworkCount(runId: string, stage: string): Promise<number>;
-  /**
-   * Claim a Revert: pin `pending` on the run when it is still at `fromSeq` and no claim is pending. The run's state
-   * does not move. False, with nothing written, when either check fails. While a claim is pending, move() refuses.
-   */
   claimRevert(runId: string, fromSeq: number, pending: RevertPending): Promise<boolean>;
-  /**
-   * Finish the claim `token`: clear it, make its move with `head_sha` set to the claimed sha, and record `event`, all in
-   * one transaction. False, with nothing written, when `token` is not the pending claim.
-   */
   finishRevert(runId: string, token: string, event: NewEvent): Promise<boolean>;
-  /** Drop the claim `token` after its push was refused. The run's state and head do not change. */
   releaseRevert(runId: string, token: string): Promise<void>;
-  /** The factory's runs with a Revert claim pending, oldest first. */
   pendingReverts(factory: string): Promise<Array<Run>>;
   states(runId: string): Promise<Array<RunState>>;
   pendingFollowUpRuns(factory: string): Promise<Array<Run>>;
@@ -719,11 +629,6 @@ export interface Db {
   recoverFollowUpDecisions(factory: string): Promise<void>;
   workflowStep(runId: string, stateSeq: number): Promise<Step | null>;
   currentStep(run: Pick<Run, "id" | "state_seq">): Promise<Step | null>;
-  /**
-   * The step of one try of the run's current state, created `pending`. Only while the run is still at the state and
-   * state_seq `run` names and no Revert is pending: otherwise null, with nothing written. A step that already exists
-   * for that try is returned as it is.
-   */
   createStep(
     run: Pick<Run, "id" | "state" | "state_seq">,
     role: string | null,
@@ -733,132 +638,67 @@ export interface Db {
     followUpId?: string,
   ): Promise<Step | null>;
   getStep(stepId: string): Promise<Step | null>;
-  /** Update fields of a `running` step. False, with nothing changed, when the step is not running. */
   updateStep(stepId: string, fields: StepFields): Promise<boolean>;
-  /**
-   * Record that the Stage's comment was refused for good (`undelivered`), or, with null, that it was delivered after all.
-   * Fenced as recordAgentCommands is: false, with nothing changed, unless the Step is running or succeeded and its run is
-   * still in the visit it ran in (same state_seq) with no Revert pending, so a Move or Rewind keeps the history it made.
-   */
   recordCommentDelivery(seen: Step, undelivered: CommentUndelivered | null): Promise<boolean>;
-  /** Interrupt a step that is `running` or `pending`. False, with nothing changed, when it has already ended. */
   interruptStep(stepId: string, error: string): Promise<boolean>;
-  /** Record how a claimed step ended. Only a `running` step takes it: false, with nothing changed, when the step has already ended. */
   completeStep(stepId: string, end: StepEnd): Promise<boolean>;
   pendingSessionSnapshotReleases(factory: string): Promise<Array<string>>;
   recordSessionSnapshotRelease(snapshotId: string): Promise<void>;
-  /**
-   * Record that an Orchestrator restart re-attached the step at `at`. Fenced on the step as the decision saw it `seen`:
-   * false, with nothing changed, unless the step still runs on its sandbox at the same state, state_seq and re-attach
-   * count, and its run is still at that state and state_seq with no Revert pending.
-   */
   recordReattach(seen: Step, at: Date): Promise<boolean>;
-  /**
-   * Replace the step's agent commands. Fenced as recordReattach is: false, with nothing changed, unless the step still runs
-   * at the state and state_seq `seen` has, and its run is still there with no Revert pending.
-   */
   recordAgentCommands(seen: Step, commands: Array<AgentCommand>): Promise<boolean>;
   claimStep(stepId: string): Promise<boolean>;
   stepsForRun(runId: string): Promise<Array<Step>>;
-  /** The factory's steps that are running. */
   runningSteps(factory: string): Promise<Array<Step>>;
-  /** The factory's latest steps whose role is one of `roles` and whose state is one of `states`, newest first, with their run's issue. */
   recentSteps(factory: string, roles: Array<string>, states: Array<string>, limit: number): Promise<Array<StepOfRun>>;
-  /** The run's events, oldest first. */
   eventsForRun(runId: string, kind?: EventKind | null): Promise<Array<EventRow>>;
-  /** The factory's events not yet delivered, oldest first. */
   pendingEvents(factory: string, limit: number): Promise<Array<EventRow>>;
-  /** Set delivered_at on a pending event. */
   markEventDelivered(id: string, at: Date): Promise<void>;
-  /** Count a failed delivery of a pending event and keep its error. */
   markEventFailed(id: string, error: string): Promise<void>;
-  /** Record an incident issue the tracker filed; recording the key again changes nothing. */
   recordIncident(incident: Incident): Promise<void>;
-  /**
-   * The factory's incidents whose run is still ESCALATED at the state_seq it escalated to and is still its ref's latest
-   * run (see scopeOf): they wait for a fix. A run that a newer run of its issue replaced (a retry, a new run) waits no more.
-   */
   awaitingIncidents(factory: string): Promise<Array<Incident>>;
-  /**
-   * The first call for a run starts a schedule for each new stake, restarts any stuck stake whose rule or check
-   * changed at learning, skips stakes that are stuck, and attaches every remaining stake that is due at `at`:
-   * enforced while learning or relearning, unaided in review. Later calls for the run change nothing.
-   * Returns the run's attachments.
-   */
   attachStakes(
     run: Pick<Run, "id" | "factory">,
     stakes: Array<AttachableStake>,
     scheduler: Pick<SchedulerSettings, "starting_ease_percent" | "stuck_threshold_lapses">,
     at: Date,
   ): Promise<Array<StakeAttachment>>;
-  /** The run's attachments, by stake name. */
   attachmentsForRun(runId: string): Promise<Array<StakeAttachment>>;
-  /** Every stored schedule row for a factory (including stakes whose file was deleted), by stake name. */
   stakeSchedules(factory: string): Promise<Array<StakeScheduleRow>>;
-  /** Graded unaided attachments of a factory (including deleted stakes), newest first. */
   stakeGradeHistory(factory: string): Promise<Array<StakeGradeEntry>>;
-  /** Store the grades on the run's attachments, if the run is still in this GRADE state. False when it has moved on, and nothing is stored. */
   recordGrades(run: Pick<Run, "id" | "state_seq">, grades: Array<StakeGrade>): Promise<boolean>;
-  /**
-   * Move the schedule of each stake the run carries to `next(schedule, attachment)`, at `at`, if the run is still in
-   * this OPEN_PR state. A run moves schedules once: later calls change nothing. A stake whose schedule another run
-   * moved after this run took it keeps its schedule. False when the run has moved on, and nothing changes.
-   */
   scheduleStakes(
     run: Pick<Run, "id" | "state_seq">,
     at: Date,
     next: (schedule: Schedule, attachment: StakeAttachment) => Schedule,
   ): Promise<boolean>;
-  /** The engine is running at `at`. A gap of more than `gapS` seconds since the last heartbeat is stored as downtime. */
   heartbeat(at: Date, gapS: number): Promise<void>;
-  /** Seconds of stored downtime between `from` and `to`. */
   downtimeS(from: Date, to: Date): Promise<number>;
-  /** Every Code host connection, oldest first. */
   codeHostConnections(): Promise<Array<CodeHostConnection>>;
-  /** Store a connection. An installation already stored keeps its row, which is returned unchanged. */
   addCodeHostConnection(
     connection: Pick<CodeHostConnection, "kind" | "installation_id" | "account_name">,
   ): Promise<CodeHostConnection>;
-  /**
-   * The id GitHub gave the repository that the name `repo` in the factory's definition meant when the factory
-   * first read it, or null before then. The name can later belong to another repository; the id cannot.
-   */
   targetRepoId(factory: string, repo: string): Promise<number | null>;
-  /** Remember that `repo`, in the definition of `factory`, is the repository with id `repoId`. Keeps an earlier answer. */
   pinTargetRepo(factory: string, repo: string, repoId: number): Promise<void>;
-  /** The repository names that the refs of GitHub runs without a repository id begin with. */
   unclaimedRepoNames(): Promise<Array<string>>;
-  /** Record that the GitHub runs without a repository id whose ref names `name` belong to repository `repoId`. */
   claimRuns(name: string, repoId: number): Promise<void>;
-  /** Bring the runs that carry the id of `repo` up to its current name, in `issue_ref` and in the ticket. */
   followRepoRename(repo: RepositoryIdentity): Promise<void>;
-  /** Every registration, oldest first. */
   registrations(): Promise<Array<Registration>>;
-  /** Register `repo` on a stored connection; null when the repository is already registered, under any name or letter case. */
   addRegistration(repo: RepositoryIdentity, connectionId: number): Promise<Registration | null>;
-  /** Record the name and id GitHub gives registration `id` now. */
   updateRegistration(id: number, repo: RepositoryIdentity): Promise<void>;
   addConnectionDraft(draft: ConnectionDraft): Promise<void>;
-  /** The draft, unless it is unknown or has expired at `at`. */
   connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null>;
   deleteConnectionDraft(id: string): Promise<void>;
-  /** Every access request, oldest first. */
   accessRequests(): Promise<Array<AccessRequestRow>>;
-  /** One access request by GitHub login (case-insensitive), or null. */
   accessRequest(login: string): Promise<AccessRequestRow | null>;
-  /** Record a pending access request if none exists for `login` (case-insensitive); returns the stored row. */
   recordAccessRequest(
     user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">,
     at?: Date,
   ): Promise<AccessRequestRow>;
-  /** Approve or deny a pending request once. */
   decideAccessRequest(login: string, decision: "approved" | "denied", at?: Date): Promise<DecideAccessOutcome>;
 }
 
-/** The access-requests part of the store. */
 export type AccessStore = Pick<Db, "accessRequests" | "accessRequest" | "recordAccessRequest" | "decideAccessRequest">;
 
-/** The registry's part of the store. */
 export type RegistryStore = Pick<
   Db,
   | "codeHostConnections"
@@ -871,7 +711,6 @@ export type RegistryStore = Pick<
   | "deleteConnectionDraft"
 >;
 
-/** FACTORY_DATABASE_URL when set; otherwise the compose database with the generated password. */
 export function connectArgs(env: NodeJS.ProcessEnv = process.env): pg.PoolConfig {
   const url = env.FACTORY_DATABASE_URL;
   if (url) return { connectionString: url };
@@ -884,7 +723,6 @@ export function now(): Date {
   return new Date();
 }
 
-/** Seconds the factory was running from `from` to `at`: wall time minus the stored downtime (heartbeat gaps) between them. */
 export async function runningSinceS(
   downtimeS: (from: Date, to: Date) => Promise<number>,
   from: Date,
@@ -893,12 +731,10 @@ export async function runningSinceS(
   return (at.getTime() - from.getTime()) / 1000 - (await downtimeS(from, at));
 }
 
-/** A JSONB parameter (psycopg's Jsonb). Always JSON text, so null is the JSON value null and arrays stay JSON arrays. */
 export function j(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-/** json.dumps(v, default=str): Dates become strings. */
 export function dumps(v: unknown): string {
   return JSON.stringify(v);
 }
@@ -907,20 +743,10 @@ interface Queryable {
   query(text: string, values?: Array<unknown>): Promise<pg.QueryResult>;
 }
 
-/**
- * The factory a ref's runs are unique within, or null when they are unique across the database. A schedule ref names an
- * automation, which two factories can share, so each factory keeps its own run for a firing. An issue ref is shared by every
- * factory that works it (one branch), so a second factory must not start a run for it.
- */
 function scopeOf(ref: string, factory: string | undefined): string | null {
   return factory !== undefined && isScheduleRef(ref) ? factory : null;
 }
 
-/**
- * The Postgres store. Every statement autocommits on a pooled connection (db.py's autocommit
- * connection per thread); move() checks out one connection for its transaction, and
- * migrate() holds one connection for the session-level advisory lock.
- */
 export class PgDb implements Db {
   readonly pool: pg.Pool;
 
@@ -934,7 +760,6 @@ export class PgDb implements Db {
 
   private async exec<T>(c: Queryable, sql: string, args: Array<unknown>): Promise<Array<T>> {
     const r = await c.query(sql, args.length ? args : undefined);
-    // A multi-statement simple query returns one result per statement.
     if (Array.isArray(r)) return [];
     return r.fields?.length ? (r.rows as Array<T>) : [];
   }
@@ -969,12 +794,6 @@ export class PgDb implements Db {
     }
   }
 
-  /**
-   * Copy the push, pull_request and notification rows of the effects table into events, as delivered (nothing is sent
-   * again). One INSERT ... SELECT with the deterministic id, so a repeated migrate adds nothing. The ids are computed
-   * here: Postgres has no UUID v5 without an extension. The effects rows stay. A row of a run that no longer exists
-   * has no event: events.run_id is a foreign key.
-   */
   private async copyEffectsToEvents(c: Queryable): Promise<void> {
     const effects = await this.exec<EffectRow>(
       c,
@@ -1006,8 +825,6 @@ export class PgDb implements Db {
     );
   }
 
-  // ---- runs ----
-
   async createRun(
     runId: string,
     factory: string,
@@ -1022,7 +839,6 @@ export class PgDb implements Db {
       if (!(await this.insertRunOn(connection, { runId, factory, ticket, version, automation, branch }, after))) {
         return false;
       }
-      // A Restart of a terminal run inserts its replacement without moving the original.
       if (approvalId !== undefined) {
         await connection.query(
           "UPDATE foreman_follow_ups SET decision = 'approved' WHERE id = $1 AND run_id = $2 AND decision = 'applying'",
@@ -1066,16 +882,11 @@ export class PgDb implements Db {
     return replaced ? this.getRun(next.runId) : null;
   }
 
-  /**
-   * Insert a RECEIVED run on the caller's transaction. With `after` the run is inserted only if `after` is still the
-   * ref's latest run in its scope (see scopeOf); false, with nothing written, when it is not.
-   */
   private async insertRunOn(c: Queryable, run: NewRun, after?: string | null): Promise<boolean> {
     const t = now();
     if (after !== undefined) {
       const ref = run.ticket.ref;
       const scope = scopeOf(ref, run.factory);
-      // Runs for one ref in one scope are created one at a time, so two callers cannot both see the same latest run.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [scope === null ? ref : `${scope}:${ref}`]);
       const latest = await this.exec<{ id: string }>(
         c,
@@ -1111,7 +922,6 @@ export class PgDb implements Db {
     return true;
   }
 
-  /** Run `work` in one transaction on one connection: committed when it returns, rolled back when it throws. */
   private async inTx<T>(work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     try {
@@ -1131,7 +941,6 @@ export class PgDb implements Db {
     return this.one<Run>("SELECT * FROM runs WHERE id = $1", runId);
   }
 
-  /** The ref's latest run in its scope (see scopeOf and the Db interface). */
   runForIssue(ref: string, factory?: string): Promise<Run | null> {
     const scope = scopeOf(ref, factory);
     return this.one<Run>(
@@ -1190,10 +999,8 @@ export class PgDb implements Db {
     return result.rowCount === 1;
   }
 
-  /** Record events on the caller's transaction. One that exists (same run, kind and subject) is left as it is. */
   private async insertEventsOn(c: Queryable, runId: string, events: Array<NewEvent>): Promise<void> {
     for (const event of events) {
-      // clock_timestamp(), not now(): the events of one transaction keep their order.
       await c.query(
         "INSERT INTO events (id, run_id, kind, payload, created_at) VALUES ($1, $2, $3, $4, clock_timestamp()) ON CONFLICT (id) DO NOTHING",
         [eventId(runId, event.kind, event.subject), runId, event.kind, j(event.payload)],
@@ -1201,7 +1008,6 @@ export class PgDb implements Db {
     }
   }
 
-  /** Move a run to a new state. Every move bumps state_seq; steps belong to one seq. */
   move(
     runId: string,
     state: string,
@@ -1228,10 +1034,6 @@ export class PgDb implements Db {
     return row?.count ?? 0;
   }
 
-  /**
-   * The move on the caller's transaction. With `fromSeq` it applies only if the run is still at that state_seq;
-   * false, with nothing written, when it is not. A move that applies with `rework` adds one to that Stage's count.
-   */
   private async moveRunOn(
     c: Queryable,
     runId: string,
@@ -1248,7 +1050,6 @@ export class PgDb implements Db {
       [runId],
     );
     if (fromSeq !== undefined && current[0]?.state_seq !== fromSeq) return false;
-    // A pending Revert fences every move: its push decides the next state (finishRevert).
     if (current[0]?.revert_pending) return false;
     const moved = await this.moveOn(c, runId, state, reason, attempt, fields, current[0]?.head_sha ?? null);
     if (moved && rework !== null) {
@@ -1260,7 +1061,6 @@ export class PgDb implements Db {
     return moved;
   }
 
-  /** The move itself, on a transaction that already holds the run's row lock. `headBefore` is the head the move leaves. */
   private async moveOn(
     c: Queryable,
     runId: string,
@@ -1279,7 +1079,6 @@ export class PgDb implements Db {
       [runId, state, t, reason, attempt, baselineSha],
     );
     await this.queueSessionSnapshotReleases(c, runId, state);
-    // A grade holds for the commit that goes to the PR and survives completion. Any other move drops it: a fix attempt is graded again, and an escalated or rejected run has none.
     if (state !== "OPEN_PR" && state !== "DONE") {
       await c.query(
         "UPDATE stake_attachments SET grade = NULL, violation_count = NULL, cited_lines = NULL, reason = NULL WHERE run_id = $1 AND grade IS NOT NULL",
@@ -1289,7 +1088,6 @@ export class PgDb implements Db {
     return true;
   }
 
-  /** Keep each Scope’s latest snapshot between Stages and release all snapshots when the run ends. */
   private async queueSessionSnapshotReleases(c: Queryable, runId: string, state: string): Promise<void> {
     await c.query(
       `WITH retired AS MATERIALIZED (
@@ -1338,7 +1136,6 @@ export class PgDb implements Db {
       );
       const pending = rows[0]?.revert_pending;
       if (!pending || pending.token !== token) return false;
-      // SQL NULL, not the JSON value null: claimRevert tests for SQL NULL.
       await c.query("UPDATE runs SET revert_pending = NULL WHERE id = $1", [runId]);
       await this.moveOn(
         c,
@@ -1386,8 +1183,6 @@ export class PgDb implements Db {
     ]);
     return { states: groupByRun(states), events: groupByRun(events), steps: groupByRun(steps) };
   }
-
-  // ---- steps ----
 
   pendingFollowUpRuns(factory: string): Promise<Array<Run>> {
     return this.q<Run>(
@@ -1445,7 +1240,6 @@ export class PgDb implements Db {
   }
 
   async recoverFollowUpDecisions(factory: string): Promise<void> {
-    // The first move after the proposal is the only one that could have passed its state_seq fence.
     await this.q(
       `WITH applied AS (
          SELECT f.id
@@ -1501,7 +1295,6 @@ export class PgDb implements Db {
   ): Promise<Step | null> {
     const sid = `${run.id}-s${run.state_seq}-t${tryNo}`;
     return this.inTx(async (c) => {
-      // FOR SHARE holds the run's row until this transaction ends: a move (FOR UPDATE) waits, so none lands between the check and the insert.
       const fenced = await this.exec(
         c,
         "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 AND revert_pending IS NULL FOR SHARE",
@@ -1554,7 +1347,6 @@ export class PgDb implements Db {
     if (end.status !== "succeeded" || end.session_snapshot_id === undefined)
       return this.setStep(stepId, end, "status = 'running'");
     return this.inTx(async (connection) => {
-      // A Move must see this snapshot or win the fence before the Step can record it.
       const [current] = await this.exec<{ run_id: string; state: string; follow_up_id: string | null }>(
         connection,
         `SELECT steps.run_id, steps.state, steps.follow_up_id FROM runs JOIN steps ON steps.run_id = runs.id
@@ -1570,7 +1362,6 @@ export class PgDb implements Db {
 
   recordReattach(seen: Step, at: Date): Promise<boolean> {
     return this.inTx(async (c) => {
-      // FOR SHARE holds the run's row until this transaction ends, as createStep does: a move (FOR UPDATE) waits for it.
       const fenced = await this.exec(
         c,
         "SELECT 1 FROM runs WHERE id = $1 AND state = $2 AND state_seq = $3 AND revert_pending IS NULL FOR SHARE",
@@ -1608,7 +1399,6 @@ export class PgDb implements Db {
     });
   }
 
-  /** Set the fields of a step where `guard` (an SQL condition; "" for none) holds. True when the step was updated. */
   private async setStep(
     stepId: string,
     fields: StepFields,
@@ -1631,7 +1421,6 @@ export class PgDb implements Db {
     return rows.length > 0;
   }
 
-  /** Atomically move a step to running. False when someone else already started it. */
   async claimStep(stepId: string): Promise<boolean> {
     const rows = await this.q(
       `UPDATE steps SET status = 'running', started_at = now()
@@ -1663,8 +1452,6 @@ export class PgDb implements Db {
       limit,
     );
   }
-
-  // ---- events (the outbox) ----
 
   eventsForRun(runId: string, kind: EventKind | null = null): Promise<Array<EventRow>> {
     if (kind)
@@ -1722,8 +1509,6 @@ export class PgDb implements Db {
     );
   }
 
-  // ---- stakes ----
-
   async attachStakes(
     run: Pick<Run, "id" | "factory">,
     stakes: Array<AttachableStake>,
@@ -1738,7 +1523,6 @@ export class PgDb implements Db {
         [run.id, at],
       );
       if (first.rowCount === 1) {
-        // Lock stake_schedules in codepoint order to match scheduleStakes() and avoid lock-order deadlocks.
         const ordered = [...stakes].sort((a, b) => codepointCompare(a.name, b.name));
         for (const s of ordered) {
           const hash = s.content_hash;
@@ -1823,7 +1607,6 @@ export class PgDb implements Db {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
-      // The row lock orders this against move(), which drops grades when the run leaves.
       const current = await c.query(
         "SELECT 1 FROM runs WHERE id = $1 AND state = 'GRADE' AND state_seq = $2 FOR UPDATE",
         [run.id, run.state_seq],
@@ -1892,8 +1675,6 @@ export class PgDb implements Db {
     }
   }
 
-  // ---- run threads ----
-
   private async runThreadRows(where: string, ...args: Array<unknown>): Promise<Array<RunThread>> {
     const rows = await this.q<Run & { thread_id: string; thread_created_at: Date }>(
       `SELECT t.id AS thread_id, t.created_at AS thread_created_at, r.*
@@ -1920,10 +1701,6 @@ export class PgDb implements Db {
     return (await this.runThreadRows("t.factory = $1 AND t.run_id = $2", factory, runId))[0] ?? null;
   }
 
-  /**
-   * The runs of `factory` in `states` that have no thread, oldest first. A run that a newer run of
-   * the same issue replaced (a retry) is not listed: the issue's latest run is the one that needs a person.
-   */
   async runsWithoutThread(factory: string, states: ReadonlyArray<string>): Promise<Array<string>> {
     const rows = await this.q<{ id: string }>(
       `SELECT r.id FROM runs r LEFT JOIN run_threads t ON t.run_id = r.id
@@ -1937,10 +1714,6 @@ export class PgDb implements Db {
     return rows.map((r) => r.id);
   }
 
-  /**
-   * The run's thread, created under `id` when it has none; null when `factory` has no such run. Two
-   * statements: after waiting on a concurrent insert, only a new statement can see that row.
-   */
   async getOrCreateRunThread(factory: string, runId: string, id: string): Promise<RunThread | null> {
     await this.q(
       `INSERT INTO run_threads (id, factory, run_id)
@@ -1952,8 +1725,6 @@ export class PgDb implements Db {
     );
     return this.runThreadOfRun(factory, runId);
   }
-
-  // ---- downtime ----
 
   async heartbeat(at: Date, gapS: number): Promise<void> {
     await this.q(
@@ -1980,13 +1751,10 @@ export class PgDb implements Db {
     return Number(r?.s ?? 0);
   }
 
-  // ---- the registry ----
-
   codeHostConnections(): Promise<Array<CodeHostConnection>> {
     return this.q<CodeHostConnection>(`SELECT ${CONNECTION_COLUMNS} FROM code_host_connections ORDER BY id`);
   }
 
-  /** Two statements: after waiting on a concurrent insert, only a new statement can see that row. */
   async addCodeHostConnection({
     kind,
     installation_id,
@@ -2089,8 +1857,6 @@ export class PgDb implements Db {
     await this.q("DELETE FROM connection_drafts WHERE id = $1", id);
   }
 
-  // ---- access requests ----
-
   accessRequests(): Promise<Array<AccessRequestRow>> {
     return this.q<AccessRequestRow>(
       "SELECT id, login, name, avatar_url, status, requested_at, decided_at FROM access_requests ORDER BY id",
@@ -2104,7 +1870,6 @@ export class PgDb implements Db {
     );
   }
 
-  /** Two statements: after waiting on a concurrent insert, only a new statement can see that row. */
   async recordAccessRequest(
     user: Pick<AccessRequestRow, "login" | "name" | "avatar_url">,
     at: Date = now(),

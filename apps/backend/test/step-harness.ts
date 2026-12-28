@@ -1,9 +1,3 @@
-/**
- * The shared harness for the step-handler tests (src/steps.ts) and the restart-takeover scenario:
- * a real local git remote, a real Redactor and real definition, and fakes for OpenSandbox
- * (commands run in a local directory), Claude Code, and GitHub. Importing it sets the Claude
- * credentials in the environment for the file's tests and loads the definition.
- */
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -193,7 +187,6 @@ export async function world(state = "triage", runOver: Partial<Run> = {}, cfg = 
   };
 }
 
-/** The role the engine records for a step in `state` (OPEN_PR and states with no stage run no agent). */
 export function roleFor(cfg: Config, state: string): string | null {
   if (state === "OPEN_PR") return null;
   try {
@@ -203,20 +196,17 @@ export function roleFor(cfg: Config, state: string): string | null {
   }
 }
 
-/** A step of the run's current state, with the role the engine records for it. */
 export function stepFor(w: World, over: Partial<Step> = {}): Step {
   const run = w.mem.runs.get(w.run.id)!;
   return w.mem.addStep(run, { role: roleFor(w.ctx.cfg, over.state ?? run.state), ...over });
 }
 
-/** Move the run to a state, as the engine's move would. */
 export function moveRun(w: World, state: string, fields: Partial<Run> = {}): Run {
   const r = w.mem.runs.get(w.run.id)!;
   Object.assign(r, { state, state_seq: r.state_seq + 1, ...fields });
   return structuredClone(r);
 }
 
-/** Every text file the sandboxes saw, and every command and env, must be free of the GitHub token. */
 export function expectNoGitHubToken(w: World): void {
   for (const c of w.sb.commands) {
     expect(c.command).not.toContain(GH_TOKEN);
@@ -227,13 +217,11 @@ export function expectNoGitHubToken(w: World): void {
   for (const c of w.sb.created) expect(JSON.stringify(c)).not.toContain(GH_TOKEN);
   for (const root of w.sb.roots.values()) {
     for (const f of walkFiles(root)) {
-      if (f.includes("/workspace/.factory/") && !f.endsWith(".json")) continue; // the fake agent's own output
+      if (f.includes("/workspace/.factory/") && !f.endsWith(".json")) continue;
       expect(readFileSync(f).includes(GH_TOKEN), f).toBe(false);
     }
   }
 }
-
-// ---- Postgres: a fresh database per test, dropped at the end ----
 
 export interface Postgres {
   dbTest: typeof test.skip;
@@ -241,11 +229,6 @@ export interface Postgres {
   opened: Array<PgDb>;
 }
 
-/**
- * Registers the file's Postgres hooks and returns `dbTest` (a `test` that is skipped without
- * FACTORY_TEST_DATABASE_URL, see test/with-postgres.sh), `freshDb` (a new, migrated database,
- * dropped after each test) and `opened` (the connections closed after each test).
- */
 export function usePostgres(file: string): Postgres {
   const ADMIN_URL = process.env.FACTORY_TEST_DATABASE_URL;
   if (!ADMIN_URL) {

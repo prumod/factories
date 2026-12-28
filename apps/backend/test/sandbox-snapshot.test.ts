@@ -1,9 +1,3 @@
-/**
- * A paused step's sandbox (spec #178, docs/adr/0002-waits-snapshot-the-sandbox.md): the wait snapshots the step's sandbox and
- * deletes it, and the resumed step restores a sandbox from the snapshot and continues the Worker's session with
- * `claude --continue`. The sandboxes are LocalSandboxes (a snapshot copies the filesystem), Claude Code is the canned agent,
- * and the run row is Postgres (usePostgres).
- */
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
@@ -13,14 +7,12 @@ import { FACTORY, makeTicket } from "./waits-harness.js";
 
 const { dbTest, freshDb } = usePostgres("sandbox-snapshot.test.ts");
 
-/** The session id a transcript's first line (the agent's init event) names. */
 function sessionIdOf(transcript: string): string {
   return JSON.parse(readFileSync(transcript, "utf8").split("\n")[0]!).session_id;
 }
 
 describe("a paused step's sandbox (ADR 0002)", () => {
   test("files and the Claude session survive snapshot, delete and restore; the snapshot goes when the resumed step finishes", async () => {
-    // result verification
     const w = await world("triage");
     const paused = stepFor(w);
     const pausedSandbox = await AgentSandbox.enter(w.ctx, w.run, paused);
@@ -58,7 +50,6 @@ describe("a paused step's sandbox (ADR 0002)", () => {
   });
 
   test("a resumed step that fails keeps its snapshot for a retry", async () => {
-    // state verification
     const w = await world("triage");
     const pausedSandbox = await AgentSandbox.enter(w.ctx, w.run, stepFor(w));
     await pausedSandbox.claude("Look at the issue.");
@@ -78,7 +69,6 @@ describe("a paused step's sandbox (ADR 0002)", () => {
 
 describe("the wait record (runs.wait_snapshot_id)", () => {
   dbTest("a run keeps its wait's snapshot reference until it is cleared", async () => {
-    // state verification
     const { db } = await freshDb();
     const run = await db.createRun("run-1", FACTORY, makeTicket(), "v", "issue-assigned");
     if (!run) throw new Error("the run was not created");

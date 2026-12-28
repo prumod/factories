@@ -1,4 +1,3 @@
-/** The definitions fetcher against GitHub's real response shapes (the HTTP fake), and the watch on a registered repository. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -24,7 +23,6 @@ const BLOB_FACTORY = "3d21ec53a331a6f037a91c368710b99387d012c1";
 const BLOB_PROMPT = "4a1b6cd6d2f3b8f1a2f1d6a8a0d8c3f6e1e9b0aa";
 const BLOB_DEEP = "5c2c7de7e3a4c9a2b3a2e7b9b1e9d4a7f2fa1cbb";
 
-/** The body GitHub sends for GET /git/blobs/{sha}: base64 wrapped at 60 characters, with newlines. */
 function blob(sha: string, text: string) {
   const content =
     Buffer.from(text)
@@ -56,14 +54,12 @@ function source(over: Partial<DefinitionSource> = {}): DefinitionSource {
   return { repo: "acme/definitions", branch: "main", path: "", pollSeconds: 60, dataDir, ...over };
 }
 
-/** The real client, sent to the HTTP fake instead of api.github.com. */
 function client(): GitHub {
   const redirect = ((url: URL, init: RequestInit) =>
     fetch(String(url).replace("https://api.github.com", github.url), init)) as unknown as typeof fetch;
   return new GitHub(async () => "ghs_token", { fetch: redirect, sleep: async () => undefined });
 }
 
-/** The routes of one commit, in the shapes GitHub documents for git/ref, git/trees (recursive) and git/blobs. */
 function serveCommit(): void {
   github.on("GET", /^\/repos\/acme\/definitions\/git\/ref\/heads\/main$/, (_req, res) =>
     json(res, 200, {
@@ -129,12 +125,10 @@ describe("fetching definitions through the real GitHub client", () => {
       path: "config",
       sha: COMMIT,
     });
-    // Base64 with line wraps decodes to the exact text; directories and submodules are not files; the subfolder is the root.
     expect(readFileSync(join(got!.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
     expect(readFileSync(join(got!.dir, "acme/workers/foreman/worker.md"), "utf8")).toBe(LONG_PROMPT);
     expect(existsSync(join(got!.dir, "README.md"))).toBe(false);
     expect(existsSync(join(got!.dir, "vendored"))).toBe(false);
-    // The App's token authorizes every call, and the tree is asked for recursively.
     expect(github.seen.every((r) => r.headers.authorization === "Bearer ghs_token")).toBe(true);
     expect(github.seen.find((r) => r.path.includes("/git/trees/"))!.query.get("recursive")).toBe("1");
   });
@@ -187,7 +181,7 @@ describe("the recorded folder", () => {
     serveCommit();
     const src = source({ path: "config" });
     const got = (await fetchDefinitions(client(), src, null))!;
-    expect(currentFetched(src)).toBeNull(); // fetched is not accepted until recorded
+    expect(currentFetched(src)).toBeNull();
     recordCurrent(src, got.sha);
     expect(currentFetched(src)).toEqual(got);
     expect(currentFetched({ ...src, branch: "other" })).toBeNull();
@@ -200,14 +194,13 @@ describe("the recorded folder", () => {
     const subfolder = source({ path: "config" });
     const accepted = (await fetchDefinitions(client(), subfolder, null))!;
     recordCurrent(subfolder, accepted.sha);
-    await fetchDefinitions(client(), source(), null); // the same commit, the whole repo
+    await fetchDefinitions(client(), source(), null);
     expect(currentFetched(subfolder)).toEqual(accepted);
     expect(readFileSync(join(accepted.dir, "acme/factory.yaml"), "utf8")).toBe("name: acme\n");
     expect(existsSync(join(accepted.dir, "README.md"))).toBe(false);
   });
 });
 
-/** A branch whose head the test moves. Each commit serves its files the way GitHub does for git/ref, git/trees and git/blobs. */
 function serveBranch(commits: Record<string, Record<string, string>>): { head: string } {
   const branch = { head: "" };
   github.on("GET", /^\/repos\/acme\/definitions\/git\/ref\/heads\/main$/, (_req, res) =>
@@ -240,7 +233,6 @@ function serveBranch(commits: Record<string, Record<string, string>>): { head: s
   return branch;
 }
 
-/** The factory-test definition as one commit's files: a folder the validator accepts. */
 const FACTORY_TEST: Record<string, string> = Object.fromEntries(
   walkFiles(DEF).map((p) => [relative(DEF, p), readFileSync(p, "utf8")]),
 );
@@ -249,13 +241,11 @@ const BROKEN = "b".repeat(40);
 const NEW = "c".repeat(40);
 
 describe("watching a registered repository for a new commit", () => {
-  /** Polls every 10 ms, so a test sees several polls in well under a second. */
   const fast = () => source({ pollSeconds: 0.01 });
   const refs = () => github.seen.filter((r) => r.path === "/repos/acme/definitions/git/ref/heads/main").length;
   const downloads = (sha: string) =>
     github.seen.filter((r) => r.path === `/repos/acme/definitions/git/trees/${sha}`).length;
 
-  /** Resolves once `cond` holds; fails after about five seconds. */
   async function until(cond: () => boolean): Promise<void> {
     for (let i = 0; i < 500 && !cond(); i++)
       await new Promise((r) => {

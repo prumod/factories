@@ -1,4 +1,3 @@
-# Test fixture: a minimal Open Factory Spec definition.
 schemaVersion: "0.1"
 name: factory-test
 description: >-

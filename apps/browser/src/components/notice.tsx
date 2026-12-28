@@ -1,4 +1,3 @@
-/** A centred, full-page message for the screens outside the shell (not allowed, signed out). */
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

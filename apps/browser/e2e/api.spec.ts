@@ -16,7 +16,6 @@ test("dashboard API requests without a session are rejected", async ({ page }) =
     expect(await r.json(), path).toEqual({ error: "sign in required" });
   }
 
-  // A session cookie the backend did not sign is no session.
   const forged = { Cookie: "__Host-factory_session=eyJsb2dpbiI6ImFkYS1vcGVyYXRvciJ9.forged" };
   expect((await page.request.get("/api/dashboard/me", { headers: forged })).status()).toBe(401);
 });

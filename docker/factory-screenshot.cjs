@@ -1,5 +1,3 @@
-// Usage: factory-screenshot URL OUT.png
-// Takes a full-page screenshot inside the sandbox (OpenSandbox has no screenshot call).
 const { chromium } = require("playwright");
 (async () => {
   const [url, out] = process.argv.slice(2);

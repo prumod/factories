@@ -1,9 +1,3 @@
-/**
- * A run whose calls to the sandbox fail while its agent works (an OpenSandbox server restart or a network blip), spec #282,
- * ticket #284: the agent runs as a background command, and the step reads its status until it ends. The factory's own parts
- * are real: the engine, the step handlers, Postgres and a git remote on disk. GitHub, OpenSandbox and Claude Code are fakes.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { describe, expect } from "vitest";
 
 import { GitHubIntake } from "../src/adapters/github.js";
@@ -34,7 +28,6 @@ const TRIAGE = {
   route: "plan",
 };
 
-/** An engine over a real database whose triage agent exits with `exitCode`. */
 function drivenEngine(
   db: PgDb,
   exitCode: number,
@@ -60,7 +53,7 @@ function drivenEngine(
   const dataDir = tmp("factory-data-");
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
-    ["cfg"]: config, // the context's field is `cfg`; the lint rule bans the identifier
+    ["cfg"]: config,
     db,
     intake: new GitHubIntake(gh, config.targetRepo, [
       {
@@ -85,7 +78,6 @@ function drivenEngine(
   return { eng: new Engine<StepCtx>(ctx), sb, clock, ref: `${gh.repo}#${ISSUE}` };
 }
 
-/** One scheduler tick with intake due, then the steps it started, run to their end. */
 async function cycle(eng: Engine<StepCtx>): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
@@ -107,7 +99,7 @@ describe("a run whose agent works while its calls to the sandbox fail", () => {
     expect(triageSteps.map((step) => `${step.id}:try ${step.try}:${step.status}`)).toEqual([
       `${run.id}-s2-t1:try 1:succeeded`,
     ]);
-    expect(states).toContain("plan"); // the run moved on from the step's result
+    expect(states).toContain("plan");
     expect(sb.created).toHaveLength(1);
     expect(clock.slept).toEqual([5000]);
   });
@@ -115,10 +107,9 @@ describe("a run whose agent works while its calls to the sandbox fail", () => {
   dbTest("a wait that reaches the step's time fails the step as a counted failure, and the sandbox goes", async () => {
     const { db } = await freshDb();
     const { eng, sb, clock, ref } = drivenEngine(db, 0);
-    sb.holdNextTurn(); // the agent never finishes
+    sb.holdNextTurn();
     const limitS = load(ENGINE_DEF).timeoutS("triage");
 
-    // The first tick moves the run into triage; the second starts its step, which fails when its time is spent.
     for (let tick = 0; tick < 2; tick++) await cycle(eng);
 
     const run = (await db.runForIssue(ref))!;
@@ -149,7 +140,6 @@ describe("a run whose agent works while its calls to the sandbox fail", () => {
       `${run.id}-s2-t1:try 1:succeeded`,
     ]);
     expect(sb.created).toHaveLength(1);
-    // One wait per unreachable read, each longer than the one before it.
     expect(clock.slept).toHaveLength(3);
     expect(clock.slept[1]!).toBeGreaterThan(clock.slept[0]!);
     expect(clock.slept[2]!).toBeGreaterThan(clock.slept[1]!);

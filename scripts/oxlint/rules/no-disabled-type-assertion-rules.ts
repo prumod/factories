@@ -1,6 +1,5 @@
 import { defineRule } from "@oxlint/plugins";
 
-/** The rules that keep type assertions out. An inline disable of any of them lets a cast through. */
 const defaultTypeAssertionRules = [
   "anti-slop/no-chained-type-assertions",
   "anti-slop/no-widen-then-assert",
@@ -12,12 +11,10 @@ const defaultTypeAssertionRules = [
 
 const directivePattern = /^\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?=\s|$)(.*)$/su;
 
-/** Rule names are compared with `@typescript-eslint/` read as `typescript/`. */
 function normalizeRuleName(rule: string): string {
   return rule.trim().replace(/^@?typescript-eslint\//u, "typescript/");
 }
 
-/** The rule names a disable directive lists, or null when the comment is not a disable directive. */
 function directiveRules(value: string): readonly string[] | null {
   const match = directivePattern.exec(value);
   if (match === null) return null;
@@ -35,7 +32,6 @@ function configuredAdditionalRules(option: unknown): readonly string[] {
   return additionalRules.filter((rule): rule is string => typeof rule === "string").map(normalizeRuleName);
 }
 
-/** Disallow inline disables of the type-assertion rules, and disables that name no rule at all. */
 export const noDisabledTypeAssertionRulesRule = defineRule({
   meta: {
     type: "problem",

@@ -1,4 +1,3 @@
-/** Shared setup of the stakes suites: the stores, the moves on them and the dashboard calls. Split from stakes.test.ts so vitest runs the suites in parallel. */
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StakeList, StakeSummary as ApiStakeSummary } from "@factory/api";
@@ -17,14 +16,8 @@ import { GH_TOKEN, implementResult, PLAN_OK, roleFor, usePostgres, world } from 
 import type { Dict, World } from "./step-harness.js";
 import { copyEngineDefinition } from "./engine-definition.js";
 
-// These tests run several IMPLEMENT steps, each with real git work.
 vi.setConfig({ testTimeout: 30_000 });
 
-/**
- * A definition copy with the given files under stakes/ and optional `scheduler` overrides in factory.yaml.
- * Its test command is `sh run-tests.sh`, as `world()` sets: the copy replaces the world's config, and the definition's
- * own `npm test` starts a real npm process in the VERIFY step, which takes tens of seconds on a busy host.
- */
 export function withStakes(files: Record<string, string>, scheduler?: Dict): string {
   const d = copyEngineDefinition();
   edit(join(d, "factory.yaml"), "test_command: npm test", "test_command: sh run-tests.sh");
@@ -50,23 +43,16 @@ export const RULE = "Never use the any type in new code.";
 export const NEW_STAKE = `---\ncheck: No new any.\nsuspended: false\n---\n${RULE}\n`;
 export const DAY_MS = 86_400_000;
 
-/** A world in IMPLEMENT on one store, and the moves the engine would make on that store. */
 export interface Staked {
   w: World;
   dir: string;
-  /** A run of the same factory that has just entered IMPLEMENT. */
   newRun(id: string, ticket?: Dict): Promise<Run>;
-  /** The run goes back to IMPLEMENT for a fix attempt. */
   fixAttempt(id: string): Promise<void>;
-  /** The next try of the run's current step. */
   step(id: string, tryNo?: number): Promise<Step>;
-  /** The engine's move back to IMPLEMENT after CI failed on the PR. */
   fixAttemptAfterCi(id: string): Promise<void>;
-  /** The run holds these stakes as unaided attachments before its first IMPLEMENT. Only #65 schedules this in production. */
   unaided(id: string, ...stakes: Array<string>): Promise<void>;
 }
 
-/** Each implement session adds its own file, so every step has a change to push. */
 export function changingAgent(w: World): void {
   let n = 0;
   w.results.implement = (c) =>
@@ -125,10 +111,8 @@ const postgres = usePostgres("stakes.test.ts");
 export const dbTest: typeof test.skip = postgres.dbTest;
 export const freshDb = postgres.freshDb;
 
-/** The same moves on a real database, through the calls the engine makes. */
 export function onPostgres(w: World, db: PgDb, dir: string): Staked {
   w.ctx.db = db;
-  // The push broker reads runs through the db it was built with, so it moves to the database too.
   w.ctx.pushBroker = createPushBroker({
     db,
     cfg: w.ctx.cfg,
@@ -191,7 +175,6 @@ export async function inPostgres(files: Record<string, string>, scheduler?: Dict
   return { ...s, url };
 }
 
-/** Run one IMPLEMENT step of the run; returns the prompt its agent received. */
 export async function implement(s: Staked, id: string, tryNo = 1): Promise<string> {
   const before = s.w.agentCalls.length;
   const step = await s.step(id, tryNo);
@@ -205,19 +188,16 @@ export const attachmentsOf = async (s: Staked, id: string) =>
 export const enforced = (id: string, ...stakes: Array<string>) =>
   stakes.map((stake) => ({ run_id: id, stake, kind: "enforced" }));
 
-/** Replace the definition's stake files, as a maintainer's edit and a config reload do. */
 export function editStakes(s: Staked, files: Record<string, string>): void {
   for (const [name, text] of Object.entries(files)) write(join(s.dir, "stakes", name), text);
   s.w.ctx.cfg = config.load(s.dir);
 }
 
-/** Delete a stake file and reload the definition, as a maintainer throwing out a stake does. */
 export function deleteStake(s: Staked, file: string): void {
   rmSync(join(s.dir, "stakes", file));
   s.w.ctx.cfg = config.load(s.dir);
 }
 
-/** Rename a stake file (optionally updating its contents) and reload the definition. */
 export function renameStake(s: Staked, from: string, to: string, text?: string): void {
   const dest = join(s.dir, "stakes", to);
   renameSync(join(s.dir, "stakes", from), dest);
@@ -232,17 +212,15 @@ export const STORES: Array<
   ["Postgres", dbTest, inPostgres],
 ];
 
-/** Run the run's IMPLEMENT through the step executor, as the engine does; returns the prompt its agent received. */
 export async function implemented(s: Staked, id: string): Promise<string> {
   const before = s.w.agentCalls.length;
   const step = await s.step(id);
-  await s.w.ctx.db.claimStep(step.id); // the engine claims a step before it executes it
+  await s.w.ctx.db.claimStep(step.id);
   await execute(s.w.ctx, step.id);
   expect((await s.w.ctx.db.getStep(step.id))!.status).toBe("succeeded");
   return s.w.agentCalls[before]!.command;
 }
 
-/** Move the run to GRADE and run one GRADE step. */
 export async function grade(s: Staked, id: string): Promise<Dict> {
   await s.w.ctx.db.move(id, "GRADE", "verifier passed");
   const step = await s.step(id);
@@ -262,7 +240,6 @@ export const graderSays =
   (...grades: Array<Dict>) =>
   (): Dict => ({ skill: "grade", grades });
 
-/** Two unaided attachments, graded: `docs` lapsed and `no-any` passed. The run is in GRADE. */
 export async function gradedWithLapse(start: (files: Record<string, string>) => Promise<Staked>): Promise<Staked> {
   const s = await start({
     "no-any.md": NEW_STAKE,
@@ -283,7 +260,6 @@ export async function gradedWithLapse(start: (files: Record<string, string>) => 
   return s;
 }
 
-/** Open the PR for the run's head; returns its body. */
 export async function openPr(s: Staked, id = "run-1"): Promise<string> {
   const { db } = s.w.ctx;
   const head = (await db.getRun(id))!.head_sha!;
@@ -298,21 +274,18 @@ export async function openPr(s: Staked, id = "run-1"): Promise<string> {
 
 export const MINUTE_MS = 60_000;
 
-/** Enter IMPLEMENT on the run (creating it if it is not run-1): its attachment kinds and whether RULE is in its prompt. */
 export async function nextRun(s: Staked, id: string): Promise<{ kinds: Array<string>; ruleInPrompt: boolean }> {
   if (id !== "run-1") await s.newRun(id);
   const prompt = await implemented(s, id);
   return { kinds: (await attachmentsOf(s, id)).map((a) => a.kind), ruleInPrompt: prompt.includes(RULE) };
 }
 
-/** Take the stake enforced and finish OPEN_PR; returns the clock time when OPEN_PR finished. */
 export async function memorized(s: Staked, id: string): Promise<number> {
   expect(await nextRun(s, id)).toEqual({ kinds: ["enforced"], ruleInPrompt: true });
   await openPr(s, id);
   return s.w.clock.now();
 }
 
-/** Graduate a single stake through its configured learning steps; returns when the graduating OPEN_PR finished. */
 export async function graduate(s: Staked): Promise<number> {
   const steps = s.w.ctx.cfg.scheduler.learning_steps_minutes;
   let at = await memorized(s, "run-1");
@@ -323,7 +296,6 @@ export async function graduate(s: Staked): Promise<number> {
   return at;
 }
 
-/** Take the stake unaided, grade it, and finish OPEN_PR; returns the clock time when OPEN_PR finished. */
 export async function recalled(
   s: Staked,
   id: string,
@@ -346,7 +318,6 @@ export async function recalled(
   return s.w.clock.now();
 }
 
-/** Assert the stake stays in its gap until `fromMs + days`, then comes back unaided and finishes OPEN_PR with `answer`. */
 export async function dueAfter(
   s: Staked,
   fromMs: number,
@@ -360,7 +331,6 @@ export async function dueAfter(
   return recalled(s, id, answer);
 }
 
-/** Graduate a single stake and lapse it `count` times, relearning between lapses; returns when the last lapse finished OPEN_PR. */
 export async function lapseTimes(
   s: Staked,
   count: number,
@@ -418,7 +388,6 @@ export const refuse = async (): Promise<never> => {
   throw new Error("no operator actions in these tests");
 };
 
-/** Query the dashboard HTTP API for the factory's active stakes and deleted-stake grade history. */
 export async function stakesApi(s: Staked): Promise<StakeList> {
   const cookie = sessionCookie;
   const app = createDashboardApp(
@@ -461,7 +430,6 @@ export async function stakesApi(s: Staked): Promise<StakeList> {
   return (await res.json()) as StakeList;
 }
 
-/** One active stake as reported by GET /api/dashboard/factories/:factory/stakes. */
 export async function stakeOf(s: Staked, name = "no-any"): Promise<ApiStakeSummary> {
   const found = (await stakesApi(s)).stakes.find((x) => x.name === name);
   if (!found) throw new Error(`no summary for stake ${name}`);

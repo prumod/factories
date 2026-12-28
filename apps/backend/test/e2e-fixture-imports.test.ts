@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { expect, test } from "vitest";
 
-/** Every file a module reaches through relative imports, as its source. */
 function reachable(entry: string, seen: Set<string> = new Set()): Set<string> {
   if (seen.has(entry)) return seen;
   seen.add(entry);

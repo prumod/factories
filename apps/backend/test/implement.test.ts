@@ -1,4 +1,3 @@
-/** IMPLEMENT and the push broker (doImplement in src/steps.ts). The world they run in is in step-harness.ts. */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -28,7 +27,6 @@ describe("IMPLEMENT and the push broker", () => {
       },
     });
     expect(w.mem.runs.get("run-1")).toMatchObject({ head_sha: head, branch: w.branch, base_sha: w.base });
-    // The push is recorded for the dashboard's workspace lane.
     expect(w.mem.outbox.flatMap((e) => (e.kind === "pushed" ? [e.payload] : []))).toEqual([
       { branch: w.branch, sha: head },
     ]);
@@ -36,7 +34,7 @@ describe("IMPLEMENT and the push broker", () => {
     expect(sh(w.remote, `git log -1 --format='%an <%ae>|%cn <%ce>|%s|%P' ${head}`)).toBe(
       `${a.name} <${a.email}>|${a.name} <${a.email}>|Add subtract|${w.base}`,
     );
-    expect(remoteSha(w.remote, "refs/heads/main")).toBe(w.base); // never the base branch
+    expect(remoteSha(w.remote, "refs/heads/main")).toBe(w.base);
     const files = w.sb.extracted[0]!;
     expect(files).toContain("workspace/.factory/plan.json");
     expect(files).not.toContain("workspace/.factory/feedback.json");
@@ -123,17 +121,16 @@ describe("IMPLEMENT and the push broker", () => {
     const w = await world("implement");
     const step = stepFor(w);
     w.results.implement = (c) => {
-      moveRun(w, "ESCALATED"); // e.g. the state timed out meanwhile
+      moveRun(w, "ESCALATED");
       return implementResult(c);
     };
     await expect(doImplement(w.ctx, w.run, step)).rejects.toBeInstanceOf(Superseded);
     expect(remoteSha(w.remote, `refs/heads/${w.branch}`)).toBeNull();
     expect(w.mem.runs.get("run-1")!.head_sha).toBeNull();
-    // Through execute: the step is interrupted, with no outcome.
     const w2 = await world("implement");
     const s2 = stepFor(w2);
     w2.results.implement = (c) => {
-      moveRun(w2, "implement"); // left and re-entered: a new state_seq
+      moveRun(w2, "implement");
       return implementResult(c);
     };
     await execute(w2.ctx, s2.id);
@@ -155,7 +152,6 @@ describe("IMPLEMENT and the push broker", () => {
     });
     let personHead = "";
     w.results.implement = (c) => {
-      // While the sandbox runs, a person commits on top of the agent's branch and pushes it to the remote.
       const clone = tmp("factory-person-");
       sh(
         clone,
@@ -167,7 +163,6 @@ describe("IMPLEMENT and the push broker", () => {
     };
     const step = stepFor(w);
     await execute(w.ctx, step.id);
-    // The push is refused: the step fails, the run keeps the agent's head, and the person's commit stays on the branch.
     expect(personHead).not.toBe(agentHead);
     expect(w.mem.steps.get(step.id)).toMatchObject({ status: "failed", outcome: null });
     expect(w.mem.steps.get(step.id)!.error).toContain("git push failed");
@@ -193,7 +188,6 @@ describe("IMPLEMENT and the push broker", () => {
       }),
     ],
   ] as const)("runImplement returns explicit ImplementOutcome kind %s", async (expectedKind, makeResult) => {
-    // result verification
     const w = await world("implement", { plan: PLAN_OK });
     w.results.implement = makeResult;
     const outcome = await runImplement(w.ctx, w.run, stepFor(w));
@@ -201,7 +195,6 @@ describe("IMPLEMENT and the push broker", () => {
   });
 
   test("a Worker wait request short-circuits doImplement before commit/bundle/push, snapshots once, and resumes with --continue from the snapshot", async () => {
-    // state verification
     const w = await world("implement", { plan: PLAN_OK });
     w.results.implement = (c) => {
       writeFileSync(join(c.root, "workspace/repo/src/draft.js"), "module.exports = 'wip';\n");
@@ -220,7 +213,6 @@ describe("IMPLEMENT and the push broker", () => {
     expect(w.sb.snapshots).toEqual([{ sandbox: "sb-1", snapshot: "snap-sb-1-1" }]);
     expect(w.sb.deleted).toEqual(["sb-1"]);
 
-    // Resuming from the snapshot skips loadInputs, keeps draft.js, runs claude --continue, and commits + pushes it.
     w.results.implement = (c) => {
       expect(c.command).toContain("claude -p --continue ");
       return { skill: "implement", status: "done", summary: "committed draft", commit_message: "Add draft", notes: "" };

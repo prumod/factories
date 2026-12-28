@@ -47,7 +47,6 @@ test.describe("dashboard access approval", () => {
       expect((await bob.request.get(`${deployment.url}${API}${path}`)).status(), path).toBe(401);
     }
 
-    // Signing in again keeps one pending request.
     await bob.goto(`${deployment.url}/runs`);
     await signInOnGitHub(bob, BOB);
     await expect(bob).toHaveURL(/\/awaiting-approval$/);
@@ -60,13 +59,11 @@ test.describe("dashboard access approval", () => {
   test("the owner sees pending, approved and denied people, approves one and denies another, and can still sign in afterwards", async ({
     browser,
   }) => {
-    // Two pending requests sign in.
     const bob = await signInFresh(browser, BOB);
     await expect(bob).toHaveURL(/\/awaiting-approval$/);
     const carol = await signInFresh(browser, CAROL);
     await expect(carol).toHaveURL(/\/awaiting-approval$/);
 
-    // Owner signs in and opens Access from the sidebar.
     const owner = await signInFresh(browser, ALLOWED.login);
     await expect(owner).toHaveURL(/\/runs$/);
     await owner.getByRole("complementary").getByRole("link", { name: "Access", exact: true }).click();
@@ -80,22 +77,18 @@ test.describe("dashboard access approval", () => {
     await expect(pending).toContainText(BOB);
     await expect(pending).toContainText(CAROL);
 
-    // Approve bob.
     await pending.getByRole("listitem").filter({ hasText: BOB }).getByRole("button", { name: "Approve" }).click();
     await expect(approved).toContainText(BOB);
     await expect(pending.getByRole("listitem").filter({ hasText: BOB })).toHaveCount(0);
 
-    // Deny carol.
     await pending.getByRole("listitem").filter({ hasText: CAROL }).getByRole("button", { name: "Deny" }).click();
     await expect(denied).toContainText(CAROL);
     await expect(pending.getByRole("listitem")).toHaveCount(0);
 
-    // Reloading still shows approved and denied lists.
     await owner.reload();
     await expect(approved).toContainText(BOB);
     await expect(denied).toContainText(CAROL);
 
-    // Carol (denied) signs in again: sees Not allowed, no data, and 401 on dashboard endpoints.
     await carol.goto(`${deployment.url}/runs`);
     await signInOnGitHub(carol, CAROL);
     await expect(carol).toHaveURL(/\/not-allowed$/);
@@ -104,7 +97,6 @@ test.describe("dashboard access approval", () => {
     expect((await carol.request.get(`${deployment.url}${API}/runs`)).status()).toBe(401);
     await carol.context().close();
 
-    // Bob (approved member) signs in: sees the sidebar, factories and runs.
     await deployment.seed.add({
       number: 101,
       title: "Member visible run",
@@ -118,12 +110,10 @@ test.describe("dashboard access approval", () => {
     await expect(sidebar.getByRole("button", { name: FACTORY_NAME })).toBeVisible();
     await expect(sidebar.getByRole("button", { name: SECOND_FACTORY_NAME })).toBeVisible();
     await expect(bob.getByRole("link", { name: "Member visible run" })).toBeVisible();
-    // Owner-only admin controls are hidden from members.
     await expect(sidebar.getByRole("link", { name: "Access", exact: true })).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: "Add a factory" })).toHaveCount(0);
     await bob.context().close();
 
-    // Owner can still sign in fresh after approvals and denials.
     await owner.context().close();
     const ownerAgain = await signInFresh(browser, ALLOWED.login);
     await expect(ownerAgain).toHaveURL(/\/runs$/);
@@ -134,7 +124,6 @@ test.describe("dashboard access approval", () => {
   });
 
   test("a member can use a run action, and gets 403 on owner-only endpoints", async ({ browser }) => {
-    // Seed a pending request for OTHER and approve via owner, plus a run awaiting plan approval.
     const pendingPage = await signInFresh(browser, OTHER.login);
     await expect(pendingPage).toHaveURL(/\/awaiting-approval$/);
     const secondPending = await signInFresh(browser, CAROL);
@@ -178,7 +167,6 @@ test.describe("dashboard access approval", () => {
     const runResp = await pendingPage.request.get(`${deployment.url}${API}/runs/${runId}`);
     expect((await runResp.json()).state).toBe("implement");
 
-    // Member can Stop, Continue, Cancel and Restart the run on /runs/:runId.
     await pendingPage.goto(`${deployment.url}/runs/${runId}`);
     const runHeader = pendingPage.getByRole("region", { name: "Run summary" });
     await runHeader.getByRole("button", { name: "Stop", exact: true }).click();
@@ -193,7 +181,6 @@ test.describe("dashboard access approval", () => {
     await expect(runHeader).toContainText("triage");
     await expect(runHeader).toContainText("Member replies to a Gate");
 
-    // Member gets 403 on registering a repository, connecting GitHub, and listing/approving/denying access requests.
     const origin = { Origin: deployment.url };
     expect((await pendingPage.request.get(`${deployment.url}${API}/repositories`)).status()).toBe(403);
     expect(

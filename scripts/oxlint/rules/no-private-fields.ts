@@ -1,6 +1,5 @@
 import { defineRule } from "@oxlint/plugins";
 
-/** Prefer TypeScript `private` modifiers over ES `#private` fields and methods. */
 export const noPrivateFieldsRule = defineRule({
   meta: {
     type: "suggestion",

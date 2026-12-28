@@ -1,7 +1,3 @@
-/**
- * Run Threads: the one conversation (0..1) bound to a run of a factory. The store holds only the
- * binding; a thread's milestones are derived from the run's records each time it is read.
- */
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -16,13 +12,9 @@ import type { RunViewSettings } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
 
 export interface RunThreads {
-  /** The factory's threads, newest first. */
   list(factory: string): Promise<Array<RunThreadSummary>>;
-  /** One thread of the factory with its run's milestones; null when the factory has no such thread. */
   read(factory: string, threadId: string): Promise<RunThreadDetail | null>;
-  /** Whether the run has a thread; null when the factory has no such run. */
   ofRun(factory: string, runId: string): Promise<RunThreadLookup | null>;
-  /** The run's thread, created when it has none; null when the factory has no such run. */
   getOrCreate(factory: string, runId: string): Promise<RunThreadSummary | null>;
 }
 

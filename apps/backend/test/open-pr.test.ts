@@ -1,4 +1,3 @@
-/** OPEN_PR, its wait for CI checks and the PR body (doOpenPr, waitForChecks and prBody in src/steps.ts). The world they run in is in step-harness.ts. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -32,7 +31,6 @@ describe("OPEN_PR", () => {
 
   test("a shutdown is not held by CI: the push hold ends once the PR is recorded, while the checks are still pending", async () => {
     const w = await verified();
-    // doImplement runs without execute(), which records a step's end: release the implement step's hold here.
     for (const step of w.mem.steps.values()) w.ctx.pushBroker.endRecorded(step.id);
     const run = structuredClone(w.mem.runs.get("run-1")!);
     let idleWhileChecksPend: boolean | null = null;
@@ -81,9 +79,8 @@ describe("OPEN_PR", () => {
     const opened = () => w.mem.outbox.filter((e) => e.kind === "pr_opened");
     expect(opened().map((e) => e.payload)).toEqual([{ number: pr.number, url: pr.html_url }]);
     expect(w.gh.comments[0]!.body).toContain(CFG.emit("pr-opened", { ...run, pr: { url: pr.html_url } }, {}));
-    expect(w.clock.slept).toEqual([1500]); // the link comment lands a second after the PR
+    expect(w.clock.slept).toEqual([1500]);
 
-    // Evidence branch: an orphan commit by the factory's git author holding the evidence files.
     const ev = `refs/heads/${w.branch}-evidence`;
     const a = CFG.raw.git_author;
     expect(sh(w.remote, `git log --format='%an <%ae>|%P|%s' ${ev}`)).toBe(
@@ -99,14 +96,13 @@ describe("OPEN_PR", () => {
     );
     expect(pr.body).not.toContain(GH_TOKEN);
 
-    // A second run of the step (a retry or a restart) finds the PR and the comment.
     const posts = w.gh.calls.filter((c) => c.startsWith("POST") && c.endsWith("/pulls")).length;
     const out2 = await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
     expect(out2.pr_number).toBe(pr.number);
     expect(w.gh.pulls).toHaveLength(1);
     expect(w.gh.calls.filter((c) => c.startsWith("POST") && c.endsWith("/pulls")).length).toBe(posts);
     expect(w.gh.calls.filter((c) => c === `PATCH /repos/${CFG.targetRepo}/pulls/${pr.number}`)).toHaveLength(1);
-    expect(opened()).toHaveLength(1); // the opening keeps its first time
+    expect(opened()).toHaveLength(1);
     expect([...w.gh.markers(7)]).toEqual([["run-1:pr", 1]]);
     expect(w.clock.slept).toEqual([1500]);
     expectNoGitHubToken(w);
@@ -132,9 +128,8 @@ describe("OPEN_PR", () => {
     expect(w.gh.pulls[0]).toMatchObject({ number: 90, state: "closed", title: "old", body: "old" });
     expect(w.gh.pulls[1]).toMatchObject({ number: out.pr_number, state: "open", head: w.branch });
     expect(w.mem.runs.get("run-1")!.pr).toMatchObject({ number: out.pr_number, url: w.gh.pulls[1]!.html_url });
-    expect(w.clock.slept).toEqual([1500]); // a new PR's link comment waits a second, as for any first opening
+    expect(w.clock.slept).toEqual([1500]);
 
-    // A retry reuses the new PR: the closed one is never patched.
     const again = await doOpenPr(w.ctx, run, stepFor(w, { id: "run-1-s4-t2", try: 2 }));
     expect(again.pr_number).toBe(out.pr_number);
     expect(w.gh.pulls).toHaveLength(2);
@@ -163,7 +158,7 @@ describe("OPEN_PR", () => {
   test("a verdict that no longer matches the branch head is invalidated: no PR", async () => {
     const w = await verified();
     const run = structuredClone(w.mem.runs.get("run-1")!);
-    sh(w.remote, `git update-ref refs/heads/${w.branch} ${w.base}`); // someone moved the branch
+    sh(w.remote, `git update-ref refs/heads/${w.branch} ${w.base}`);
     const out = await doOpenPr(w.ctx, run, stepFor(w));
     expect(out).toEqual({
       invalidated: true,
@@ -250,7 +245,6 @@ describe("OPEN_PR", () => {
         "2026-11-25T22:09:11.4576532Z     Received: null",
       ].join("\n");
     const out = await doOpenPr(w.ctx, run, stepFor(w));
-    // The engine turns a CI failure into the next attempt's feedback (fixOrEscalate with source "ci").
     const fixRun = moveRun(w, "implement", { fix_attempts: 1, feedback: { source: "ci", checks: out.ci_detail } });
     let seen = "";
     w.results.implement = (call) => {
@@ -382,7 +376,7 @@ describe("wait_for_checks timing", () => {
     w.gh.workflowRuns = async () => [];
     expect(await waitForChecks(w.ctx, "abc")).toEqual(["none", []]);
     expect(w.clock.slept.every((ms) => ms === 20_000)).toBe(true);
-    expect(w.clock.slept).toHaveLength(10); // 180 s / 20 s, then the first poll past 180 s answers
+    expect(w.clock.slept).toHaveLength(10);
     const w2 = await world("OPEN_PR");
     w2.gh.workflowRuns = async () => [{ name: "ci", status: "in_progress" }];
     expect(await waitForChecks(w2.ctx, "abc")).toEqual(["timeout", []]);

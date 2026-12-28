@@ -13,11 +13,8 @@ export default defineConfig({
     ],
   },
   test: {
-    // Each worker starts real git processes and creates databases. VITEST_MAX_WORKERS overrides this cap.
     maxWorkers: Math.min(6, availableParallelism()),
     include: ["test/**/*.test.{ts,tsx}"],
-    // CI runs on runners that share one host with each other and with the factory (docs/running.md, "CI runner
-    // host"). There, a test that takes 0.5 s alone has taken over 5 s (#238), so the limit catches hangs only.
     ...(process.env.CI && { testTimeout: 30_000 }),
     globalSetup: ["test/require-db-in-ci.ts"],
     setupFiles: ["test/clear-git-env.ts", "test/remove-tmp-dirs.ts"],

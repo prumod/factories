@@ -1,9 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-/**
- * Call after a run action reached the factory, whether it was done or refused (a 409 means the browser's copy is stale):
- * the run, the runs list and, for an action taken in a Run Thread, that thread are read again.
- */
 export function invalidateAfterRunAction(
   queryClient: QueryClient,
   runId: string,

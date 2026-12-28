@@ -1,4 +1,3 @@
-/** Unit tests for batched OCR + agy code review (src/ocr-review.ts) and its VERIFY integration. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -66,10 +65,10 @@ describe("ocr-review pure helpers", () => {
     );
     const lines = new Map([
       ["a.ts", 250],
-      ["b.ts", 200], // 250 + 200 > 400 -> starts new batch
-      ["c.ts", 100], // 200 + 100 <= 400 -> same batch
-      ["d.ts", 500], // > 400 -> alone in its own batch
-      ["e.ts", 20], // starts new batch
+      ["b.ts", 200],
+      ["c.ts", 100],
+      ["d.ts", 500],
+      ["e.ts", 20],
       ["README.md", 10],
     ]);
     const batches = buildBatches(groups, lines, 4, 400);
@@ -172,7 +171,6 @@ describe("VERIFY code_review integration", () => {
         status: "skipped",
         verdict: "error",
       });
-      // Shadow artifact is saved locally, NOT added to evidence_files (so it never pushes to GitHub).
       const localShadow = join(w.ctx.dataDir!, "runs", "run-1", "shadow-review", `${step.id}.json`);
       expect(existsSync(localShadow)).toBe(true);
       expect(v.evidence_files.every((p: string) => !p.includes("shadow-review"))).toBe(true);
@@ -231,7 +229,7 @@ describe("VERIFY code_review integration", () => {
     w.ctx.cfg.raw.code_review = { enabled: true, mode: "shadow", provider: "agy-ocr", model: "test-model" };
     try {
       const v = await doVerify(w.ctx, run, step);
-      expect(v.verdict).toBe("pass"); // shadow mode NEVER fails VERIFY
+      expect(v.verdict).toBe("pass");
       expect(v.shadow_review).toMatchObject({
         mode: "shadow",
         status: "ok",
@@ -241,11 +239,9 @@ describe("VERIFY code_review integration", () => {
       expect(v.shadow_review.checks).toEqual([
         { name: "[custom:src/*.js] edge-case", result: "fail", detail: "src/sub.js:1 missing NaN check" },
       ]);
-      // Auth token must have been cleaned up from the sandbox.
       const sbRoot = w.sb.roots.get("sb-2")!;
       expect(existsSync(join(sbRoot, "home/agent/.gemini/antigravity-cli/antigravity-oauth-token"))).toBe(false);
       expect(existsSync(join(sbRoot, "workspace/.factory/.agy-oauth-stage"))).toBe(false);
-      // Local shadow-review artifact records both primary and shadow verdicts.
       const saved = JSON.parse(
         readFileSync(join(w.ctx.dataDir!, "runs", "run-1", "shadow-review", `${step.id}.json`), "utf8"),
       );

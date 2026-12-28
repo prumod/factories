@@ -1,4 +1,3 @@
-/** Owner-only dashboard access management: view pending, approved and denied requests and decide pending ones. */
 import type { AccessRequest, AccessRequestStatus } from "@factory/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";

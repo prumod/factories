@@ -1,12 +1,3 @@
-/**
- * One run through the whole blueprint, triage -> plan -> implement -> verify, and the core's OPEN_PR phase.
- *
- * The factory's own parts are real: the engine, the step handlers, the redaction, Postgres
- * and a git remote on disk. Only the outside services are fakes: GitHub,
- * OpenSandbox and Claude Code. The factory process dies while OPEN_PR waits for CI, after
- * the PR exists and its link is posted. A new process then takes the run over from the
- * database. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
@@ -36,8 +27,6 @@ const { dbTest, freshDb, opened } = usePostgres("restart-takeover.test.ts");
 const ISSUE = 7;
 const TITLE = "Add subtraction";
 const CI_OK = [{ name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" }];
-
-// ---- the agent's work, as Claude Code would leave it in the sandbox ----
 
 const TRIAGE = {
   skill: "triage",
@@ -71,7 +60,6 @@ function implementOk(call: AgentCall): Dict {
 
 function verifyOk(call: AgentCall): Dict {
   const head = JSON.parse(readFileSync(join(call.root, "workspace/.factory/verify-context.json"), "utf8")).head_sha;
-  // The agent saw the token in its own run output; the factory redacts it before storing or publishing.
   writeIn(call.root, "workspace/.factory/evidence/notes.txt", `checked with ${GH_TOKEN}\n`);
   return {
     skill: "verify",
@@ -85,9 +73,6 @@ function verifyOk(call: AgentCall): Dict {
   };
 }
 
-// ---- the outside world: the same services for the whole run, across the factory's restart ----
-
-/** A clock whose sleeps only advance time, so the 1.5 s comment ordering and CI waits cost nothing. */
 class FakeClock implements Clock {
   t = 1_000_000;
   slept: Array<number> = [];
@@ -158,7 +143,6 @@ function outside(): Outside {
   };
 }
 
-/** The factory process: the real engine, the real step executor, and its own database connection. */
 function factory(db: PgDb, o: Outside): Engine<StepCtx> {
   const githubToken = async () => GH_TOKEN;
   const ctx: EngineCtx<StepCtx> = {
@@ -179,7 +163,6 @@ function factory(db: PgDb, o: Outside): Engine<StepCtx> {
   return new Engine<StepCtx>(ctx);
 }
 
-/** One scheduler tick with intake due, then the steps it started, run to their end. */
 async function cycle(eng: Engine<StepCtx>): Promise<void> {
   eng.lastIntake = 0;
   await eng.tick();
@@ -206,12 +189,10 @@ describe("the whole run", () => {
         const first = await freshDb();
         const db1 = first.db;
 
-        // ---- phase A: the factory runs until OPEN_PR's first CI check, where the process dies ----
         let crashed = false;
         o.gh.workflowRuns = async () => {
           if (!crashed) {
             crashed = true;
-            // The PR exists and its link is posted. From here the old process can record nothing.
             opened.splice(opened.indexOf(db1), 1);
             await db1.close();
           }
@@ -221,7 +202,6 @@ describe("the whole run", () => {
         for (let i = 0; i < 30 && !crashed; i++) await cycle(eng1);
         expect(crashed).toBe(true);
 
-        // ---- phase B: a new process on a new connection takes the run over ----
         const db = new PgDb({ connectionString: first.url });
         opened.push(db);
         await db.migrate();
@@ -238,7 +218,6 @@ describe("the whole run", () => {
         const run = await runUntilDone(eng2, db, ref);
         const branch = runBranch(ISSUE, TITLE, run.id);
 
-        // ---- the run: the state history and the step rows ----
         expect(run.id).toBe(died.id);
         expect((await db.states(run.id)).map((s) => s.state)).toEqual([
           "RECEIVED",
@@ -261,7 +240,6 @@ describe("the whole run", () => {
         expect(o.agentCalls.map((c) => c.skill)).toEqual(["triage", "plan", "implement", "verify"]);
         expect(await db.openRuns(o.cfg.name)).toEqual([]);
 
-        // ---- the PR: created once, updated on the retry, and labelled ----
         expect(o.gh.pulls).toHaveLength(1);
         const pr = o.gh.pulls[0]!;
         expect(pr).toMatchObject({
@@ -277,17 +255,14 @@ describe("the whole run", () => {
         expect(steps.at(-1)!.outcome).toMatchObject({ pr_number: pr.number, pr_url: pr.html_url, ci: "success" });
         expect(o.gh.calls.filter((c) => c === `POST /repos/${o.gh.repo}/pulls`)).toHaveLength(1);
         expect(o.gh.calls.filter((c) => c.startsWith(`PATCH /repos/${o.gh.repo}/pulls/`))).toHaveLength(1);
-        // The new PR is the only one that waits: a retry with a PR already open does not sleep before its link comment.
         expect(o.clock.slept).toEqual([1500]);
 
-        // ---- the issue: every comment posted once, with its key ----
         expect(o.gh.comments).toHaveLength(2);
         expect(o.gh.calls.filter((c) => c === `POST /repos/${o.gh.repo}/issues/${ISSUE}/comments`)).toHaveLength(2);
         const markers = o.gh.markers(ISSUE);
         expect([...markers.keys()].sort()).toEqual([`${run.id}:comment:triage:2`, `${run.id}:pr`].sort());
         for (const [key, count] of markers) expect([key, count]).toEqual([key, 1]);
 
-        // ---- redaction: stored and posted text never carries the token; the redacted form does ----
         const postedText = [...o.gh.comments.map((c) => c.body), pr.title, pr.body].join("\n");
         expect(postedText).not.toContain(GH_TOKEN);
         expect(postedText).toContain("[REDACTED]");
@@ -300,7 +275,6 @@ describe("the whole run", () => {
         const evidenceBranch = `${branch}-evidence`;
         expect(sh(o.remote, `git show refs/heads/${evidenceBranch}:notes.txt`)).toBe("checked with [REDACTED]");
 
-        // ---- the sandboxes: the token never reached one; Claude ran on the OAuth token alone; each was destroyed ----
         const claude = o.sb.commands.filter((c) => c.command.startsWith("unset ANTHROPIC_API_KEY;"));
         expect(claude).toHaveLength(4);
         for (const c of claude) {
@@ -314,18 +288,16 @@ describe("the whole run", () => {
         for (const c of o.sb.created) expect(JSON.stringify(c)).not.toContain(GH_TOKEN);
         for (const root of o.sb.roots.values()) {
           for (const f of walkFiles(root)) {
-            if (f.includes("/workspace/.factory/")) continue; // the agent's own output, not the factory's
+            if (f.includes("/workspace/.factory/")) continue;
             expect(readFileSync(f).includes(GH_TOKEN), f).toBe(false);
           }
         }
         expect(o.sb.created).toHaveLength(4);
         expect([...o.sb.deleted].sort()).toEqual([...o.sb.roots.keys()].sort());
 
-        // ---- the git remote: the run branch is the verified head; the evidence branch sits beside it ----
         expect(remoteSha(o.remote, `refs/heads/${evidenceBranch}`)).not.toBeNull();
         expect(existsSync(join(o.dataDir, "runs", run.id, "repo"))).toBe(true);
 
-        // ---- one more tick after the run is done changes nothing ----
         await cycle(eng2);
         expect(o.gh.pulls).toHaveLength(1);
         expect(o.gh.comments).toHaveLength(2);

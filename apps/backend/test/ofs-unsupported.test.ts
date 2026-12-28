@@ -8,8 +8,6 @@ import type { Dict } from "../src/config.js";
 import { validate } from "./helpers.js";
 import { flatOfs, flatOfsWithMeasures, writeOfsFile } from "./ofs-definition.js";
 
-/** Spec features this factory cannot run (#331): a feature that changes what a run does or can access is rejected at load. */
-
 function rejects(root: string, reason: RegExp): void {
   const checked = validate(root);
   expect(() => load(root)).toThrow(reason);

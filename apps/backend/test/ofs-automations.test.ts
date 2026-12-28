@@ -1,10 +1,3 @@
-/**
- * Warp's automation syntax in a 0.1 definition (issue #329): filters as a plain list, `in` or `not_in`; the GitHub
- * events `issue_assigned`, `issue_labeled`, `issue_commented` and `pull_request_commented`; schedules written as
- * `provider: schedule`, `event: cron_fired`, `schedule: {cron}`; and `stage` for the Stage an automation starts at.
- *
- * Each test loads a definition from disk and polls its intake against the fake GitHub, so it proves what starts a run.
- */
 import { describe, expect, test } from "vitest";
 
 import { automationIntake } from "../src/adapters/automations.js";
@@ -35,7 +28,6 @@ const assigned = (login: string, by: string, at: string) => ({
   created_at: at,
 });
 
-/** A flat 0.1 definition whose automations are `automations` (front matter by name). */
 function definition(automations: Record<string, string>): string {
   const root = flatOfs();
   for (const [name, front] of Object.entries(automations)) {
@@ -47,7 +39,6 @@ function definition(automations: Record<string, string>): string {
 const github = (event: string, filter: string) =>
   `triggers:\n  - provider: github\n    event: ${event}\n    filter: ${filter}\n`;
 
-/** The (automation, issue number) pairs the definition's intake finds on `gh`. */
 async function started(root: string, gh: FakeGitHub): Promise<Array<[string, number]>> {
   const polled = await automationIntake(load(root), gh, { now: () => NOW }).poll();
   return polled.map(([name, ticket]) => [name, ticket.number]);
@@ -343,7 +334,6 @@ describe("a listing or a timeline that reaches its cap is reported, not dropped 
     ...over,
   });
 
-  /** A GitHub whose listing and timelines hold `rows` rows each, with the cap they were asked for recorded. */
   function crowded(rows: number, asked: Array<number>): FakeGitHub {
     const gh = new FakeGitHub(REPO);
     gh.paged = async (path, _params, limit) => {
@@ -534,7 +524,6 @@ describe("schedules", () => {
   const schedule = (cron: string, extra = "") =>
     `triggers:\n  - provider: schedule\n    event: cron_fired\n    schedule: {cron: '${cron}'}\n${extra}`;
 
-  /** The refs the intake finds when polled at each of `times`, with the refs that appear at all. */
   async function refsAt(root: string, ...times: Array<string>): Promise<Array<Array<string>>> {
     const factory = load(root);
     const gh = new FakeGitHub(REPO);

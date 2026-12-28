@@ -1,4 +1,3 @@
-/** Run Thread controls for Questions and Gates, fenced by the displayed state sequence. */
 import type { RunThreadPrompt } from "@factory/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
@@ -11,28 +10,22 @@ import type { ReactNode } from "react";
 import { runAction, SignedOut } from "@/lib/api";
 import { invalidateAfterRunAction } from "@/lib/run-action-cache";
 
-/** Prompts that represent an operator wait gate in a Run Thread (excludes terminal escalations). */
 export type GatePrompt = Exclude<RunThreadPrompt, { kind: "escalation" }>;
 
-/** True when a thread prompt represents an active gate with operator controls. */
 export function isGatePrompt(prompt: RunThreadPrompt | null): prompt is GatePrompt {
   return prompt !== null && prompt.kind !== "escalation";
 }
 
-/** What the controls act on: the thread, the run it is bound to, and the prompt it waits on. */
 export interface GateTarget {
   factory: string;
   threadId: string;
   runId: string;
-  /** The run's `stateSeq` as the thread showed it: every decision names the gate it decides, and no newer one. */
   stateSeq: number;
-  /** What the run is waiting on, from the thread's prompt. */
   prompt: GatePrompt;
 }
 
 type Action = "answer" | "reply";
 
-/** Explicit submission lifecycle of one gate instance (remounted per `stateSeq`). */
 export type SubmitState =
   | { kind: "idle" }
   | { kind: "submitting"; action: Action }
@@ -43,7 +36,6 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled gate prompt: ${JSON.stringify(value)}`);
 }
 
-/** The request body of `action`. `option` is the selected Question choice. */
 function actionBody(action: Action, stateSeq: number, text: string, option?: string) {
   switch (action) {
     case "answer":
@@ -78,7 +70,6 @@ function renderGateView(
         placeholder: prompt.choices.length > 0 ? "Choose an answer below, or write your own" : "Write your answer",
         actions: (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {/* A choice is the answer as the Worker wrote it: one click sends it, whatever the box holds. */}
             {prompt.choices.map((choice, i) => (
               <Button
                 key={`${i}:${choice}`}
@@ -125,16 +116,11 @@ function renderGateView(
   }
 }
 
-/**
- * Mount it with a key that changes whenever the run moves (its `stateSeq`): a
- * gate that comes back after a revised plan is then a new set of controls, not the submitted one.
- */
 export function RunThreadGate({ target }: { target: GateTarget }) {
   const { factory, threadId, runId, stateSeq, prompt } = target;
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({ kind: "idle" });
-  // Mirrors submitState synchronously so a second click in the same tick before React re-renders is ignored.
   const submitStateRef = useRef<SubmitState>(submitState);
 
   function setSubmit(next: SubmitState) {
@@ -152,7 +138,6 @@ export function RunThreadGate({ target }: { target: GateTarget }) {
         threadId,
       });
       if (!response.ok) {
-        // The run is not at this gate any more (or the request was refused): show why, and read the run again.
         setSubmit({ kind: "error", message: response.error });
         return;
       }

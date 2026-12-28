@@ -9,16 +9,10 @@ on:
         required: false
         default: "main"
 
-# No token permissions unless a job grants them.
 permissions: {}
 
 jobs:
   build-image:
-    # A draft pull request is not deployed: there is one staging stack, and a stack of draft pull requests
-    # would each replace the last deploy. Marking a draft ready deploys it.
-    # Fork pull requests are not deployed: this job runs on this host, so a fork's code must never reach it.
-    # Dependabot pull requests are not deployed: their token cannot push the image, and each one would hold the
-    # factory-deploy runner that production deploys wait for.
     if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     concurrency:
       group: build-staging-image-${{ github.event.pull_request.number || github.ref }}
@@ -52,7 +46,6 @@ jobs:
           file: Dockerfile
           push: true
           tags: ghcr.io/${{ github.repository }}:staging-${{ steps.meta.outputs.sha }}
-          # A run waiting for its incident's fix continues once this commit contains it.
           build-args: FACTORY_REVISION=${{ steps.meta.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

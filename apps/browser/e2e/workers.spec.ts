@@ -97,11 +97,9 @@ test("a Worker page shows model, reasoning level, Runner, skills, MCP servers an
   await expect(field("Reasoning level")).toHaveText(/default/i);
   await expect(field("MCP servers")).toHaveText("None");
   await expect(field("Secrets")).toHaveText("CLAUDE_CODE_OAUTH_TOKEN");
-  // Values the agent takes from workerDefaults say so.
   await expect(field("Model").getByText("Default", { exact: true })).toBeVisible();
   await expect(field("Runner").getByText("Default", { exact: true })).toBeVisible();
 
-  // The agent's own skill replaces the repo-wide skill of its name.
   const skills = field("Skills").getByRole("listitem");
   await expect(skills).toHaveCount(6);
   await expect(skills.filter({ hasText: "local-check" })).toContainText("Only the implementer has this skill.");
@@ -114,7 +112,6 @@ test("a Worker page shows model, reasoning level, Runner, skills, MCP servers an
   for (const skill of ["triage", "implement", "verify", "grade"])
     await expect(skills.filter({ has: page.getByText(skill, { exact: true }) })).toHaveCount(1);
 
-  // The reviewer sets its own model, and uses the repo-wide plan skill.
   await page.goto("/factories/e2e-factory/workers/reviewer");
   await expect(field("Model")).toContainText("claude-e2e-review");
   await expect(field("Model").getByText("Default", { exact: true })).toHaveCount(0);
@@ -133,7 +130,6 @@ test("the prompt tab shows the Worker's prompt", async ({ page }) => {
   await open(page, "/factories/e2e-factory/workers/reviewer", "reviewer");
   await page.getByRole("tab", { name: "Prompt" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("Run the tests and review the diff.");
-  // The licence comment in worker.md is not part of the prompt.
   await expect(page.getByRole("tabpanel")).not.toContainText("MIT License");
 });
 
@@ -224,7 +220,6 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
   await expect(rows.nth(1)).toContainText("push refused for [REDACTED]");
   await expect(page.getByRole("tabpanel")).not.toContainText("fail");
 
-  // The reviewer's rejected try is on the reviewer's page only.
   await page.goto("/factories/e2e-factory/workers/reviewer");
   await page.getByRole("tab", { name: "Tries" }).click();
   await expect(
@@ -235,7 +230,6 @@ test("a Worker page lists its recent tries across runs with their outcome, newes
   ).toHaveCount(1);
   await expect(page.getByRole("tabpanel")).toContainText("Rejected");
 
-  // A row opens its try on the run page.
   await page.goto("/factories/e2e-factory/workers/implementer");
   await page.getByRole("tab", { name: "Tries" }).click();
   await page.getByRole("link", { name: "Older run" }).click();

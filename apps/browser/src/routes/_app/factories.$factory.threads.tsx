@@ -1,4 +1,3 @@
-/** A factory's Run Threads, newest first. */
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 

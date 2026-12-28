@@ -1,10 +1,3 @@
-/**
- * Reads a stored Transcript, for every backend consumer: the run timeline's ticks and subagents, the
- * step runner's models used and final result. One function per Harness
- * turns its lines into the same events. Lines split on `\n` only, so line numbers agree with the raw
- * view, and a raw U+2028 inside a JSON string stays inside its line. The text read here is the
- * stored file, which the step runner has already redacted.
- */
 import type {
   SubagentRun,
   ToolTick,
@@ -21,11 +14,8 @@ import type { Json } from "./json.js";
 import { codepointCompare } from "./paths.js";
 
 export interface Transcript {
-  /** The agent's own events, in order. A subagent's events are nested in its call's `activity`. */
   events: Array<TranscriptEvent>;
-  /** How many lines the file has: the count the raw view and the ticks share. */
   lineCount: number;
-  /** Every model the transcript names, once each, sorted by code point. */
   models: Array<string>;
 }
 
@@ -42,18 +32,14 @@ function msFromSeconds(v: unknown): number | null {
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
 const isToolCall = (e: TranscriptEvent): e is TranscriptToolCall => e.kind === "tool";
 
-/** Tools that start a subagent in Claude Code. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
-/** Where the agent's repository sits in its sandbox: paths are shown relative to it. */
 const REPO = "/workspace/repo/";
 
-/** The file a call's input names, relative to the repository; "" when it names none. */
 function repoFile(input: Json): string {
   const path = text(input.file_path) || text(input.notebook_path) || text(input.path);
   return path.startsWith(REPO) ? path.slice(REPO.length) : path;
 }
 
-/** What a call did, in one line. */
 function summarise(input: Json): string {
   const what =
     text(input.command) ||
@@ -66,10 +52,8 @@ function summarise(input: Json): string {
   return firstLine(what);
 }
 
-/** The tool and what it did, in one line: "Bash: npm test". */
 const toolLabel = (c: TranscriptToolCall) => `${c.name}: ${c.summary}`;
 
-/** A call that has no result yet. */
 function newToolCall(id: string, name: string, input: Json, line: number, parentId: string | null): TranscriptToolCall {
   return {
     kind: "tool",
@@ -87,7 +71,6 @@ function newToolCall(id: string, name: string, input: Json, line: number, parent
   };
 }
 
-/** A tool result's text: a string, or its blocks. */
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -97,13 +80,11 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
-/** Claude Code's `stream-json` lines. */
 function readClaude(lines: Array<ParsedLine>): Adapted {
   const events: Array<TranscriptEvent> = [];
   const models: Array<string> = [];
   const calls = new Map<string, TranscriptToolCall>();
   const times = new Map<number, number>();
-  // A turn's next text block joins its message only while nothing came between them.
   const turnOf = new WeakMap<TranscriptMessage, string>();
   const containerOf = (parent: string | null) => (parent && calls.get(parent)?.activity) || events;
 
@@ -181,11 +162,6 @@ function readClaude(lines: Array<ParsedLine>): Adapted {
   return { events, models };
 }
 
-/**
- * `agy --output-format stream-json` lines: `init`, `step_update` and `result`. A step sends several
- * updates under one `step_index` of its conversation, and a subagent's steps carry the subagent's
- * own `conversation_id`. A resumed session may count its steps from zero again.
- */
 function readAgy(lines: Array<ParsedLine>): Adapted {
   const events: Array<TranscriptEvent> = [];
   const models: Array<string> = [];
@@ -200,7 +176,6 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
       if (!subagentCalls.has(conversation)) session++;
       if (isObject(line.init) && stringOrNull(line.init.model)) models.push(line.init.model as string);
     } else if (line.event === "result" && isObject(line.result)) {
-      // A subagent's own result ends the subagent, not the session: its parent call is still running.
       const subagent = subagentCalls.get(text(line.conversation_id));
       (subagent?.activity ?? events).push({
         kind: "finish",
@@ -287,14 +262,8 @@ function readAgy(lines: Array<ParsedLine>): Adapted {
   return { events, models };
 }
 
-/** The adapter of each Harness: a new one is a type error until it has an adapter here. */
 const ADAPTERS: Record<Harness, (lines: Array<ParsedLine>) => Adapted> = { claude: readClaude, agy: readAgy };
 
-/**
- * The events of a stored transcript. The step's Harness picks the adapter; a step with none
- * stored, or with a value this version does not know, is a Claude step. A line that is not a JSON
- * object still counts as a line.
- */
 export function readTranscript(provider: Harness, stored: string): Transcript {
   const raw = stored.split("\n");
   if (raw.at(-1) === "") raw.pop();
@@ -304,14 +273,13 @@ export function readTranscript(provider: Harness, stored: string): Transcript {
       const value: unknown = JSON.parse(line);
       if (isObject(value)) lines.push({ index, value });
     } catch {
-      // Not a JSON line, or a tail that starts mid-line.
+      return;
     }
   });
   const adapted = (Object.hasOwn(ADAPTERS, provider) ? ADAPTERS[provider] : ADAPTERS.claude)(lines);
   return { ...adapted, lineCount: raw.length, models: [...new Set(adapted.models)].sort(codepointCompare) };
 }
 
-/** The run timeline's ticks and subagent lanes. */
 export function toolCalls(transcript: Transcript): TryToolCalls {
   const tick = (c: TranscriptToolCall): ToolTick => ({
     label: toolLabel(c),
@@ -338,7 +306,6 @@ export function toolCalls(transcript: Transcript): TryToolCalls {
   return { lines: transcript.lineCount, calls: top.map(tick), subagents };
 }
 
-/** The last session's outcome, for a step that wrote no result file. */
 export function finalResult(transcript: Transcript): { subtype: string; result: string } | null {
   const last = transcript.events.filter((e): e is TranscriptFinish => e.kind === "finish").at(-1);
   return last ? { subtype: last.subtype ?? "", result: last.text ?? "" } : null;

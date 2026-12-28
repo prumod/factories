@@ -14,7 +14,6 @@ export const Route = createFileRoute("/_app/factories/$factory/automations")({ c
 const PROVIDERS: Record<string, string> = { github: "GitHub" };
 const EVENTS: Record<string, string> = { issue_assigned: "Issue assigned" };
 
-/** What a filter excludes: drawn only when it excludes something, so a trigger with no exclusion looks as before. */
 function Exclusion({ term, values }: { term: string; values: Array<string> }) {
   if (values.length === 0) return null;
   return (

@@ -1,4 +1,3 @@
-/** The OpenSandbox client (src/opensandbox.ts) against a local fake of the lifecycle and execd APIs. */
 import type { ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -47,7 +46,6 @@ function sse(events: Array<Record<string, unknown> | string>): string {
 beforeEach(async () => {
   slept.length = 0;
   fake = await new HttpFake().start();
-  // The endpoint names a host only the server knows; the client must keep its own base URL.
   fake.on("GET", /^\/v1\/sandboxes\/sb-1\/endpoints\/44772$/, (_r, res) =>
     json(res, 200, { endpoint: `opensandbox-internal:8090${PROXY}`, headers: { "X-Execd": "e" } }),
   );
@@ -75,7 +73,7 @@ describe("the sandbox spec", () => {
       "-c",
       `mkdir -p /workspace ${SANDBOX_HOME} && chown 1000:1001 /workspace ${SANDBOX_HOME} || true; exec tail -f /dev/null`,
     ]);
-    expect(body.timeout).toBe(60); // at least a minute
+    expect(body.timeout).toBe(60);
     expect(body.env).toEqual({ PATH: SANDBOX_PATH, HOME: SANDBOX_HOME, A: "1" });
     expect(body).not.toHaveProperty("volumes");
     expect(JSON.stringify(body)).not.toMatch(/GITHUB|ANTHROPIC/);
@@ -96,7 +94,6 @@ describe("the sandbox spec", () => {
   });
 
   test("restoreFrom emits snapshotId without image while keeping tools volume, egress, and create-time env", () => {
-    // result verification
     const body = sandboxSpec(opts({ restoreFrom: "snap-42", timeoutS: 900 }), "tools-pvc");
     expect(body).not.toHaveProperty("image");
     expect(body.snapshotId).toBe("snap-42");
@@ -195,14 +192,13 @@ describe("lifecycle", () => {
       (r, res) => void res.writeHead(r.path.endsWith("gone") ? 404 : 500).end(),
     );
     await client.delete("gone");
-    await client.delete("boom"); // logged, not thrown
-    await new OpenSandbox("http://127.0.0.1:1", KEY).delete("x"); // connection refused: logged, not thrown
+    await client.delete("boom");
+    await new OpenSandbox("http://127.0.0.1:1", KEY).delete("x");
     fake.on("GET", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(503).end());
     await expect(client.list()).rejects.toThrow("list sandboxes: HTTP 503");
   });
 
   test("snapshot posts to /sandboxes/:id/snapshots and waits until Ready; deleteSnapshot tolerates 404 and errors", async () => {
-    // communication verification
     let polls = 0;
     fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => json(res, 202, { id: "snap-1" }));
     fake.on("GET", /^\/v1\/snapshots\/snap-1$/, (_r, res) =>
@@ -236,7 +232,6 @@ describe("snapshots", () => {
   const SNAP = "snap-1";
 
   test("snapshot posts to the sandbox and returns the id once the snapshot is Ready", async () => {
-    // result verification
     let polls = 0;
     fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) =>
       json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }),
@@ -253,7 +248,6 @@ describe("snapshots", () => {
   });
 
   test("snapshot fails with the reason and message when the snapshot ends Failed", async () => {
-    // result verification
     fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) =>
       json(res, 202, { id: SNAP, sandboxId: "sb-1", status: { state: "Creating" } }),
     );
@@ -267,13 +261,11 @@ describe("snapshots", () => {
   });
 
   test("snapshot names the sandbox in its HTTP error", async () => {
-    // result verification
     fake.on("POST", /^\/v1\/sandboxes\/sb-1\/snapshots$/, (_r, res) => void res.writeHead(409).end("not running"));
     await expect(client.snapshot("sb-1")).rejects.toThrow("snapshot sandbox sb-1: HTTP 409: not running");
   });
 
   test("restore creates a sandbox from snapshotId with no image, keeping the volume, egress and create-time env", async () => {
-    // result verification
     const restoring = new OpenSandbox(fake.url, KEY, {
       toolsVolume: "tools-pvc",
       sleep: async () => {},
@@ -310,13 +302,11 @@ describe("snapshots", () => {
   });
 
   test("restore fails with the HTTP status when the snapshot is gone", async () => {
-    // result verification
     fake.on("POST", /^\/v1\/sandboxes$/, (_r, res) => void res.writeHead(404).end("snapshot not found"));
     await expect(client.restore(SNAP, opts())).rejects.toThrow("restore sandbox: HTTP 404: snapshot not found");
   });
 
   test("deleteSnapshot sends DELETE for the snapshot; 404 is fine and other failures are logged, not thrown", async () => {
-    // communication verification
     fake.on(
       "DELETE",
       /^\/v1\/snapshots\/.+$/,
@@ -327,8 +317,8 @@ describe("snapshots", () => {
     expect(del.path).toBe("/v1/snapshots/snap-1");
     expect(del.headers["open-sandbox-api-key"]).toBe(KEY);
     await client.deleteSnapshot("gone");
-    await client.deleteSnapshot("boom"); // logged, not thrown
-    await new OpenSandbox("http://127.0.0.1:1", KEY).deleteSnapshot("x"); // connection refused: logged, not thrown
+    await client.deleteSnapshot("boom");
+    await new OpenSandbox("http://127.0.0.1:1", KEY).deleteSnapshot("x");
   });
 });
 
@@ -355,7 +345,6 @@ describe("execd", () => {
     fake.on("POST", new RegExp(`^${PROXY}/command$`), (r, res) => {
       bodies.push({ ...JSON.parse(r.body.toString()), execd: r.headers["x-execd"] });
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      // Split the stream at awkward places: a line arrives in pieces.
       const s = streams[n++]!;
       res.write(s.slice(0, 7));
       setTimeout(() => res.end(s.slice(7)), 5);
@@ -499,7 +488,7 @@ describe("execd", () => {
   });
 
   test("a command call that the caller's bound stops is a dropped call, and it stops at that bound", async () => {
-    fake.on("POST", new RegExp(`^${PROXY}/command$`), () => undefined); // the server never answers
+    fake.on("POST", new RegExp(`^${PROXY}/command$`), () => undefined);
     const startedMs = Date.now();
     const outcome = await client
       .run("sb-1", "x", { uid: 1, gid: 1, timeoutS: 600, abortS: 0.2 })
@@ -552,7 +541,6 @@ describe("background commands", () => {
   const COMMAND = new RegExp(`^${PROXY}/command$`);
   const STATUS = new RegExp(`^${PROXY}/command/status/([^/]+)$`);
 
-  /** The status execd keeps for a command id, as the spike against release-1.2.0 saw it. */
   function serveStatus(byId: Record<string, Record<string, unknown>>): void {
     fake.on("GET", STATUS, (r, res) => {
       const id = decodeURIComponent(STATUS.exec(r.path)![1]!);
@@ -572,7 +560,7 @@ describe("background commands", () => {
           { type: "init", text: "cmd-1" },
           { type: "ping", text: "pong" },
         ]),
-      ); // the stream stays open
+      );
     });
 
     const id = await client.startCommand("sb-1", "claude -p hi", {
@@ -720,7 +708,7 @@ describe("background commands", () => {
   });
 
   test("a status read stops at the caller's bound", async () => {
-    fake.on("GET", STATUS, () => undefined); // the server never answers
+    fake.on("GET", STATUS, () => undefined);
     const startedMs = Date.now();
     const outcome = await client.commandStatus("sb-1", "cmd-1", 0.2).catch((error: unknown) => error);
     expect(outcome).toBeInstanceOf(SandboxTransportError);

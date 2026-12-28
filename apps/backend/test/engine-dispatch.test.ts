@@ -1,8 +1,3 @@
-/**
- * The engine starts each step itself: it claims the pending step and runs it in the background.
- * These cases cover the engine's moves with a fake store. test/engine-db.test.ts runs the
- * engine against Postgres.
- */
 import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";
@@ -18,7 +13,6 @@ import { ENGINE_DEF } from "./engine-definition.js";
 type Dict = Record<string, any>;
 type Write = [kind: string, ...rest: Array<unknown>];
 
-/** A store whose every method throws unless the test gives it one (monkeypatch in the Python test). */
 function fakeDb(writes: Array<Write>, over: Partial<Db> = {}): Db {
   const base: Partial<Db> = {
     currentStep: async () => null,
@@ -51,7 +45,6 @@ function makeEngine(over: Partial<Db> = {}) {
   const writes: Array<Write> = [];
   const started: Array<string> = [];
   const execute = async (_ctx: unknown, stepId: string) => void started.push(stepId);
-  // Identity redactor: the engine redacts every reason it stores; a test that needs real redaction sets its own.
   const ctx = {
     cfg: load(ENGINE_DEF),
     db: fakeDb(writes, over),
@@ -86,7 +79,6 @@ describe("starting steps", () => {
   });
 
   test("engine has one step driver", () => {
-    // Python: the constructor's only parameter is ctx. The step executor travels in it (ctx.execute).
     expect(Engine.length).toBe(1);
   });
 
@@ -136,8 +128,6 @@ describe("starting steps", () => {
   });
 });
 
-// ---- beyond the Python tests: the engine's decisions with a fake store ----
-
 interface Calls {
   moves: Array<[state: string, reason: string, attempt: number | null, fields: Dict]>;
   escalations: Array<string>;
@@ -148,7 +138,6 @@ interface Calls {
   reverifies: Array<Dict>;
 }
 
-/** An engine whose moves and side effects are recorded instead of run. */
 function spyEngine(over: Partial<Db> = {}, cfgRaw: Dict = {}) {
   const made = makeEngine(over);
   const { eng } = made;
@@ -325,7 +314,7 @@ describe("advance", () => {
 
   test("time the factory was not running does not count toward the run's age in its state", async () => {
     const limit = 15 * 60;
-    const entered = ago((10 * 60 + 14 * 3600) * 1000); // 10 minutes of work, then 14 hours suspended
+    const entered = ago((10 * 60 + 14 * 3600) * 1000);
     const asked: Array<Date> = [];
     const { eng } = spyEngine({
       downtimeS: async (from: Date) => {
@@ -347,7 +336,7 @@ describe("advance", () => {
   });
 
   test("a state within its timeout does not ask for downtime", async () => {
-    const { eng } = spyEngine(); // db.downtimeS would throw
+    const { eng } = spyEngine();
     expect(await eng.runningAgeS(runRow({ state: "triage", state_entered_at: ago(1000) }))).toBeLessThan(5);
   });
 

@@ -1,16 +1,3 @@
-/**
- * Host setup commands: get a machine ready to run the factory (see docs/running.md).
- *
- *   node dist/src/setup.js doctor
- *   node dist/src/setup.js github-app --key PATH [--app-id N --installation-id N] [--move]
- *   node dist/src/setup.js github-app create [--name NAME] [--public-url URL] [--force]
- *   node dist/src/setup.js env [--claude-token-file PATH | --claude-token-stdin]
- *   node dist/src/setup.js prepare
- *
- * They run on the host, not in the factory container; scripts/setup.sh starts them. The target
- * repo, routing labels and runner image come from the definition. No command prints a secret.
- * Exit codes: 0 ok; 1 a check failed or a step failed; 2 bad arguments.
- */
 import { createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   chmodSync,
@@ -62,7 +49,6 @@ export type SetupCommand =
 
 export class UsageError extends Error {}
 
-/** Flags `--name value`, `--name=value` and bare `--name`; anything else is an error. */
 function flags(
   rest: ReadonlyArray<string>,
   valued: ReadonlyArray<string>,
@@ -123,24 +109,15 @@ export function parseArgs(argv: ReadonlyArray<string>): SetupCommand {
   }
 }
 
-/**
- * What the factory's GitHub App needs (docs/running.md, GitHub App), from the calls the core makes.
- * Metadata: read is implicit. Dashboard sign-in (GET /user with a user token) needs no permission.
- */
 export const REQUIRED_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
-  // GET /repos/{repo}/actions/runs: the wait for CI on the PR's head commit (steps.ts).
   actions: "read",
-  // git fetch and push of factory/ branches over HTTPS with the installation token (gitops.ts).
   contents: "write",
-  // Issue intake (list issues, events, comments), comments on the issue, labels on the PR (adapters/github.ts, steps.ts).
   issues: "write",
-  // GET/POST/PATCH /repos/{repo}/pulls: find, open and update the PR (steps.ts).
   pull_requests: "write",
 };
 
 const LEVEL: Record<string, number> = { read: 1, write: 2, admin: 3 };
 
-/** The required permissions that `granted` lacks or holds at a lower level, as "name: level". */
 export function missingPermissions(granted: Readonly<Record<string, string>>): Array<string> {
   return Object.entries(REQUIRED_PERMISSIONS)
     .filter(([name, need]) => (LEVEL[granted[name] ?? ""] ?? 0) < LEVEL[need]!)
@@ -154,18 +131,14 @@ export interface ExecResult {
 }
 
 export interface Host {
-  /** Absolute path of the core checkout (deploy/ lives in it). */
   root: string;
-  /** Every factory definition (config.loadAll). */
   cfgs(): Array<Config>;
   exec(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult>;
   fetch: typeof fetch;
   out(text: string): void;
   err(text: string): void;
-  /** Read one line without echoing it. */
   secret(prompt: string): Promise<string>;
   stdin(): Promise<string>;
-  /** Process environment variables the commands look at. */
   env: Readonly<Record<string, string | undefined>>;
 }
 
@@ -176,7 +149,6 @@ const paths = (h: Host) => ({
   sandboxToml: join(h.root, "deploy", "opensandbox.toml"),
 });
 
-/** KEY=value lines of a dotenv file; later lines win; comments and blanks are skipped. */
 export function parseEnvFile(text: string): Map<string, string> {
   const m = new Map<string, string>();
   for (const line of text.split("\n")) {
@@ -186,7 +158,6 @@ export function parseEnvFile(text: string): Map<string, string> {
   return m;
 }
 
-/** Set `key` to `value` in a dotenv file's text: replace the line, or append one. Other lines are kept. */
 export function upsertEnv(text: string, key: string, value: string): string {
   const lines = text === "" ? [] : text.replace(/\n$/, "").split("\n");
   const at = lines.findIndex((l) => new RegExp(`^\\s*${key}=`).test(l));
@@ -200,7 +171,6 @@ function readEnvFile(h: Host): string {
   return existsSync(p) ? readFileSync(p, "utf8") : "";
 }
 
-/** The GitHub App settings directory: FACTORY_GITHUB_APP_DIR from deploy/.env, else deploy/github-app/. */
 function appDirOf(h: Host): string {
   return parseEnvFile(readEnvFile(h)).get("FACTORY_GITHUB_APP_DIR") || paths(h).appDir;
 }
@@ -211,8 +181,6 @@ function writeEnvKey(h: Host, key: string, value: string): void {
   writeFileSync(p, upsertEnv(readEnvFile(h), key, value), { mode: 0o600 });
   chmodSync(p, 0o600);
 }
-
-// --- GitHub App ---------------------------------------------------------------------------
 
 type Json = Record<string, any>;
 
@@ -230,7 +198,6 @@ async function github(h: Host, token: string, path: string, method = "GET"): Pro
   return body;
 }
 
-/** A short-lived JWT that proves we hold the App's key. */
 async function appJwt(appId: string, privateKey: string): Promise<string> {
   return (await createAppAuth({ appId, privateKey })({ type: "app" })).token;
 }
@@ -240,7 +207,6 @@ export interface AppCheck {
   repositories: Array<string>;
 }
 
-/** Use the credentials as the factory does: mint an installation token, then list what it reaches. */
 export async function verifyApp(h: Host, c: AppCredentials): Promise<AppCheck> {
   const jwt = await appJwt(c.appId, c.privateKey);
   const minted = await github(h, jwt, `/app/installations/${c.installationId}/access_tokens`, "POST");
@@ -259,13 +225,10 @@ function isPrivateKey(pem: string): boolean {
   }
 }
 
-// --- doctor ---------------------------------------------------------------------------------
-
 interface Check {
   name: string;
   ok: boolean;
   detail: string;
-  /** What to do when the check fails: the exact command or action. */
   fix?: string;
 }
 
@@ -280,7 +243,6 @@ function versionAtLeast(v: string, min: ReadonlyArray<number>): boolean {
   return true;
 }
 
-/** Container images the stack needs: every factory's default runner's, and the ones deploy/opensandbox.toml names. */
 export function requiredImages(h: Host): Array<string> {
   const images = h.cfgs().map((cfg) => cfg.runner(cfg.defaultRunner).image);
   const toml = existsSync(paths(h).sandboxToml) ? readFileSync(paths(h).sandboxToml, "utf8") : "";
@@ -292,12 +254,10 @@ function routingLabels(cfg: Config): Array<string> {
   return [...new Set(cfg.githubTriggers().flatMap((t) => t.labels))];
 }
 
-/** Every factory's target repository, once each. */
 function targetRepos(h: Host): Array<string> {
   return [...new Set(h.cfgs().map((cfg) => cfg.targetRepo))];
 }
 
-/** The account the GitHub App lives on: the owner of the factories' target repositories. */
 function appOwner(h: Host): string {
   const owners = [...new Set(targetRepos(h).map((r) => r.split("/")[0]!))];
   if (owners.length > 1)
@@ -366,7 +326,6 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
     creds = null;
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     const key = join(appDir, "private-key.pem");
-    // github-app create stores the App but not its installation, which is made by hand afterwards.
     const created =
       existsSync(join(appDir, "app-id")) && existsSync(key) && !existsSync(join(appDir, "installation-id"));
     add(
@@ -433,10 +392,6 @@ export async function runChecks(h: Host): Promise<Array<Check>> {
   return out;
 }
 
-/**
- * The dashboard's public origin, or why the value cannot be one. The session cookie is `Secure`, which
- * browsers send only over https or to a loopback host, so http is allowed only on loopback (local use).
- */
 export function publicOrigin(value: string): { origin: string } | { problem: string } {
   if (!URL.canParse(value)) return { problem: `not a URL: ${value}; give an https URL` };
   const u = new URL(value);
@@ -445,13 +400,8 @@ export function publicOrigin(value: string): { origin: string } | { problem: str
   return { problem: `${value} is not https (http is only for localhost); give an https URL` };
 }
 
-/** The compose project's secrets volume (deploy/docker-compose.yml: project `factory`, volume `secrets`). */
 const SECRETS_VOLUME = "factory_secrets";
 
-/**
- * The dashboard's settings (dashboard.ts, dashboardFromDeployment). The dashboard is optional: these never
- * fail doctor, and each missing one names its own next step.
- */
 export async function dashboardChecks(h: Host): Promise<Array<Check>> {
   const out: Array<Check> = [];
   const add = (name: string, ok: boolean, detail: string, fix: string) => out.push({ name, ok, detail, fix });
@@ -490,8 +440,6 @@ export async function dashboardChecks(h: Host): Promise<Array<Check>> {
     login || "not set",
     "set FACTORY_DASHBOARD_LOGIN=<your GitHub login> in deploy/.env",
   );
-  // The init service generates the secret into the secrets volume on start. Inspect first: `docker run -v`
-  // would create a missing volume.
   const start =
     "start the stack, whose init service generates it: docker compose -f deploy/docker-compose.yml up -d --build --wait";
   if ((await h.exec("docker", ["volume", "inspect", SECRETS_VOLUME])).code !== 0)
@@ -510,7 +458,6 @@ export async function dashboardChecks(h: Host): Promise<Array<Check>> {
       "-c",
       '[ "$(tr -d "[:space:]" < /s/dashboard-session-secret | wc -c)" -ge 32 ]',
     ]);
-    // Exit 1 is the test's answer; any other failure is Docker's (125: no factory:local image, for one).
     const detail =
       r.code === 0
         ? `${SECRETS_VOLUME}/dashboard-session-secret`
@@ -537,9 +484,6 @@ export async function cmdDoctor(h: Host): Promise<number> {
   return 1;
 }
 
-// --- github-app -----------------------------------------------------------------------------
-
-/** Which installation the key belongs to: the owner's installation whose App the key signs for. */
 async function discover(h: Host, key: string): Promise<{ appId: string; installationId: number }> {
   const owner = appOwner(h);
   const r = await h.exec("gh", [
@@ -563,7 +507,6 @@ async function discover(h: Host, key: string): Promise<{ appId: string; installa
       await github(h, await appJwt(String(c.app_id), key), "/app");
       return { appId: String(c.app_id), installationId: c.id };
     } catch (error) {
-      // GitHub answers 401 when this App is not the key's; any other error is a real failure.
       const cause = (error as { cause?: { code?: string } }).cause?.code;
       errors.add(cause ? `${(error as Error).message} (${cause})` : (error as Error).message);
     }
@@ -609,9 +552,6 @@ export async function cmdGithubApp(h: Host, a: Extract<SetupCommand, { cmd: "git
   return checks.every((c) => c.ok) ? 0 : 1;
 }
 
-// --- github-app create ----------------------------------------------------------------------
-
-/** GitHub's addresses; tests point them at a fake (the dashboard reads the same variables). */
 function githubUrls(h: Host): { web: string; api: string } {
   const trim = (u: string) => u.replace(/\/+$/, "");
   return {
@@ -620,10 +560,8 @@ function githubUrls(h: Host): { web: string; api: string } {
   };
 }
 
-/** The files of the App settings directory (github-app.ts; client-id and client-secret are the dashboard's). */
 const APP_FILES = ["app-id", "installation-id", "private-key.pem", "client-id", "client-secret"] as const;
 
-/** Why the App files cannot go into `dir`, or null: a symbolic link is never followed, and an App is replaced only with --force. */
 function appDirRefusal(dir: string, force: boolean): string | null {
   if (existsSync(dir) && lstatSync(dir).isSymbolicLink())
     return `${dir} is a symbolic link; point FACTORY_GITHUB_APP_DIR in deploy/.env at the real directory`;
@@ -633,11 +571,6 @@ function appDirRefusal(dir: string, force: boolean): string | null {
   return null;
 }
 
-/**
- * Replace the App's files all together: each is staged as `.<name>.new` (mode 600) and renamed into place
- * only once every one is written, so a failed write leaves the old files as they were. The old
- * installation-id goes too: it does not belong to the new App.
- */
 function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -645,7 +578,6 @@ function storeAppFiles(dir: string, files: Readonly<Record<string, string>>): vo
   try {
     for (const [name, value] of Object.entries(files)) {
       const tmp = join(dir, `.${name}.new`);
-      // wx: never write through a file or link that is already there.
       writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
       staged.push([tmp, join(dir, name)]);
     }
@@ -662,7 +594,6 @@ const escapeHtml = (s: string) =>
 
 type Ctx = Context<{ Bindings: HttpBindings }>;
 
-/** Answer with a small HTML page; `body` is HTML, so escape what goes into it. */
 function sendPage(c: Ctx, status: ContentfulStatusCode, title: string, body: string): Response {
   return c.body(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;max-width:40rem;margin:4rem auto">${body}</body></html>`,
@@ -673,11 +604,6 @@ function sendPage(c: Ctx, status: ContentfulStatusCode, title: string, body: str
   );
 }
 
-/**
- * GitHub's App manifest flow (docs.github.com, "Registering a GitHub App from a manifest"): a local page posts
- * the manifest to GitHub, GitHub sends the browser back with a code, and the code is exchanged for the App's
- * id, key and OAuth client.
- */
 export async function cmdCreateGithubApp(
   h: Host,
   a: Extract<SetupCommand, { cmd: "github-app create" }>,
@@ -713,13 +639,11 @@ export async function cmdCreateGithubApp(
   let exchanging = false;
   return new Promise<number>((done) => {
     let server: Awaited<ReturnType<typeof listen>>;
-    /** End the command after this response: stop listening, and drop the browser's keep-alive socket once it is sent. */
     const finish = (c: Ctx, code: number) => {
       server.close(() => done(code));
       c.env.outgoing.on("finish", () => server.closeAllConnections());
     };
     const router = new Hono<{ Bindings: HttpBindings }>({ strict: true });
-    // A web page whose DNS name is rebound to 127.0.0.1 reaches this port too, but with its own Host.
     router.use(async (c, next) => {
       const local = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
       if (c.req.header("host") !== new URL(local).host)
@@ -734,8 +658,6 @@ export async function cmdCreateGithubApp(
         url: publicUrl,
         redirect_url: `${local}/created`,
         callback_urls: [`${publicUrl}/auth/callback`],
-        // No webhook: the factory polls. GitHub's manifest parameters: hook_attributes needs `url`, and
-        // `active` defaults to true (docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest#github-app-manifest-parameters).
         hook_attributes: { url: publicUrl, active: false },
         public: false,
         default_permissions: REQUIRED_PERMISSIONS,
@@ -749,7 +671,6 @@ export async function cmdCreateGithubApp(
       );
     });
     router.all("/created", async (c) => {
-      // Only GitHub's redirect for the form this page sent carries our state (CSRF, docs: "state").
       const got = Buffer.from(c.req.query("state") ?? "");
       if (got.length !== state.length || !timingSafeEqual(got, Buffer.from(state))) {
         return sendPage(
@@ -772,7 +693,6 @@ export async function cmdCreateGithubApp(
         return sendPage(c, 409, "Already in progress", "<p>The App is being created; see the terminal.</p>");
       exchanging = true;
       try {
-        // The code is good for one exchange, within the hour (docs: "complete all three steps within one hour").
         const r = await h.fetch(`${gh.api}/app-manifests/${encodeURIComponent(code)}/conversions`, {
           method: "POST",
           headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
@@ -788,7 +708,6 @@ export async function cmdCreateGithubApp(
         ];
         if (invalid.length > 0)
           throw new Error(`GitHub's answer has no valid ${invalid.join(", ")}; nothing was stored`);
-        // Files may have appeared while the page was open.
         const late = appDirRefusal(dir, a.force);
         if (late) throw new Error(late);
         storeAppFiles(dir, {
@@ -813,7 +732,6 @@ export async function cmdCreateGithubApp(
             `<p>Next: <a href="${escapeHtml(install)}">install the App</a> on <code>${escapeHtml(repos)}</code> only, then run <code>${escapeHtml(record)}</code>.</p>`,
         );
       } catch (error) {
-        // One try: a code cannot be exchanged twice, so a failure ends the command.
         const message = (error as Error).message;
         h.err(`setup: ${message}\n`);
         finish(c, 1);
@@ -844,8 +762,6 @@ export async function cmdCreateGithubApp(
   });
 }
 
-// --- env ------------------------------------------------------------------------------------
-
 export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>): Promise<number> {
   const existing = parseEnvFile(readEnvFile(h)).get("CLAUDE_CODE_OAUTH_TOKEN") ?? "";
   let token: string;
@@ -866,8 +782,6 @@ export async function cmdEnv(h: Host, a: Extract<SetupCommand, { cmd: "env" }>):
   return 0;
 }
 
-// --- prepare --------------------------------------------------------------------------------
-
 export async function cmdPrepare(h: Host): Promise<number> {
   let ok = true;
   const step = async (name: string, cmd: string, args: Array<string>) => {
@@ -877,7 +791,6 @@ export async function cmdPrepare(h: Host): Promise<number> {
   };
   for (const cfg of h.cfgs()) {
     for (const label of routingLabels(cfg)) {
-      // --force updates the label when it exists, so a second run changes nothing.
       await step(`label ${label} on ${cfg.targetRepo}`, "gh", [
         "label",
         "create",
@@ -897,8 +810,6 @@ export async function cmdPrepare(h: Host): Promise<number> {
   return ok ? 0 : 1;
 }
 
-// --- main -----------------------------------------------------------------------------------
-
 function run(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult> {
   return new Promise((done) => {
     const child = spawn(cmd, [...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -913,8 +824,6 @@ function run(cmd: string, args: ReadonlyArray<string>): Promise<ExecResult> {
 
 export const realHost = (): Host => ({
   root: repoRoot(),
-  // The definitions in FACTORY_DEFINITIONS_DIR, when it names one: the image holds none, and without one
-  // `prepare` and `doctor` skip the routing labels.
   cfgs: () => {
     try {
       return config.loadAll();

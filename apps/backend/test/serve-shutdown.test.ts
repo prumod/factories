@@ -1,12 +1,3 @@
-/**
- * How `serve` stops (spec #282, ticket #287). SIGTERM and SIGINT abort `cmdServe`'s signal. The Orchestrator then waits
- * until no push holds a lock, so a branch is never left half-pushed, closes its database pool and returns. It does not
- * wait for running agents: the next Orchestrator re-attaches to them.
- *
- * `cmdServe` is the real command with its real engine and step handlers, on a real Postgres and a real git remote;
- * GitHub, OpenSandbox and Claude Code are fakes. The remote's pre-receive hook holds a push open until the test lets it
- * go. Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -30,7 +21,6 @@ import { trackTmpDir } from "./tmp-dirs.js";
 
 const { dbTest, freshDb } = usePostgres("serve-shutdown.test.ts");
 
-// `serve` keeps run clones and transcripts under FACTORY_DATA_DIR, which the config reads once, at import.
 const dataDir = vi.hoisted(() => {
   const { mkdtempSync } = process.getBuiltinModule("node:fs");
   const { tmpdir } = process.getBuiltinModule("node:os");
@@ -39,13 +29,10 @@ const dataDir = vi.hoisted(() => {
   process.env.FACTORY_DATA_DIR = dir;
   return dir;
 });
-// Removed when this file ends (remove-tmp-dirs.ts).
 trackTmpDir(dataDir);
 
 const ISSUE = 7;
-/** The repository the engine fixture's definition names; the fixture is written as a factory of REPO. */
 const FIXTURE_REPO = "prumod/factory-test";
-/** The installation the fake App answers for (`fileInstallation` below). */
 const INSTALLATION = 4242;
 const TRIAGE = {
   skill: "triage",
@@ -82,7 +69,6 @@ const pause = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
-/** Poll until `done()`; a test's own bound, not a product timeout. */
 async function until(done: () => boolean, what: string, limitMs = 15_000): Promise<void> {
   const end = Date.now() + limitMs;
   while (!done()) {
@@ -91,7 +77,6 @@ async function until(done: () => boolean, what: string, limitMs = 15_000): Promi
   }
 }
 
-/** Whether `promise` has settled within `ms`. */
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   const pending = Symbol("pending");
   const first = await Promise.race([
@@ -103,10 +88,6 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
   return first !== pending;
 }
 
-/**
- * The engine fixture, as a factory of REPO: its repository and its automation filter name REPO, which the definitions
- * validator checks against each other.
- */
 function retargetDefinition(definition: string): void {
   for (const [path, text] of Object.entries(filesOf(definition))) {
     if (text.includes(FIXTURE_REPO)) writeFileSync(join(definition, path), text.replaceAll(FIXTURE_REPO, REPO));
@@ -120,19 +101,12 @@ function retargetDefinition(definition: string): void {
   );
 }
 
-/** The factory's definition folder as its repository holds it: every file under FACTORY_FOLDER. */
 function definitionFolder(definition: string): Record<string, string> {
   return Object.fromEntries(
     Object.entries(filesOf(definition)).map(([path, text]) => [`${FACTORY_FOLDER}/${path}`, text]),
   );
 }
 
-/**
- * The factory is a registered repository's factory: the registry reads that repository's default branch and starts the
- * factory from the commit it finds there. The fake serves a repository's git data only for another repository, so the
- * git data of REPO comes from a second fake, and the repository lookups the registry makes are answered here. `requests`
- * lists every path GitHub was asked for; `change()` commits a changed definition to REPO's default branch.
- */
 async function registerDefinitions(url: string, github: FakeGitHub, definition: string) {
   const store = new FakeGitHub("example-org/definitions");
   store.pushDefinitions(REPO, "main", definitionFolder(definition));
@@ -172,16 +146,10 @@ async function registerDefinitions(url: string, github: FakeGitHub, definition: 
   };
 }
 
-/**
- * A factory whose run is in its implement stage (with `withRun`). The remote's pre-receive hook marks that the first push
- * began, then holds it until `release()` writes its go file. `registered` starts the factory from a registered
- * repository's definitions instead of from the test's own configuration: then a changed definition restarts it.
- */
 async function servingAnImplementStep(
   url: string,
   { withRun = true, registered = false }: { withRun?: boolean; registered?: boolean } = {},
 ) {
-  // The fixture definition, for the repository the seeded run's issue is in.
   const definition = join(tmp("factory-definition-"), "definition");
   cpSync(ENGINE_DEF, definition, { recursive: true });
   retargetDefinition(definition);
@@ -265,7 +233,6 @@ async function servingAnImplementStep(
   };
 }
 
-/** The run and the tries of its implement stage, as the database holds them. */
 async function stored(url: string, runId: string | null) {
   const reader = new PgDb({ connectionString: url });
   try {
@@ -278,7 +245,6 @@ async function stored(url: string, runId: string | null) {
 }
 
 describe("serve at shutdown", () => {
-  // A developer's shell may hold a key, which serve refuses to start with.
   beforeEach(() => void vi.stubEnv("ANTHROPIC_API_KEY", ""));
   afterEach(() => void vi.unstubAllEnvs());
 
@@ -324,7 +290,6 @@ describe("serve at shutdown", () => {
         const served = cmdServe(world.svc);
         await until(world.pushBegan, "the implement step's push to begin");
         const changedSha = definitions.change();
-        // The watch fetches the changed commit's tree on its next poll (every second here); its stop follows at once.
         await until(
           () => definitions.requests.includes(`/repos/${REPO}/git/trees/${changedSha}`),
           "the watch to fetch the changed definition",
@@ -381,7 +346,6 @@ describe("serve at shutdown", () => {
       const { url } = await freshDb();
       const world = await servingAnImplementStep(url, { withRun: false });
       const { sandboxes, svc } = world;
-      // Recovery lists the sandboxes first; the test holds that list until it lets it finish.
       let listing = false;
       let letListFinish!: () => void;
       const listHeld = new Promise<void>((resolve) => {

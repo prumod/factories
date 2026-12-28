@@ -1,4 +1,3 @@
-/** Every screen behind sign-in: without a session the browser goes to GitHub and comes back here. */
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 
 import { Sidebar } from "@/components/sidebar";

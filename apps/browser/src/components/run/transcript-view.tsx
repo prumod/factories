@@ -20,7 +20,6 @@ import { cn } from "@/lib/utils";
 const firstLine = (s: string) => s.split("\n", 1)[0]!;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
-// Streamdown draws bold as a styled span; screen readers should hear it as strong text.
 
 const MARKDOWN_COMPONENTS: Components = {
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
@@ -32,8 +31,6 @@ interface MdNode {
   children?: Array<MdNode>;
 }
 
-// An agent's message is Markdown, never HTML: raw HTML stays text the operator reads, so no tag of it
-// reaches the page. Streamdown's sanitizer still runs behind this.
 const htmlAsText = () => (tree: MdNode) => {
   const visit = (node: MdNode) => {
     if (node.type === "html") node.type = "text";
@@ -102,7 +99,6 @@ function editedFile(call: ToolCall): { before: string; after: string } {
     for (const e of edits) {
       if (!after.includes(e.old_string))
         return { before: edits.map((x) => x.old_string).join("\n"), after: edits.map((x) => x.new_string).join("\n") };
-      // A function keeps `$$`, `$&` and the like in the new text literal; a string would read them as patterns.
       after = e.replace_all
         ? after.replaceAll(e.old_string, () => e.new_string)
         : after.replace(e.old_string, () => e.new_string);
@@ -158,7 +154,6 @@ function SubagentActivity({ call, subagent }: { call: ToolCall; subagent: NonNul
   );
 }
 
-// Read prefixes each line with its number for the model; the file itself has none.
 const withoutLineNumbers = (text: string) => text.replaceAll(/^ *\d+(\t|→)/gm, "");
 
 function fileContents(call: ToolCall): string {

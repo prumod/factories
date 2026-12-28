@@ -199,7 +199,6 @@ describe("core-owned .tsx templates", () => {
   });
 });
 
-/** Every core template with the input its golden Markdown (test/golden/core-templates/<name>.md) was rendered from. */
 const RENDERINGS: ReadonlyArray<readonly [string, (cfg: ReturnType<typeof load>) => string]> = [
   [
     "deliverable",

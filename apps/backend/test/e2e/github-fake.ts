@@ -1,11 +1,3 @@
-/**
- * GitHub's OAuth web flow, the one API call sign-in makes (GET /user), the App's installation
- * routes (a token, the account name, the repositories it can see) and the repositories' default
- * branch, tree and files, on the test HTTP fake. A suite sets what GitHub holds in a world file
- * (`FakeWorld`), which the fake reads on every request, so a spec in another process changes it.
- * Its authorize page asks for a username, the way GitHub's sign-in page does, so a browser test
- * chooses who signs in. One server stands in for both github.com and api.github.com.
- */
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
@@ -19,7 +11,6 @@ export interface FakeUser {
   name: string | null;
 }
 
-/** A 1x1 PNG: every user's avatar. */
 const AVATAR = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPj/HwAEuAJ9Ixa4WQAAAABJRU5ErkJggg==",
   "base64",
@@ -27,50 +18,31 @@ const AVATAR = Buffer.from(
 
 const escape = (s: string) => s.replaceAll(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The GitHub App as GitHub knows it: its OAuth client and, when given, its registered Callback URL. */
 export interface FakeApp {
   clientId: string;
   clientSecret: string;
   callbackUrl?: string;
-  /** The App's Setup URL: where GitHub sends the browser after an installation, with `installation_id` and the `state` it was given. */
   setupUrl?: string;
 }
 
-/** The App's slug: the name in its install page's URL. */
 export const APP_SLUG = "e2e-app";
 
-/** The App's installations as GitHub answers for them. */
 export interface FakeInstallations {
-  /** The account name GitHub gives for an installation; null makes the lookup fail. */
   accountName: string | null;
-  /** Called with each installation a token is minted for. */
   onTokenMinted(installationId: number): void;
 }
 
-/** What GitHub holds, as a suite sets it. */
 export interface FakeWorld {
-  /** The repositories (`owner/name`) each installation can see, by installation id. */
   installations?: Record<string, Array<string>>;
-  /**
-   * The account behind each installation: its name, and the logins that own it (who GitHub lists it
-   * for, `GET /user/installations`; unset: every login). An installation without an entry is named
-   * by the fake's default account name.
-   */
   accounts?: Record<string, { name: string; owners?: Array<string> }>;
-  /** The installation's repository listing answers 500. */
   listingFails?: boolean;
-  /** The user's installation list, which the return from the install page is checked against, answers 500. */
   userInstallationsFail?: boolean;
-  /** GitHub's id of each repository, by `owner/name`: a rename keeps the id, so two names can share one. A repository without an entry gets an id from its name. */
   ids?: Record<string, number>;
-  /** The files of a repository's default branch, by repository. */
   repos?: Record<string, { defaultBranch?: string; files: Record<string, string> }>;
 }
 
-/** Where the fake appends one line per request that would change a repository (any method but GET). */
 export const WRITES_FILE = "github-writes";
 
-/** An id for a repository the world gives none: the same name always gets the same one. */
 const idFromName = (name: string) => {
   const lower = name.toLowerCase();
   let hash = 7;
@@ -84,13 +56,11 @@ export async function startGitHubFake(
   app: FakeApp,
   users: Array<FakeUser>,
   installations: FakeInstallations = { accountName: "example-account", onTokenMinted: () => undefined },
-  /** The world file and the directory the fake records writes in. */
   state?: { worldFile: string; dataDir: string },
 ): Promise<HttpFake> {
   const fake = new HttpFake();
   const codes = new Map<string, { login: string; redirectUri: string }>();
   const tokens = new Map<string, string>();
-  /** The installation each token the fake minted belongs to. */
   const installationOf = new Map<string, number>();
   const world = (): FakeWorld =>
     state && existsSync(state.worldFile) ? (JSON.parse(readFileSync(state.worldFile, "utf8")) as FakeWorld) : {};
@@ -99,7 +69,6 @@ export async function startGitHubFake(
 
   fake.on("GET", /^\/login\/oauth\/authorize$/, (req, res) => {
     if (req.query.get("client_id") !== app.clientId) return void res.writeHead(404).end("unknown client");
-    // GitHub refuses a redirect_uri that is not the App's Callback URL.
     if (app.callbackUrl && req.query.get("redirect_uri") !== app.callbackUrl)
       return void res.writeHead(400).end("redirect_uri mismatch");
     const hidden = ["client_id", "redirect_uri", "state"]
@@ -147,7 +116,6 @@ export async function startGitHubFake(
     json(res, 200, { login: u.login, name: u.name, avatar_url: `${fake.url}/avatars/${u.login}.png` });
   });
 
-  /** GitHub accepts only the App's own JWT on its /app routes. */
   const signedByApp = (req: Seen) => /^bearer ey/i.test(req.headers.authorization ?? "");
 
   fake.on("POST", /^\/app\/installations\/\d+\/access_tokens$/, (req, res) => {
@@ -176,9 +144,6 @@ export async function startGitHubFake(
     json(res, 200, { slug: APP_SLUG, name: "Factory e2e" });
   });
 
-  // GitHub's install page: the owner chooses an account (and, there, which repositories the App may see), then GitHub
-  // sends the browser to the App's Setup URL with the installation and the `state` it was given. The App's
-  // "Request user authorization during installation" is off, so no OAuth code comes with it.
   fake.on("GET", new RegExp(`^/apps/${APP_SLUG}/installations/new$`), (req, res) => {
     const options = Object.keys(world().installations ?? {})
       .map(
@@ -204,7 +169,6 @@ export async function startGitHubFake(
     res.writeHead(302, { Location: to.toString() }).end();
   });
 
-  // The installations the signed-in user can access: the user-to-server token the OAuth sign-in gives.
   fake.on("GET", /^\/user\/installations$/, (req, res) => {
     const login = tokens.get((req.headers.authorization ?? "").replace(/^bearer /i, ""));
     if (!login) return json(res, 401, { message: "Bad credentials" });
@@ -224,7 +188,6 @@ export async function startGitHubFake(
     });
   });
 
-  /** The installation whose token the request carries, and what it can see; null after answering 401. */
   const asInstallation = (req: Seen, res: ServerResponse) => {
     const id = installationOf.get((req.headers.authorization ?? "").replace(/^bearer /i, ""));
     if (id === undefined) {
@@ -253,7 +216,6 @@ export async function startGitHubFake(
     });
   });
 
-  /** A repository the installation can see, with its files; null after answering 404 or 401. */
   const repository = (req: Seen, res: ServerResponse) => {
     const installation = asInstallation(req, res);
     if (!installation) return null;
@@ -273,7 +235,6 @@ export async function startGitHubFake(
     if (repo) json(res, 200, { id: idOf(repo.full), full_name: repo.full, default_branch: repo.defaultBranch });
   });
 
-  // A repository by id, as GitHub answers it under whatever name the repository has now.
   fake.on("GET", /^\/repositories\/\d+$/, (req, res) => {
     const installation = asInstallation(req, res);
     if (!installation) return;
@@ -309,7 +270,6 @@ export async function startGitHubFake(
     json(res, 200, { sha: sha1(file[1]), encoding: "base64", content: Buffer.from(file[1]).toString("base64") });
   });
 
-  // Registering must write nothing to a repository: the suite reads what lands here.
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     fake.on(method, /^\/repos\//, (req, res) => {
       if (state) appendFileSync(join(state.dataDir, WRITES_FILE), `${req.method} ${req.path}\n`);

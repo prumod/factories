@@ -1,14 +1,3 @@
-/**
- * The backend the Playwright suite (apps/browser/e2e) drives: `cmdServe`, the factory's real `serve`
- * command, with the real step and dashboard server, a real Postgres (FACTORY_TEST_DATABASE_URL, from
- * test/with-postgres.sh) and a fixture definition directory. GitHub is replaced by an HTTP fake
- * (OAuth and API), and the engine uses a scripted Harness.
- *
- * apps/browser/playwright.config.ts starts it and sets the E2E_* variables (apps/browser/e2e/world.ts).
- *
- *   E2E_PORT=4173 E2E_FACTORY_NAME=... E2E_ALLOWED=login:Name E2E_OTHER=login:Name \
- *     FACTORY_TEST_DATABASE_URL=postgres://... node dist/test/e2e/server.js
- */
 import { generateKeyPairSync } from "node:crypto";
 import {
   appendFileSync,
@@ -50,15 +39,12 @@ function need(name: string): string {
   if (!v) throw new Error(`${name} is not set (apps/browser/playwright.config.ts sets it)`);
   return v;
 }
-/** "login:Display Name" */
 function user(name: string): { login: string; name: string } {
   const [login, ...display] = need(name).split(":");
   return { login: login!, name: display.join(":") };
 }
 
-/** One fake repository's issues; the other factories' repositories have none. */
 class OneRepoGitHub extends FakeGitHub {
-  /** The factory's token source: like the real adapter, each request asks it for a token. */
   tokens: TokenSource = async () => "";
 
   override async paged(path: string, params?: Parameters<FakeGitHub["paged"]>[1]): Promise<Array<any>> {
@@ -67,21 +53,15 @@ class OneRepoGitHub extends FakeGitHub {
   }
 }
 
-/**
- * With E2E_RUNS_DRIVEN=1 the engine drives the runs the suite seeds, with sandboxes that outlive the process
- * (fakes/durable-sandboxes.ts): a spec restarts the server on the same database and the same sandboxes (spec #282).
- */
 const RUNS_DRIVEN = process.env.E2E_RUNS_DRIVEN === "1";
 const HOLD_STAGE = process.env.E2E_HOLD_STAGE;
 
-/** The engine sees no open runs: the suite writes runs into the database (seed.ts) and owns their state. */
 class SeededDb extends PgDb {
   override async openRuns(_factory: string): Promise<[]> {
     return [];
   }
 }
 
-/** Let the engine Move into the held Stage, and leave its Steps for the next server. */
 class DrivenDb extends PgDb {
   override async openRuns(factory: string) {
     return (await super.openRuns(factory)).filter((run) => run.state !== HOLD_STAGE);
@@ -89,20 +69,13 @@ class DrivenDb extends PgDb {
 }
 
 const port = Number(need("E2E_PORT"));
-/** Who may sign in, and another GitHub user. */
 const ALLOWED = user("E2E_ALLOWED");
 const OTHER = user("E2E_OTHER");
-/** factory.yaml `name` of the fixture definition. */
 const FACTORY_NAME = need("E2E_FACTORY_NAME");
-/** factory.yaml `name` of the second fixture definition: the dashboard lists both. */
 const SECOND_FACTORY_NAME = need("E2E_SECOND_FACTORY_NAME");
 const databaseUrl = process.env.FACTORY_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("FACTORY_TEST_DATABASE_URL is not set: run under apps/backend/test/with-postgres.sh");
 
-/**
- * Creates the database the URL names, unless it exists. Each Playwright worker has its own server and database
- * (apps/browser/e2e/world.ts), and the config starts the servers before anything else runs, so each creates its own.
- */
 async function createDatabase(url: string): Promise<void> {
   const maintenance = new URL(url);
   const name = maintenance.pathname.slice(1);
@@ -112,7 +85,6 @@ async function createDatabase(url: string): Promise<void> {
   try {
     await client.query(`CREATE DATABASE "${name}"`);
   } catch (error) {
-    // 42P04: duplicate_database.
     if ((error as { code?: string }).code !== "42P04") throw error;
   } finally {
     await client.end();
@@ -127,7 +99,6 @@ const dir = (name: string) => {
   return d;
 };
 
-// The fixture definition: this repo's, renamed.
 const definition = dir("definition");
 cpSync(ENGINE_DEF, definition, { recursive: true });
 const factoryYaml = join(definition, "factory.yaml");
@@ -145,7 +116,6 @@ writeFileSync(
     .replace(/labels: .*/, "labels: [e2e-label]"),
 );
 
-// Text in the definition that holds a secret: the dashboard shows it redacted.
 const LEAKED = need("E2E_LEAKED_TOKEN");
 const leak = (file: string, edit: (text: string) => string) => writeFileSync(file, edit(readFileSync(file, "utf8")));
 writeFileSync(
@@ -168,7 +138,6 @@ for (const name of readdirSync(join(definition, "workers"))) {
 }
 leak(join(definition, "skills", "plan", "SKILL.md"), withDescription);
 
-// Worker-local skills: one only this Worker has, and one that replaces the repo-wide skill of its name.
 const localSkill = (name: string, description: string) => {
   const dir = join(definition, "workers", "implementer", "skills", name);
   mkdirSync(dir, { recursive: true });
@@ -180,7 +149,6 @@ const localSkill = (name: string, description: string) => {
 localSkill("local-check", "Only the implementer has this skill.");
 localSkill("plan", "The implementer's own plan skill.");
 
-// A second automation; the first one's filter holds generic values.
 const second = join(definition, "automations", "label-bug");
 mkdirSync(second, { recursive: true });
 writeFileSync(
@@ -192,7 +160,6 @@ leak(
   (t) => `${t.trimEnd()}\nThe deploy key is ${LEAKED}.\n`,
 );
 
-// Six stakes covering every lifecycle state when the e2e suite seeds their schedules.
 const stakesDir = join(definition, "stakes");
 mkdirSync(stakesDir, { recursive: true });
 const writeStake = (name: string, check: string, suspended: boolean, rule: string) =>
@@ -229,7 +196,6 @@ writeStake(
   "Split long helpers into small composable units.",
 );
 
-// Deployment secrets and the GitHub App's sign-in settings, as deploy/init.sh and scripts/setup.sh write them.
 const secrets = dir("secrets");
 writeFileSync(join(secrets, "dashboard-session-secret"), `${need("E2E_SESSION_SECRET")}\n`);
 const app = { clientId: "Iv23e2eclient", clientSecret: need("E2E_CLIENT_SECRET") };
@@ -242,7 +208,6 @@ writeFileSync(
   `-----BEGIN RSA PRIVATE KEY-----\n${need("E2E_GITHUB_APP_PRIVATE_KEY")}\n-----END RSA PRIVATE KEY-----\n`,
 );
 
-// The dashboard's own secrets in a definition text, and a file over the size limit.
 const PRIVATE_KEY_PEM = readFileSync(join(appDir, "private-key.pem"), "utf8");
 leak(
   join(definition, "skills", "implement", "SKILL.md"),
@@ -251,10 +216,8 @@ leak(
 );
 writeFileSync(join(definition, "policies", "large-notes.txt"), `${"a line of notes\n".repeat(80_000)}`);
 
-// A file that links out of the definition to a deployment secret: the dashboard must not follow it.
 symlinkSync(join(secrets, "dashboard-session-secret"), join(definition, "policies", "stray-link.yaml"));
 
-// The App as the factory reads it, with a key that can sign: the key above is a marker the redaction specs look for.
 const signingAppDir = dir("github-app-signing");
 writeFileSync(join(signingAppDir, "app-id"), `${need("E2E_GITHUB_APP_ID")}\n`);
 writeFileSync(
@@ -278,7 +241,6 @@ const github = await startGitHubFake(
   [ALLOWED, OTHER],
   {
     accountName: process.env.E2E_ACCOUNT_LOOKUP === "fail" ? null : "e2e-account",
-    // Where the suite reads which installation the factory's GitHub calls used.
     onTokenMinted: (installationId) =>
       appendFileSync(join(need("FACTORY_DATA_DIR"), "token-installations"), `${installationId}\n`),
   },
@@ -291,12 +253,10 @@ const env = {
   FACTORY_GITHUB_WEB_URL: github.url,
   FACTORY_GITHUB_API_URL: github.url,
   FACTORY_DEFINITIONS_PATH: FACTORY_FOLDER,
-  // The registry's poll, so a spec waits seconds for a registered factory to start.
   FACTORY_DEFINITIONS_POLL_SECONDS: "1",
 };
 Object.assign(process.env, env);
 
-// The second factory: this repo's definition for another repository, but for its name with implement and verify nested in a `work` Stage group.
 const secondDefinition = dir("second-definition");
 cpSync(variant(nested), secondDefinition, { recursive: true });
 const secondYaml = join(secondDefinition, "factory.yaml");
@@ -355,12 +315,6 @@ writeFileSync(join(need("FACTORY_DATA_DIR"), "factory-version"), cfg.version);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-remote"), e2eGit.remote);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-seed"), e2eGit.seed);
 writeFileSync(join(need("FACTORY_DATA_DIR"), "e2e-git-base"), e2eGit.base);
-/**
- * GitHub's issues for the runs the suite seeded for the fixture factory: each meets the first
- * automation's trigger, so a retry finds its issue. Only issues that have a run are
- * listed, so the engine's intake starts no run of its own. The comments it receives are kept in the
- * database for the suite.
- */
 class RunsIssues extends OneRepoGitHub {
   private readonly db = new PgDb({ connectionString: databaseUrl });
 
@@ -369,16 +323,13 @@ class RunsIssues extends OneRepoGitHub {
     path: string,
     opts: { params?: Record<string, unknown>; json?: unknown } = {},
   ): Promise<any> {
-    // A read of one issue too: a driven run, seeded after the last list, reads its own issue (spec #282).
     if (method === "GET" && (path === `/repos/${this.repo}/issues` || path.startsWith(`/repos/${this.repo}/issues/`))) {
-      // Before every seeded run: an assignment after a finished run would make the intake start a new run of the issue.
       const at = "2020-01-01T00:00:00.000Z";
       const rows = await this.db.q<{ issue_ref: string }>(
         "SELECT DISTINCT issue_ref FROM runs WHERE factory = $1",
         FACTORY_NAME,
       );
       const withRuns = new Set(rows.map(({ issue_ref }) => Number(issue_ref.split("#")[1])));
-      // A test's reset removes its runs: their issues go too, or the intake would start runs of them.
       for (const n of this.issues.keys()) if (!withRuns.has(n)) this.issues.delete(n);
       for (const n of withRuns) {
         if (this.issues.has(n)) continue;
@@ -393,7 +344,6 @@ class RunsIssues extends OneRepoGitHub {
       }
     }
     const result = await super.json(method, path, opts as never);
-    // The comments the factory posts on an issue, where the suite reads them (Seed.issueComments).
     const posted = /\/issues\/(\d+)\/comments$/.exec(path);
     if (method === "POST" && posted) {
       await this.db.q(
@@ -408,7 +358,6 @@ class RunsIssues extends OneRepoGitHub {
 }
 const githubApi = new RunsIssues(cfg.targetRepo);
 const svc: Services = {
-  // The fixture factories at start (none with E2E_NO_FACTORIES: a fresh deployment); a fetched folder (a registered repository) loads for real.
   configs: (from) =>
     from
       ? loadFolders(from.map(({ dir, ...githubFolder }) => ({ dir, githubFolder })))
@@ -418,14 +367,12 @@ const svc: Services = {
   db: () =>
     RUNS_DRIVEN ? new DrivenDb({ connectionString: databaseUrl }) : new SeededDb({ connectionString: databaseUrl }),
   githubApp: () => gitHubAppFromDir(signingAppDir, request.defaults({ baseUrl: github.url })),
-  // The fixture factory's repository is in memory; any other repository (a registered one) is on the HTTP fake.
   github: (tokens) => {
     const remote = new GitHub(tokens, { apiUrl: github.url });
     const inMemory = () => {
       githubApi.tokens = tokens;
       return githubApi;
     };
-    // A driven engine also reads the repository itself, by name and by the id it pinned (Engine.followTarget).
     const isFixture = (path: string) =>
       path.startsWith(`/repos/${githubApi.repo}/`) ||
       (RUNS_DRIVEN && (path === `/repos/${githubApi.repo}` || path === `/repositories/${githubApi.id}`));
@@ -442,7 +389,6 @@ const svc: Services = {
       : new LocalSandboxes(() => undefined),
   notifier: () => ({ notify: async () => undefined }),
   dashboard: (c) => dashboardFromDeployment(c, { env: process.env, appDir }),
-  // The health check on any free port: the suite reaches only the dashboard, as a browser through a tunnel would.
   api: (db, ready) => serve(db, ready, 0, "127.0.0.1"),
   dashboardServer: (settings, services) => serveDashboard(settings, services, port, "127.0.0.1"),
   gitRemote: () => e2eGit.remote,
@@ -452,6 +398,5 @@ const stop = new AbortController();
 stopOnShutdownSignals(stop);
 const code = await cmdServe(svc, stop.signal);
 await github.stop();
-// As the real `serve` entry does: a stop does not wait for running steps.
 exitIfStopped(stop.signal, code);
 process.exitCode = code;

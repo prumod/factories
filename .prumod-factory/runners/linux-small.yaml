@@ -1,4 +1,3 @@
-# Copied from an example set (MIT License, Copyright (C) 2026 Denver Technologies, Inc.). See LICENSES/example-set.txt.
 description: >-
   Node 22 runs the core and Vitest. Install Bun and a local Postgres server
   outside the checkout so each test command can start its own database.
@@ -9,11 +8,8 @@ setupCommands:
     mkdir -p /workspace/.tools/bin &&
     ln -sf /workspace/.tools/node_modules/.bin/bun /workspace/.tools/bin/bun &&
     ln -sf /workspace/.tools/node_modules/@embedded-postgres/linux-x64/native/bin/initdb /workspace/.tools/bin/factory-test-initdb
-  # Debian login shells reset PATH. Keep the same tools as non-login done checks.
   - printf 'export PATH="%s"\n' "$PATH" > "$HOME/.profile"
   - bun install --frozen-lockfile
-  # The spec examples run corepack enable. It writes shims beside the command
-  # found on PATH, so give Bun scripts a user-writable location for them.
   - ln -sf "$(command -v corepack)" node_modules/.bin/corepack
 instanceShape:
   vcpus: 2

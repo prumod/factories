@@ -1,4 +1,3 @@
-/** The dialog behind the sidebar's add button: pick one of the repositories the factory can see to register it. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -19,7 +18,6 @@ import { cn } from "@/lib/utils";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "something went wrong");
 
-/** What the dashboard says about the connect flow that just returned (`?connect=` in its URL). */
 const CONNECT_NOTICE: Record<string, { ok: boolean; text: string }> = {
   done: { ok: true, text: "GitHub is connected." },
   none: {
@@ -37,7 +35,6 @@ const CONNECT_NOTICE: Record<string, { ok: boolean; text: string }> = {
   error: { ok: false, text: "GitHub could not confirm the installation, so nothing was connected. Try again." },
 };
 
-/** Starts a redirect flow (GitHub's install page, or syncing existing installations) and stays pending while the browser leaves. */
 function RedirectButton({
   label,
   start,
@@ -55,7 +52,6 @@ function RedirectButton({
       onClick={async () => {
         try {
           window.location.assign(await start());
-          // Stay pending while the browser leaves for GitHub.
           await new Promise(() => {});
         } catch (error) {
           if (error instanceof SignedOut) window.location.reload();
@@ -68,7 +64,6 @@ function RedirectButton({
   );
 }
 
-/** Mounted only while the dialog is open, so each opening reads the list from GitHub again. */
 function RepositoryPicker({ onRegistered }: { onRegistered: () => void }) {
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: ["repositories"], queryFn: api.repositories, staleTime: 0, gcTime: 0 });
@@ -143,7 +138,6 @@ export function AddFactoryDialog() {
     setOpenState(next);
     if (!next) setNotice(null);
   };
-  // GitHub returned the owner from the install page: reopen the dialog on its own and say how it went.
   useEffect(() => {
     const result = new URLSearchParams(window.location.search).get("connect");
     if (result === null) return;
@@ -158,7 +152,6 @@ export function AddFactoryDialog() {
       <DialogTrigger
         aria-label="Add a factory"
         title="Add a factory"
-        // Hidden until the heading's row is hovered; always shown where hovering is impossible; shown when focused from the keyboard.
         className="ml-auto size-6 text-sidebar-muted-foreground opacity-0 transition-opacity group-hover/heading:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
       >
         <Plus />

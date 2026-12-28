@@ -1,6 +1,3 @@
-# Code scanning with CodeQL, for the TypeScript and the workflow files. It runs only once the repository is public,
-# because code scanning on a private repository needs a paid plan. Do not also enable CodeQL default setup in the
-# repository settings: the two cannot run together.
 name: codeql
 
 on:

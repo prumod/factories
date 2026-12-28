@@ -1,4 +1,3 @@
-/** What a run asks of a person in its Run Thread: a Gate, a Worker's Question or the reason it escalated. */
 import type { RunThreadPrompt } from "@factory/api";
 
 const TITLES: Record<RunThreadPrompt["kind"], string> = {
@@ -21,10 +20,6 @@ function List({ label, items }: { label: string; items: Array<string> }) {
   );
 }
 
-/**
- * The card scrolls inside a fixed share of the viewport: a long request (a whole .feature file) would otherwise fill the
- * page and push the reply controls below the fold. `tabIndex` lets the keyboard scroll it.
- */
 export function RunThreadPromptCard({ prompt }: { prompt: RunThreadPrompt }) {
   return (
     <section

@@ -1,7 +1,3 @@
-/**
- * What the Warp normaliser keeps and what it drops (ticket #340, `corpus/README.md`). It rewrites keys of Warp's dialect
- * and re-serialises the YAML it touches; these tests pin which values survive that, so the README's claim is checked.
- */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse } from "yaml";
@@ -18,7 +14,6 @@ const filesOf = (directory: string): Array<string> =>
       return statSync(path).isDirectory() ? filesOf(path) : [path];
     });
 
-/** The Markdown after the front matter's closing `---` line. */
 const bodyOf = (path: string): string => readFileSync(path, "utf8").replace(/^---\n[\s\S]*?\n?---\n/, "");
 
 const isRewritten = (file: string): boolean => file === "factory.yaml" || /(^|\/)(worker|scorer)\.md$/.test(file);
@@ -51,10 +46,8 @@ describe("a normalised Warp tree keeps what the README says it keeps", () => {
     const markdown = sourceFiles.filter((file) => isRewritten(file) && file.endsWith(".md"));
     const untouched = sourceFiles.filter((file) => !isRewritten(file));
 
-    // The Blueprint (every route and every prompt) is the same parsed value.
     const blueprintOf = (dir: string): unknown => parse(readFileSync(join(dir, "factory.yaml"), "utf8")).blueprint;
     expect(blueprintOf(root)).toEqual(blueprintOf(source));
-    // The Markdown of every Worker and scorer is intact, and every file the normaliser does not rewrite is copied byte for byte.
     expect(markdown.map((file) => bodyOf(join(root, file)))).toEqual(
       markdown.map((file) => bodyOf(join(source, file))),
     );

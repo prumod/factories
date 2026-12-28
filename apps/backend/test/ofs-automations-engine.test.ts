@@ -1,10 +1,3 @@
-/**
- * Warp's automation syntax in a 0.1 definition (issue #329), at the engine: the real engine, step handlers, Postgres and a
- * git remote on disk, with the automations loaded from a definition on disk. Only GitHub, OpenSandbox and Claude Code are
- * fakes. Each test ticks the engine and reads the run records, so it proves what an operator sees: one run per matching
- * event or firing however often the engine ticks, none for an event a filter rules out, and the Stage a run starts at.
- * Needs FACTORY_TEST_DATABASE_URL (test/with-postgres.sh); skipped without it.
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, vi } from "vitest";
@@ -49,7 +42,6 @@ const assigned = (login: string, at: string) => ({
   created_at: at,
 });
 
-/** The name of the engine context's configuration field, which the identifier denylist keeps out of new code. */
 const CONFIG_KEY = "cfg";
 
 class FakeClock implements Clock {
@@ -90,12 +82,10 @@ function verdict(call: AgentCall): Dict {
 
 interface World {
   gh: FakeGitHub;
-  /** The time the schedule and the comment lookback see. */
   time: Date;
   engine: (db: PgDb) => Engine<StepCtx>;
 }
 
-/** A flat 0.1 definition whose automations are `automations` (front matter by name), served by the engine over a fake GitHub. */
 function world(automations: Record<string, string>): World {
   const root = flatOfs();
   for (const [name, front] of Object.entries(automations)) {
@@ -147,7 +137,6 @@ const github = (event: string, filter: string) =>
 const schedule = (cron: string, extra = "") =>
   `triggers:\n  - provider: schedule\n    event: cron_fired\n    schedule: {cron: '${cron}'}\n${extra}`;
 
-/** The (automation, issue ref) of every run the engine recorded, oldest first. */
 async function runsOf(db: PgDb): Promise<Array<[string | null, string]>> {
   const runs: Array<Run> = (await db.listRuns()).reverse();
   return runs.map((run) => [run.automation, run.issue_ref]);

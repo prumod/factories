@@ -1,8 +1,3 @@
-/**
- * Fakes of the outside world for the step handler tests: GitHub (REST, in memory), OpenSandbox
- * (commands run in a local directory that stands in for the sandbox's root), Claude Code (a
- * callback that writes the result file), and a git remote on disk.
- */
 import { isTerminalState } from "@factory/api/run-states";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -47,7 +42,6 @@ import { trackTmpDir } from "./tmp-dirs.js";
 
 type Dict = Record<string, any>;
 
-/** A fresh temp directory, removed when the test file ends (remove-tmp-dirs.ts). */
 export function tmp(prefix = "factory-test-"): string {
   return trackTmpDir(mkdtempSync(join(tmpdir(), prefix)));
 }
@@ -63,7 +57,6 @@ export const AUTHOR = {
   GIT_COMMITTER_EMAIL: "seed@example.test",
 };
 
-/** A bare git remote with a main branch: a tiny Node project, a test, a CI workflow and a test script. */
 export function makeRemote(): { remote: string; seed: string; base: string } {
   const root = tmp("factory-remote-");
   const remote = join(root, "remote.git");
@@ -93,8 +86,6 @@ export function remoteSha(remote: string, ref: string): string | null {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-// ---- GitHub ----
-
 export interface FakeIssue {
   number: number;
   title: string;
@@ -104,9 +95,7 @@ export interface FakeIssue {
   assignees: Array<string>;
   created_at: string;
   events: Array<Dict>;
-  /** The login of the person who opened it (default `alice`). */
   author?: string;
-  /** A pull request: GitHub lists pull requests among the issues, marked by `pull_request`. */
   pull_request?: boolean;
 }
 
@@ -120,10 +109,8 @@ function sha1(text: string): string {
   return createHash("sha1").update(text).digest("hex");
 }
 
-/** The most characters GitHub accepts in an issue comment. */
 const COMMENT_LIMIT = 65_536;
 
-/** GitHub REST on one repository, in memory. Answers only the routes the factory calls. */
 export class FakeGitHub implements GitHubApi {
   issues = new Map<number, FakeIssue>();
   comments: Array<{
@@ -135,49 +122,36 @@ export class FakeGitHub implements GitHubApi {
     user: { login: string; type?: string };
     author_association?: string;
   }> = [];
-  /** Asked on each POST of a comment: the error GitHub answers with (a 422, a 502), or undefined to accept it. A body over GitHub's limit is always refused with a 422. */
   commentFailure: (body: string) => GitHubError | undefined = () => undefined;
-  /** The time of the next comment `comment()` leaves: tests move it to place a comment before or after a run. */
   commentClock = new Date();
   pulls: Array<Dict> = [];
   calls: Array<string> = [];
-  /** Actions workflow runs per head sha; a function may hang (a process that dies mid-wait). */
   workflowRuns: (sha: string) => Promise<Array<Dict>> = async () => [
     { name: "ci", status: "completed", conclusion: "success", html_url: "https://ci.example.test/1" },
   ];
-  /** The jobs of one workflow run, by run id. */
   workflowJobs: (runId: number) => Promise<Array<Dict>> = async () => [];
-  /** The plain-text log of one job, by job id. */
   jobLog: (jobId: number) => Promise<string> = async () => "";
   private nextId = 100;
-  /** Definitions repos the App is installed on, by `owner/name`. Any other repo answers 404, as GitHub does for an uninstalled App. */
   private repos = new Map<string, FakeDefinitionsRepo>();
-  /** When set, every definitions-repo call fails with it (an outage, a rate limit). */
   definitionsError: GitHubError | null = null;
 
-  /** The repository's name now: `rename` changes it, as a rename on GitHub does. */
   repo: string;
 
   constructor(repo: string) {
     this.repo = repo;
   }
 
-  /** The names the repository had: GitHub redirects each of them to it until another repository takes the name. */
   private formerNames: Array<string> = [];
 
-  /** GitHub's id of the repository: a rename keeps it. */
   id = 1;
 
-  /** A repository that took a name this one had; it answers for that name. */
   private squatter: FakeGitHub | null = null;
 
-  /** GitHub renames the repository: its issues stay, its API answers under the new name, and the old name redirects. */
   rename(to: string): void {
     this.formerNames.push(this.repo);
     this.repo = to;
   }
 
-  /** Another repository takes the name this one had before its last rename. The old name stops redirecting and answers for the new repository. */
   takeFormerName(): FakeGitHub {
     const name = this.formerNames.pop();
     if (name === undefined) throw new Error("FakeGitHub: the repository was never renamed");
@@ -186,7 +160,6 @@ export class FakeGitHub implements GitHubApi {
     return this.squatter;
   }
 
-  /** Commit `files` (path -> text) to `branch` of a definitions repo the App is installed on; returns the commit SHA. */
   pushDefinitions(repo: string, branch: string, files: Record<string, string>): string {
     const r = this.repos.get(repo) ?? { branches: new Map(), commits: new Map(), blobs: new Map() };
     this.repos.set(repo, r);
@@ -201,12 +174,10 @@ export class FakeGitHub implements GitHubApi {
     return sha;
   }
 
-  /** Create `branch` of a definitions repo at the existing commit `sha`. */
   createDefinitionsBranch(repo: string, branch: string, sha: string): void {
     this.repos.get(repo)?.branches.set(branch, sha);
   }
 
-  /** Delete `branch` of a definitions repo; its commits stay. */
   deleteDefinitionsBranch(repo: string, branch: string): void {
     this.repos.get(repo)?.branches.delete(branch);
   }
@@ -220,7 +191,6 @@ export class FakeGitHub implements GitHubApi {
     const missing = () => new GitHubError(`${method} ${path}: HTTP 404: {"message":"Not Found"}`, 404);
     let g: RegExpExecArray | null;
     if ((g = /^ref\/heads\/(.+)$/.exec(m[2]!))) {
-      // As GitHub reads the URL: a `#` or `?` that is not encoded ends the path, and the segments are decoded.
       const branch = decodeURIComponent(new URL(g[1]!, "https://github.invalid/").pathname.slice(1));
       const sha = r.branches.get(branch);
       if (!sha) throw missing();
@@ -290,7 +260,6 @@ export class FakeGitHub implements GitHubApi {
     };
   }
 
-  /** A comment a person (or, with `type: "Bot"`, a bot account) left on an issue or pull request. */
   comment(
     issue: number,
     body: string,
@@ -308,7 +277,6 @@ export class FakeGitHub implements GitHubApi {
     });
   }
 
-  /** Comments the factory posted on an issue, by marker key, with how many times each was posted. */
   markers(issue: number): Map<string, number> {
     const m = new Map<string, number>();
     for (const c of this.comments.filter((c) => c.issue === issue)) {
@@ -423,15 +391,12 @@ export class FakeGitHub implements GitHubApi {
   }
 }
 
-// ---- Claude Code ----
-
 export function writeIn(root: string, path: string, text: string): void {
   const p = join(root, path);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, text);
 }
 
-/** Every file under dir, recursively (no symlinks followed). */
 export function walkFiles(dir: string): Array<string> {
   const out: Array<string> = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -442,13 +407,8 @@ export function walkFiles(dir: string): Array<string> {
   return out;
 }
 
-/** Claude Code's session file in the sandbox's home: what `claude --continue` resumes (spec #178). */
 const SESSION_FILE = "home/agent/.claude/projects/-workspace-repo/session.json";
 
-/**
- * The session of one Claude Code turn. A fresh turn starts a session named after its sandbox. A continued turn resumes the
- * session in the sandbox's files, so a restored sandbox keeps its session only if its filesystem does. Null: nothing to continue.
- */
 function claudeSession(call: AgentCall): string | null {
   const file = join(call.root, SESSION_FILE);
   if (!/ -p --continue /.test(call.command)) {
@@ -459,10 +419,6 @@ function claudeSession(call: AgentCall): string | null {
   return JSON.parse(readFileSync(file, "utf8")).session_id;
 }
 
-/**
- * A Claude Code stand-in: a canned result per skill, plus optional extra work in the sandbox. Each turn's transcript names
- * its session; `claude --continue` with no session to continue fails as Claude Code does (exit 1, no result).
- */
 export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, transcriptExtra = ""): Agent {
   return (call) => {
     const make = results[call.skill];
@@ -488,13 +444,9 @@ export function cannedAgent(results: Record<string, (call: AgentCall) => Dict>, 
   };
 }
 
-// ---- an in-memory store for handler tests ----
-
-/** The Db calls the step handlers make, in memory. Anything else throws. */
 export class MemDb implements Partial<Db> {
   runs = new Map<string, Run>();
   steps = new Map<string, Step>();
-  /** The outbox, as PgDb.eventsForRun lists it: insertion order, one row per business key. */
   outbox: Array<EventRow> = [];
   private connections: Array<CodeHostConnection> = [];
   private registered: Array<Registration> = [];
@@ -552,7 +504,6 @@ export class MemDb implements Partial<Db> {
       ticket.ref = run.issue_ref;
     }
   }
-  /** The registrations as an older deployment stored them: without the repository's id. */
   forgetRepoIds(): void {
     for (const r of this.registered) r.repo_id = null;
   }
@@ -703,14 +654,12 @@ export class MemDb implements Partial<Db> {
     if (run.feedback?.source === "wait") run.feedback = null;
     return true;
   }
-  /** As PgDb.updateStep: only a running step may be updated. */
   async updateStep(id: string, fields: StepFields): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || s.status !== "running") return false;
     Object.assign(s, structuredClone(fields));
     return true;
   }
-  /** As PgDb.createStep: a pending step of the run's state and seq, unless the run moved on or a Revert is pending. */
   async createStep(
     run: Pick<Run, "id" | "state" | "state_seq">,
     role: string | null,
@@ -748,14 +697,12 @@ export class MemDb implements Partial<Db> {
     this.steps.set(id, s);
     return structuredClone(s);
   }
-  /** As PgDb.interruptStep: only a running or pending step. */
   async interruptStep(id: string, error: string): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || (s.status !== "running" && s.status !== "pending")) return false;
     Object.assign(s, { status: "interrupted", error, finished_at: new Date() });
     return true;
   }
-  /** As PgDb.recordReattach: fenced on the step as seen, and on its run at that state with no Revert pending. */
   async recordReattach(seen: Step, at: Date): Promise<boolean> {
     const s = this.steps.get(seen.id);
     const r = this.runs.get(seen.run_id);
@@ -772,7 +719,6 @@ export class MemDb implements Partial<Db> {
     s.reattaches = [...s.reattaches, at];
     return true;
   }
-  /** As PgDb.recordAgentCommands: the step still runs at the state it was seen at, and its run is there with no Revert pending. */
   async recordAgentCommands(seen: Step, commands: Array<AgentCommand>): Promise<boolean> {
     const s = this.steps.get(seen.id);
     const r = this.runs.get(seen.run_id);
@@ -781,7 +727,6 @@ export class MemDb implements Partial<Db> {
     s.agent_commands = structuredClone(commands);
     return true;
   }
-  /** As PgDb.claimStep: a pending step becomes running, once. */
   async claimStep(id: string): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || s.status !== "pending") return false;
@@ -800,7 +745,6 @@ export class MemDb implements Partial<Db> {
     this.sessionSnapshotReleases.delete(snapshotId);
   }
 
-  /** As PgDb.completeStep: only a running step takes an ending. */
   async completeStep(id: string, end: StepEnd): Promise<boolean> {
     const s = this.steps.get(id);
     if (!s || s.status !== "running") return false;
@@ -832,7 +776,6 @@ export class MemDb implements Partial<Db> {
   async stepsForRun(runId: string): Promise<Array<Step>> {
     return [...this.steps.values()].flatMap((s) => (s.run_id === runId ? [structuredClone(s)] : []));
   }
-  /** As PgDb: one row per (run, kind, subject), the first kept. */
   private recordEvents(runId: string, events: Array<NewEvent>): void {
     for (const e of events) {
       const id = eventId(runId, e.kind, e.subject);
@@ -873,7 +816,6 @@ export class MemDb implements Partial<Db> {
     if (e && e.delivered_at === null) Object.assign(e, { attempts: e.attempts + 1, last_error: error });
   }
 
-  /** Schedule by "factory/stake". */
   schedules = new Map<string, Schedule & { reviewed_at: Date | null; content_hash: string | null }>();
   stakesAttached = new Set<string>();
   stakesScheduled = new Set<string>();
@@ -1018,14 +960,12 @@ export class MemDb implements Partial<Db> {
     }
     return true;
   }
-  /** As PgDb.claimRevert: pin the claim when the run is still at fromSeq and no claim is pending. The state does not move. */
   async claimRevert(id: string, fromSeq: number, pending: RevertPending): Promise<boolean> {
     const r = this.runs.get(id);
     if (!r || r.state_seq !== fromSeq || r.revert_pending) return false;
     r.revert_pending = structuredClone(pending);
     return true;
   }
-  /** As PgDb.finishRevert: clear the claim, make its move with head_sha set to the claimed sha, and record the event. */
   async finishRevert(id: string, token: string, event: NewEvent): Promise<boolean> {
     const r = this.runs.get(id);
     const p = r?.revert_pending;
@@ -1047,7 +987,6 @@ export class MemDb implements Partial<Db> {
       r.factory === factory && r.revert_pending ? [structuredClone(r)] : [],
     );
   }
-  /** As PgDb.move: every move bumps state_seq, and any move but OPEN_PR or DONE drops the run's grades. A pending Revert refuses every move. */
   async move(
     id: string,
     state: string,

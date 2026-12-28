@@ -1,7 +1,3 @@
-/**
- * The state lists in engine.ts stay in step: the fixed states (RECEIVED, the core's phases, the waits, STOPPED and the
- * terminal states) are everything a run record may show besides a blueprint's stages, and the narrower lists are parts of them.
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -21,7 +17,6 @@ import { ENGINE_DEF } from "./engine-definition.js";
 const backend = join(repoRoot(), "apps", "backend");
 const FIXED = ["RECEIVED", ...CORE_PHASES, ...WAIT_STATES, "STOPPED", ...TERMINAL];
 
-/** Every state the engine names in a move: the literal in each move(run, "X") and finish(run, "X") call. Stages are never literals: they come from the blueprint. */
 function statesTheEngineEnters(): Array<string> {
   const source = readFileSync(join(backend, "src", "engine.ts"), "utf8");
   return [...new Set([...source.matchAll(/\b(?:move|finish)\(run, "([A-Z_]+)"/g)].map((m) => m[1]!))];
@@ -51,7 +46,6 @@ test("the waits are part of the fixed states", () => {
 });
 
 test("shared run-state descriptor classifies all five lifecycle classes and control guards", () => {
-  // result verification
   expect(describeRunState("RECEIVED")).toMatchObject({
     lifecycle: "Queued",
     stoppable: true,
@@ -103,7 +97,6 @@ test("shared run-state descriptor classifies all five lifecycle classes and cont
     });
   }
 
-  // Control guards
   expect(canStopRunState("OPEN_PR")).toBe(true);
   expect(canStopRunState("DONE")).toBe(false);
   expect(canCancelRunState("ESCALATED")).toBe(true);
@@ -117,7 +110,6 @@ test("shared run-state descriptor classifies all five lifecycle classes and cont
 });
 
 test("stateTimeoutS returns null for queued/resumable/permanent-terminal, and timeoutS for active states and waits", () => {
-  // result verification
   const cfg = load(ENGINE_DEF);
   for (const state of ["RECEIVED", "STOPPED", "ESCALATED", "DONE", "REJECTED", "CANCELLED"]) {
     expect(stateTimeoutS(cfg, state), state).toBeNull();

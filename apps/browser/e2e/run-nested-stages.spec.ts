@@ -6,8 +6,6 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { pushCommit, remoteSha, workerGit } from "./worker-git";
 import { ALLOWED, SECOND_FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The second fixture factory nests implement and verify in a `work` Stage group (apps/backend/test/e2e/server.ts).
-// The runs share one database and worker git remote: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ baseURL: workerBaseUrl() });
 const seed = new Seed({ databaseUrl: workerDatabaseUrl(), factory: SECOND_FACTORY_NAME });
@@ -28,7 +26,6 @@ const summary = (page: Page) => page.getByRole("region", { name: "Run summary" }
 const phases = (page: Page) => page.getByRole("list", { name: "Phases" });
 const phaseRow = (page: Page, label: string) => phases(page).getByRole("listitem", { name: label, exact: true });
 
-/** A run that went triage, plan, implement, verify, implement (a fix) and verify: two commits on its branch. */
 function nestedRun(
   number: number,
   title: string,
@@ -61,7 +58,6 @@ function nestedRun(
   };
 }
 
-/** Two commits on a factory/ branch of the worker's local remote (a bare repository under os.tmpdir()). */
 function twoCommits(number: number) {
   const { remote, seedRepo, base } = workerGit();
   const branch = `factory/issue-${number}-nested`;
@@ -77,7 +73,6 @@ test("the timeline draws nested Stages in execution order, each leaf badged with
 
   await openRun(page, id);
 
-  // state verification: the rows stand in the order the run entered its Stages; a nested leaf carries its parent as a badge, a top-level Stage none.
   await expect(phases(page).locator(":scope > li")).toHaveText([
     /queued/i,
     /triage/i,
@@ -93,7 +88,6 @@ test("the timeline draws nested Stages in execution order, each leaf badged with
   }
   await expect(phaseRow(page, "Triage").locator('[data-slot="stage-group"]')).toHaveCount(0);
   await expect(phaseRow(page, "Plan").locator('[data-slot="stage-group"]')).toHaveCount(0);
-  // The parent group is no Stage a run can be in: it has no row of its own.
   await expect(phaseRow(page, "work")).toHaveCount(0);
 });
 
@@ -103,7 +97,6 @@ test("the dashboard API names each Stage's ID, label, parent group and kind", as
 
   const run = await (await page.request.get(`/api/dashboard/runs/${id}`)).json();
 
-  // result verification
   expect(
     run.phases.map((p: { state: string; label: string | null; group: string | null; kind: string }) => [
       p.state,
@@ -143,7 +136,6 @@ test("Rewind to a nested leaf stops the run there, keeps the branch and posts no
   await openRun(page, id);
   await page.getByRole("button", { name: "Rewind to Build and verify / Implement", exact: true }).click();
 
-  // result verification
   await expect(summary(page)).toContainText("Stopped");
   await expect(summary(page)).toContainText("Resume at implement");
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit2);
@@ -166,7 +158,6 @@ test("Rerun with Revert from a nested leaf force-pushes the branch back to that 
   await expect(toggle).toBeChecked();
   await page.getByRole("button", { name: "Rerun from Build and verify / Implement", exact: true }).click();
 
-  // result verification: the latest implement began from commit1, so the branch goes there; the run runs that Stage again.
   await expect(summary(page)).toContainText("Running");
   await expect(summary(page)).toContainText("implement");
   expect(remoteSha(git.remote, `refs/heads/${git.branch}`)).toBe(git.commit1);

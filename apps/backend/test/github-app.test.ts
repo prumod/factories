@@ -1,4 +1,3 @@
-/** The factory's GitHub App identity (src/github-app.ts), with GitHub's token endpoint faked. */
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +14,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 
 const CREDENTIALS = { appId: "12345", installationId: 678, privateKey };
 
-/** A stand-in for octokit's request: each call mints the next token, valid for `ttlMs`. */
 function fakeGitHub(ttlMs: number) {
   const calls: Array<[string, Record<string, any>]> = [];
   const request = (async (route: string, params: Record<string, any>) => {
@@ -42,7 +40,7 @@ describe("appTokens", () => {
     const [route, params] = calls[0]!;
     expect(route).toBe("POST /app/installations/{installation_id}/access_tokens");
     expect(params.installation_id).toBe(678);
-    expect(params.headers.authorization).toMatch(/^bearer ey/); // a JWT: the App's own credential
+    expect(params.headers.authorization).toMatch(/^bearer ey/);
   });
 
   test("without a request function, it mints tokens through the default HTTP client", async () => {
@@ -77,7 +75,7 @@ describe("appTokens", () => {
       expect(await token()).toBe("ghs_token_1");
       vi.setSystemTime(Date.now() + 58 * 60 * 1000);
       expect(await token()).toBe("ghs_token_1");
-      vi.setSystemTime(Date.now() + 2 * 60 * 1000); // 60 minutes after the first mint
+      vi.setSystemTime(Date.now() + 2 * 60 * 1000);
       expect(await token()).toBe("ghs_token_2");
       expect(calls).toHaveLength(2);
     } finally {
@@ -87,7 +85,6 @@ describe("appTokens", () => {
 });
 
 describe("appCredentialsFromDir", () => {
-  /** A directory holding the App's three files, as deploy/github-app/ does. */
   function appDir(
     files: Record<string, string> = { "app-id": "12345\n", "installation-id": "678\n", "private-key.pem": privateKey },
   ): string {

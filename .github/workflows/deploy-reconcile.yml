@@ -1,22 +1,9 @@
 name: deploy-reconcile
-# Safety net for deploy.yml. deploy starts from a workflow_run event; GitHub sent none for one successful validate
-# run on main (b6fecf3, 2026-12-02), so main ran ahead of production until someone dispatched deploy by hand.
-# This workflow looks every 5 minutes. It dispatches deploy only when all hold:
-#   - the tip of main passed validate at least GRACE_SECONDS ago (time for deploy's own trigger to start);
-#   - no deploy run is queued or running;
-#   - no deploy run has finished for that commit since validate passed, whatever its conclusion: a failed deploy is not
-#     retried, and a deployed commit that someone rolled back is not deployed again;
-#   - the running production container is not built from that commit. It says so in its image label
-#     org.opencontainers.image.revision (set by deploy.yml). The git checkout on the host cannot say: a `git pull`
-#     there moved it to main twice without a deploy (b6fecf3 at 17:01Z, 3bfb3b0 at 20:11Z). A container without the
-#     label is treated as not built from the tip.
-# Running twice is safe: deploy shares the `deploy-factory` group and a second run of one commit changes nothing.
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
-# Reading main needs contents; dispatching deploy needs actions. Nothing else.
 permissions:
   contents: read
   actions: write

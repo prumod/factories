@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Sourced by the scripts that run a pinned release binary (secret-scan.sh, lint-workflows.sh). Not run directly.
-#
-# pinned_tool NAME VERSION URL SHA256 prints the path of a verified binary. On Linux x86_64 it downloads the
-# release archive once into ${XDG_CACHE_HOME:-$HOME/.cache}/factory-tools, checks the archive against SHA256,
-# and reuses the binary after that. The archive must hold NAME at its top level.
-# On other platforms it uses NAME from PATH, unverified, and warns.
 pinned_tool() {
   local name="$1" version="$2" url="$3" sha256="$4"
 
@@ -23,7 +17,6 @@ pinned_tool() {
   if [[ ! -x "$bin" ]]; then
     local tmp
     tmp="$(mktemp -d)"
-    # Every failure below removes $tmp: the caller may run with set -e and exit here.
     if ! {
       curl -sSfL -o "$tmp/archive.tar.gz" "$url" &&
         echo "$sha256  $tmp/archive.tar.gz" | sha256sum -c --quiet - &&

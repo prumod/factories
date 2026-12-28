@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Scans git content for secrets with gitleaks (rules: .gitleaks.toml). Exits 1 when it finds a secret; the
-# output is redacted. Modes:
-#   staged      the staged changes (pre-commit)
-#   unpushed    the commits that no remote-tracking branch has yet (pre-push: stops a secret reaching a remote)
-#   range REVS  the commits in a revision range such as base..head (CI)
-# Downloads the pinned gitleaks once (scripts/pinned-tool.sh).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

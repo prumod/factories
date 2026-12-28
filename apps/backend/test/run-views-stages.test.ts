@@ -1,7 +1,3 @@
-/**
- * The run read model of a blueprint run (issue #154): each timeline phase says which Stage it is (ID, label, parent group) and
- * what the run does there (kind), so the dashboard can draw nested Stages in one flat timeline.
- */
 import { describe, expect, test } from "vitest";
 
 import { load } from "../src/config.js";

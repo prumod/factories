@@ -44,7 +44,6 @@ export function definitionList(definition: DefinitionSource, githubWebUrl: strin
   return { version: definition.version, files, folderUrl };
 }
 
-/** The GitHub page of a folder at its commit: `<github>/<owner>/<name>/tree/<sha>/<path>`, every segment encoded. */
 export function folderPageUrl({ repo, path, sha }: GitHubFolder, githubWebUrl: string): string {
   const segments = [...repo.split("/"), "tree", sha, ...path.split("/").filter((s) => s !== "")];
   return [githubWebUrl, ...segments.map(encodeURIComponent)].join("/");
@@ -54,11 +53,6 @@ export type FileResult = { file: DefinitionFileContent } | { status: 404 | 413; 
 
 export type DefinitionSnapshot = ReadonlyMap<string, FileResult>;
 
-/**
- * The definition's files as the factory loaded them, read and redacted once: the screens show what
- * the version hashes, not what is on disk later. A file whose real path (symlinks resolved) leaves
- * the definition directory, or that is over the limit, is kept as a refusal instead of content.
- */
 export function snapshotDefinition(
   definition: Pick<Config, "files" | "definitionDir">,
   redact: (text: string) => string,

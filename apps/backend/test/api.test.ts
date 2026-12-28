@@ -1,4 +1,3 @@
-/** The health check (src/api.ts) that compose polls. */
 import type { Server } from "node:http";
 import { afterEach, beforeEach, expect, test } from "vitest";
 

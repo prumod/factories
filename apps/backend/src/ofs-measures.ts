@@ -6,10 +6,6 @@ import type { Dict } from "./config.js";
 import { checkOfsSchema } from "./ofs-schema.js";
 import { isDir, isFile } from "./paths.js";
 
-/**
- * Spec features that only measure or notify (scorers, benchmarks, webhooks, integrations). The factory validates
- * them at load and shows each as "not running yet": the path of each file that holds one, by the feature's name.
- */
 export type NotRunningYet = ReadonlyMap<string, string>;
 
 function readYaml(coreDir: string, schema: string, file: string): Dict {
@@ -32,15 +28,12 @@ function yamlFilesIn(dir: string): Array<string> {
     .map((name) => join(dir, name));
 }
 
-/** What a suite's names refer to: the definition's Workers and Stages, and the suites read before it. */
 interface Known {
   workers: ReadonlySet<string>;
   stages: ReadonlySet<string>;
-  /** Suite `name` to the file that declared it. */
   suiteNames: Map<string, string>;
 }
 
-/** M35, M38 and M39: a suite's name is unique, and what it targets and compares exists. */
 function checkSuiteNames(root: string, suiteFile: string, suite: Dict, known: Known): void {
   const owner = known.suiteNames.get(suite.name);
   if (owner !== undefined)
@@ -92,12 +85,7 @@ function benchmarkFiles(coreDir: string, root: string, known: Known): Array<stri
     .flatMap((slug) => checkSuite(coreDir, root, slug, known));
 }
 
-/** An HTTP header name is a token (RFC 9110, section 5.6.2). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-/**
- * The standardized headers that carry a credential (RFC 9110 and RFC 6265), compared by exact name without regard to
- * case. A name that merely contains a word such as `auth` (`X-Author-Delivery-Id`) says nothing about its content.
- */
 const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
   "authorization",
   "proxy-authorization",
@@ -105,7 +93,6 @@ const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
   "set-cookie",
 ]);
 
-/** M29 and M30: `deliveryIdHeader` is a valid header name and does not name a credential-bearing header. */
 function checkDeliveryHeader(file: string, webhook: Dict): void {
   const header = webhook.deliveryIdHeader;
   if (header === undefined) return;
@@ -121,7 +108,6 @@ function webhookFiles(coreDir: string, root: string): Array<string> {
   return files;
 }
 
-/** Validate the webhooks and benchmarks of a definition and list every file of a feature that does not run yet. */
 export function readNotRunningYet(
   coreDir: string,
   root: string,

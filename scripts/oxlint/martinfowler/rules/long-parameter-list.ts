@@ -17,7 +17,6 @@ function isPositional(parameter: ESTree.Node): boolean {
   return true;
 }
 
-/** Flag function implementations with more positional parameters than the configured maximum. */
 export const longParameterListRule = defineRule({
   meta: {
     type: "suggestion",

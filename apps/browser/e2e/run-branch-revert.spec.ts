@@ -6,7 +6,6 @@ import { signInOnGitHub } from "./sign-in-helper";
 import { pushCommit, remoteSha, workerGit } from "./worker-git";
 import { ALLOWED, FACTORY_NAME, workerBaseUrl, workerDatabaseUrl } from "./world";
 
-// The runs share one database and worker git remote: this file's tests take turns.
 test.describe.configure({ mode: "serial" });
 test.use({ baseURL: workerBaseUrl() });
 const seed = new Seed({ databaseUrl: workerDatabaseUrl(), factory: FACTORY_NAME });
@@ -28,7 +27,6 @@ const phaseRow = (page: Page, label: string) =>
   page.getByRole("list", { name: "Phases" }).getByRole("listitem", { name: label, exact: true });
 
 test("Revert branch toggle is disabled and unchecked on a run with no branch yet", async ({ page }) => {
-  // state verification: without a branch, every reached step row disables the Revert branch checkbox.
   const start = ago(30 * MIN);
   const id = await seed.add({
     number: 501,
@@ -53,7 +51,6 @@ test("Revert branch toggle is disabled and unchecked on a run with no branch yet
 test("Revert branch toggle defaults to off on a run with a branch, and Rewind with it off leaves the remote branch untouched", async ({
   page,
 }) => {
-  // state verification: leaving Revert off preserves the remote factory/ ref.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-502-keep-branch";
   const commit1 = pushCommit(seedRepo, branch, base, "keep.txt", "keep", "keep commit");
@@ -90,7 +87,6 @@ test("Revert branch toggle defaults to off on a run with a branch, and Rewind wi
 test("Rewind with Revert branch toggled on resets and force-pushes the factory/ branch to the baseline commit even with an open PR", async ({
   page,
 }) => {
-  // result verification: toggling Revert on resets the remote factory/ branch to base and keeps the PR/issue untouched.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-503-rewind-revert";
   const commit1 = pushCommit(seedRepo, branch, base, "first.txt", "v1", "first commit");
@@ -138,7 +134,6 @@ test("Rewind with Revert branch toggled on resets and force-pushes the factory/ 
 test("Rerun with Revert branch toggled on resets the factory/ branch to the base SHA for an early step and moves immediately", async ({
   page,
 }) => {
-  // result verification: Rerun with Revert on moves straight to PLAN and resets the branch to base.
   const { remote, seedRepo, base } = workerGit();
   const branch = "factory/issue-504-rerun-revert";
   const commit1 = pushCommit(seedRepo, branch, base, "rerun.txt", "v1", "commit before rerun");

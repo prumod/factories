@@ -8,13 +8,6 @@ import type { ValidateFunction } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 
-/**
- * Learning tests for the Open Factory Spec 0.1 JSON Schemas, vendored unedited in
- * `schemas/open-factory-spec/` (see its README for the upstream repository and commit). They state what the
- * published schemas do, so the definition loader (#328) and its overlay of our own keys build on facts, and a
- * schema that changes upstream is noticed when the vendored copy is replaced. They read only the vendored files.
- */
-
 type Json = Record<string, unknown>;
 
 const SCHEMA_DIR = fileURLToPath(new URL("../schemas/open-factory-spec/", import.meta.url));
@@ -33,7 +26,6 @@ const SCHEMA_NAMES = [
 ] as const;
 type SchemaName = (typeof SCHEMA_NAMES)[number];
 
-/** The vendored files, by SHA-256: a hand edit (even whitespace) fails the first test below. */
 const VENDORED_SHA256: Record<string, string> = {
   [join(SCHEMA_DIR, "LICENSE")]: "b6686c85488c50963919885a98bb86ad7e10fe1b60139b98149fe9fad488c7c8",
   [join(SCHEMA_DIR, "automation.schema.json")]: "e292e3958712fbc5650ffd18fb6f52c989632c4c3afef52f38152f685c688ef8",
@@ -73,10 +65,6 @@ const readSchemas = (): Record<string, Json> =>
     ]),
   );
 
-/**
- * The schemas have no `$id` and `$ref` each other as `common.schema.json#/...`; registering each document under its
- * file name makes those references resolve. Ajv strict mode rejects the published schemas, hence `strict: false`.
- */
 const buildAjv = (schemas: Record<string, Json>, strict = false): Ajv2020 => {
   const ajv = new Ajv2020({ allErrors: true, strict });
   Object.entries(schemas).forEach(([name, schema]) => ajv.addSchema(schema, `${name}.schema.json`));
@@ -101,7 +89,6 @@ const baseFactory = (extra: Json = {}): Json => ({
   ...extra,
 });
 
-/** Every object node of a schema, with its JSON pointer-like path and whether it sits in an `if` condition. */
 const objectNodes = (
   node: unknown,
   path: string,
@@ -145,7 +132,6 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
   });
 
   test("are rejected by Ajv strict mode: factory by strictRequired, worker by strictTypes, so a loader must set strict: false", () => {
-    // Ajv compiles a schema on first use, so each file gets its own strict instance and its own diagnostic.
     const strictDiagnostic = (name: SchemaName): string => {
       try {
         buildAjv(schemas, true).getSchema(`${name}.schema.json`);
@@ -161,12 +147,9 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
   });
 
   test("close every object that defines properties: additionalProperties false, and only x- keys open", () => {
-    // A defining object lists `properties` and states its `type` or `additionalProperties`; the constraint-only
-    // fragments inside if/then/allOf/oneOf restate `properties` without either and are not definitions.
     const defining = allObjectNodes.filter(
       ({ node }) => isRecord(node.properties) && (node.type !== undefined || node.additionalProperties !== undefined),
     );
-    // Each defining object accepts exactly the `x-` extension keys, with any value: no other pattern widens it.
     const notStrict = defining.filter(
       ({ node }) =>
         node.additionalProperties !== false || JSON.stringify(node.patternProperties) !== JSON.stringify({ "^x-": {} }),
@@ -214,7 +197,6 @@ describe("the vendored Open Factory Spec 0.1 schemas", () => {
 });
 
 describe("the spec's own documentation examples", () => {
-  /** A fenced snippet of the spec's README or docs; `kind` is the schema its file is checked against. */
   type Snippet = { source: string; kind: SchemaName | "skill"; document: unknown };
 
   const BLUEPRINT_FRAGMENTS = new Set(["docs/blueprints.md:14", "upstream-README.md:88"]);
@@ -258,8 +240,6 @@ describe("the spec's own documentation examples", () => {
       }
       const document = asRecord(parse(body, { uniqueKeys: true }), source);
       const kind = kindOfYaml(document);
-      // The two blueprint snippets are fragments of factory.yaml: merge each whole fragment into a minimal factory.
-      // Any other snippet is validated as parsed.
       const complete = BLUEPRINT_FRAGMENTS.has(source) ? baseFactory(document) : document;
       return { source, kind, document: complete };
     });

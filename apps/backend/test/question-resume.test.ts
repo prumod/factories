@@ -1,8 +1,3 @@
-/**
- * The step that resumes a Stage after a Question's answer (spec #178 ticket #189, ADR 0002): it runs in the sandbox the engine
- * restored from the wait's snapshot (or restores one itself on a retry), and its Worker continues its session with
- * `claude --continue` and the answer. LocalSandboxes and the canned agent stand in for OpenSandbox and Claude Code.
- */
 import { describe, expect, test } from "vitest";
 
 import { sandboxStart } from "../src/sandbox-runner.js";
@@ -11,7 +6,6 @@ import { moveRun, OAUTH, stepFor, TRIAGE_OK, world } from "./step-harness.js";
 
 const QUESTION = { skill: "question", prompt: "Which API version should the change target?", choices: ["v1", "v2"] };
 
-/** The Worker asks; its step snapshots and releases its sandbox, and the operator's answer moves the run back to triage. */
 async function answered() {
   const w = await world("triage");
   w.results.triage = () => QUESTION;
@@ -31,7 +25,6 @@ async function answered() {
 
 describe("the step a Question's answer resumes", () => {
   test("adopts the sandbox the engine restored, and its Worker continues its session with the answer", async () => {
-    // communication verification
     const { w, run, snapshot } = await answered();
     const pending = stepFor(w, { id: "run-1-s2-t1" });
     const sid = await w.sb.restore(snapshot, sandboxStart(w.ctx.cfg, run, pending));
@@ -52,7 +45,6 @@ describe("the step a Question's answer resumes", () => {
   });
 
   test("a retry with no sandbox restores from the wait's snapshot itself", async () => {
-    // communication verification
     const { w, run, snapshot } = await answered();
     const step = stepFor(w, { id: "run-1-s2-t2", try: 2 });
 
@@ -64,7 +56,6 @@ describe("the step a Question's answer resumes", () => {
   });
 
   test("an Orchestrator restart re-attaches the resumed step as restored only while the wait's snapshot is held", async () => {
-    // state verification
     const { w, run } = await answered();
     const step = stepFor(w, { id: "run-1-s2-t1", sandbox_id: "sb-9", reattaches: [new Date()] });
 
@@ -75,7 +66,6 @@ describe("the step a Question's answer resumes", () => {
   });
 
   test("a step of another Stage does not restore the wait's snapshot", async () => {
-    // state verification
     const { w, run } = await answered();
     expect(sandboxEntry({ ...run, state: "spec" }, stepFor(w, { id: "run-1-s3-t1", state: "plan" }))).toEqual({});
   });
