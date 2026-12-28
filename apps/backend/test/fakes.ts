@@ -695,6 +695,11 @@ export class MemDb implements Partial<Db> {
     Object.assign(this.runs.get(id)!, structuredClone(fields));
     this.recordEvents(id, events);
   }
+  async patchRunPr(id: string, patch: Dict, events: Array<NewEvent> = []): Promise<void> {
+    const run = this.runs.get(id)!;
+    run.pr = { ...(run.pr ?? {}), ...structuredClone(patch) };
+    this.recordEvents(id, events);
+  }
   async clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean> {
     const run = this.runs.get(runId);
     if (!run || run.state_seq !== stateSeq || run.revert_pending || (run.wait_snapshot_id ?? null) !== snapshot)

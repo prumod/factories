@@ -676,6 +676,8 @@ export interface Db {
   runHistory(runIds: Array<string>): Promise<RunHistory>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
   updateRun(runId: string, fields: RunFields, events?: Array<NewEvent>): Promise<void>;
+  /** Merge keys into the pull-request JSON atomically, preserving concurrent writers' keys. */
+  patchRunPr(runId: string, patch: Dict, events?: Array<NewEvent>): Promise<void>;
   /** Clear the finished wait's snapshot and reply while the run is still in the same Stage visit. */
   clearWait(runId: string, stateSeq: number, snapshot: string | null): Promise<boolean>;
   /**
@@ -1176,6 +1178,17 @@ export class PgDb implements Db {
     await this.inTx(async (c) => {
       await this.updateRunOn(c, runId, fields);
       await this.insertEventsOn(c, runId, events);
+    });
+  }
+
+  /** Merge keys into the pull-request JSON atomically, preserving concurrent writers' keys. */
+  async patchRunPr(runId: string, patch: Dict, events: Array<NewEvent> = []): Promise<void> {
+    await this.inTx(async (c) => {
+      await c.query("UPDATE runs SET pr = COALESCE(pr, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE id = $2", [
+        j(patch),
+        runId,
+      ]);
+      if (events.length > 0) await this.insertEventsOn(c, runId, events);
     });
   }
 

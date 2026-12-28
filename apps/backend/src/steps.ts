@@ -1085,7 +1085,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     ci: "pending",
     done: false,
   };
-  await ctx.db.updateRun(run.id, { pr: info }, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
+  await ctx.db.patchRunPr(run.id, info, [pullRequestOpenedEvent(pr.number, pr.html_url)]);
   // The push and the PR are recorded: shutdown stops waiting for this step now, not after the checks, which can take minutes.
   ctx.pushBroker.endRecorded(step.id);
   try {
@@ -1106,7 +1106,7 @@ export async function doOpenPr(ctx: StepCtx, run: Run, step: Step): Promise<Dict
     : (["none", []] as [string, Array<Dict>]);
   if (ci !== "failure" && run.pr?.merge_action && ctx.cfg.mergeEnabled) {
     await ctx.pushBroker.fenced(run.id, fenceOf(step), () =>
-      ctx.db.updateRun(run.id, { pr: { ...info, ci, awaiting_merge: true } }),
+      ctx.db.patchRunPr(run.id, { ...info, ci, awaiting_merge: true }),
     );
     return finishMerge(ctx, run, step, ci);
   }
