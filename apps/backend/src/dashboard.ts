@@ -2,7 +2,7 @@
  * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
  * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -60,7 +60,7 @@ import type { RunAction } from "@factory/api/run-states";
 import { assignmentFor, RECORD_ROLE } from "./blueprint.js";
 import { DATA_DIR } from "./config.js";
 import type { Config, Worker } from "./config.js";
-import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, StepOfRun } from "./db.js";
+import type { AccessRequestRow, AccessStore, Db, StakeGradeEntry, Step, StepOfRun } from "./db.js";
 import { RunActionError } from "./engine.js";
 import type { RunActionOutcome, RunActions } from "./engine.js";
 import { definitionFile, definitionList, factorySettings, snapshotDefinition } from "./dashboard-definition.js";
@@ -89,7 +89,6 @@ import {
 } from "./run-views.js";
 import type { StoredFile } from "./run-views.js";
 import { readTranscript } from "./transcript.js";
-import { readTranscriptResponse } from "./transcript-delta.js";
 import { sameSecret } from "./secrets-compare.js";
 import { redactStakeCheck, summarizeStakes } from "./stakes.js";
 
@@ -148,8 +147,6 @@ export interface DashboardSettings {
   dataDir: string;
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
-  /** Whether the transcript endpoint serves incremental deltas when the client sends `?cursor=...` (FACTORY_TRANSCRIPT_DELTA=1). */
-  transcriptDelta?: boolean;
 }
 
 export interface Deployment {
@@ -241,7 +238,6 @@ export function dashboardFromDeployment(
     githubAppId: readTrimmed(join(appDir, "app-id")),
     notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
-    transcriptDelta: env.FACTORY_TRANSCRIPT_DELTA?.trim() === "1",
   };
 }
 
@@ -390,6 +386,15 @@ const ACTION_REFUSAL = {
   revert_failed: 409,
   waiting: 423,
 } as const satisfies Record<RunActionError["kind"], number>;
+
+/** This process's part of a transcript's ETag: a deploy may change how the same file reads. */
+const PROCESS_TAG = randomUUID();
+
+/** Names one version of a try's transcript response: the files' paths, sizes and times, and what reads them. */
+function transcriptEtag(provider: Step["provider"], files: { transcript?: StoredFile; stderr?: StoredFile }): string {
+  const version = JSON.stringify([PROCESS_TAG, provider ?? null, files.transcript ?? null, files.stderr ?? null]);
+  return `"${createHash("sha256").update(version).digest("base64url")}"`;
+}
 
 function gradeEntry(entry: StakeGradeEntry, redact: (text: string) => string): StakeGradeHistoryEntry {
   const ticket = ticketOf(entry);
@@ -901,18 +906,12 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
         );
       }
     }
-    if (settings.transcriptDelta === true) {
-      const { body, headers } = await readTranscriptResponse({
-        runId: run.id,
-        tryId: step.id,
-        provider: step.provider,
-        files,
-        cursorParam: c.req.query("cursor"),
-        redact: disclosure(run.factory).redact,
-      });
-      for (const [name, value] of Object.entries(headers)) c.header(name, value);
-      return c.json(body);
-    }
+    // The stored files change only when one of the try's sessions ends, but the browser asks every few seconds until the
+    // try does. It revalidates its copy, and gets an empty 304 without the files being read.
+    const etag = transcriptEtag(step.provider, files);
+    c.header("Cache-Control", "private, no-cache");
+    c.header("ETag", etag);
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
     const transcript = await read(files.transcript);
     // The events come from the text this response carries: the stored, already-redacted file.

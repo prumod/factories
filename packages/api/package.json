@@ -11,10 +11,6 @@
     "./run-states": {
       "types": "./run-states.d.ts",
       "default": "./run-states.js"
-    },
-    "./transcript": {
-      "types": "./transcript.d.ts",
-      "default": "./transcript.js"
     }
   },
   "scripts": {

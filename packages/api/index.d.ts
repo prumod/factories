@@ -530,9 +530,6 @@ export interface TranscriptFinish {
 
 export type TranscriptEvent = TranscriptMessage | TranscriptToolCall | TranscriptFinish;
 
-/** The Harness that wrote a transcript: unknown or missing values read as Claude. */
-export type TranscriptProvider = "claude" | "agy";
-
 /**
  * GET /api/dashboard/runs/:id/tries/:tryId/transcript: what the agent wrote during one try, as the
  * factory stored it (already redacted), and the events the backend read from it. The files are written
@@ -549,40 +546,6 @@ export interface TryTranscript {
   /** How many lines the transcript has: the count the raw view and the ticks share. */
   lineCount: number;
 }
-
-/**
- * Full reload reply to a `?cursor=...` poll when the file was truncated, replaced, belonged to another try,
- * or a redaction match crossed a chunk boundary.
- */
-export interface TryTranscriptFull extends TryTranscript {
-  mode: "full";
-  cursor: string;
-  provider: TranscriptProvider;
-}
-
-/**
- * Incremental delta reply to a `?cursor=...` poll: only newly committed complete lines (ending at `\n`)
- * and the current trailing incomplete line after the last `\n` for transcript and stderr.
- */
-export interface TryTranscriptDelta {
-  mode: "delta";
-  cursor: string;
-  provider: TranscriptProvider;
-  /** Newly committed complete transcript lines (each terminated by `\n`), or `""`. */
-  transcriptAppend: string;
-  /** Current trailing incomplete transcript line after the last `\n`, or `""`. */
-  transcriptTail: string;
-  /** Whether a transcript file currently exists for this try (`false` means `transcript: null`). */
-  hasTranscript: boolean;
-  /** Newly committed complete stderr lines (each terminated by `\n`), or `""`. */
-  stderrAppend: string;
-  /** Current trailing incomplete stderr line after the last `\n`, or `""`. */
-  stderrTail: string;
-  /** Whether a stderr file currently exists for this try (`false` means `stderr: null`). */
-  hasStderr: boolean;
-}
-
-export type TryTranscriptResponse = TryTranscript | TryTranscriptFull | TryTranscriptDelta;
 
 /** The terminal move that ended a run. */
 export interface RunEnd {

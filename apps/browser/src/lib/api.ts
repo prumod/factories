@@ -32,11 +32,8 @@ import type {
   RunThreadSummary,
   StakeList,
   StopRunRequest,
-  TranscriptProvider,
   TryTranscript,
-  TryTranscriptResponse,
 } from "@factory/api";
-import type { TranscriptFetchReply } from "@factory/api/transcript";
 import type { RunAction } from "@factory/api/run-states";
 
 export const DASHBOARD_API = "/api/dashboard";
@@ -144,36 +141,6 @@ export async function decideAccessRequest(login: string, action: "approve" | "de
 /** The API path of one factory's screens. */
 const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
 
-async function getTranscript(
-  runId: string,
-  tryId: string,
-  cursor: string | null,
-  signal?: AbortSignal,
-): Promise<TranscriptFetchReply> {
-  const basePath = `/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`;
-  const path = cursor === null ? basePath : `${basePath}?cursor=${encodeURIComponent(cursor)}`;
-  const r = await fetch(`${DASHBOARD_API}${path}`, {
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
-    signal,
-  });
-  if (r.status === 401) throw new SignedOut();
-  if (r.status === 404) throw new NotFound(basePath);
-  if (r.status === 413) throw new TooLarge(((await r.json()) as ApiError).error);
-  if (!r.ok) {
-    const body = (await r.json().catch(() => ({ error: r.statusText }))) as ApiError;
-    throw new Error(`${basePath}: ${r.status} ${body.error}`);
-  }
-  const providerHeader = r.headers.get("X-Transcript-Provider");
-  const provider: TranscriptProvider | null =
-    providerHeader === "agy" ? "agy" : providerHeader === "claude" ? "claude" : null;
-  return {
-    body: (await r.json()) as TryTranscriptResponse,
-    cursor: r.headers.get("X-Transcript-Cursor"),
-    provider,
-  };
-}
-
 export const api = {
   me: () => get<CurrentUser>("/me"),
   accessRequests: () => getOrRefuse<AccessRequestList>("/access-requests"),
@@ -195,8 +162,6 @@ export const api = {
     get<RunThreadLookup>(`${of(factory)}/runs/${encodeURIComponent(runId)}/thread`),
   transcript: (runId: string, tryId: string) =>
     get<TryTranscript>(`/runs/${encodeURIComponent(runId)}/tries/${encodeURIComponent(tryId)}/transcript`),
-  transcriptUpdate: (runId: string, tryId: string, cursor: string | null, signal?: AbortSignal) =>
-    getTranscript(runId, tryId, cursor, signal),
 };
 
 /** The action's outcome, or the factory's refusal: 404 no such run, 409 wrong state, 400 a body it cannot take. */
