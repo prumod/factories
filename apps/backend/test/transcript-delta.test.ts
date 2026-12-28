@@ -718,6 +718,28 @@ describe("Requirement 3: redaction across reads", () => {
   });
 });
 
+describe("Requirement 3: a redaction pattern that reaches far back", () => {
+  const cases = [
+    { name: "look-behind", pattern: String.raw`(?<=A{5000}\\n)SECRET`, first: `${"A".repeat(5000)}\n` },
+    { name: "span over many lines", pattern: "BEGIN[^#]*SECRET", first: `BEGIN\n${"filler line\n".repeat(1000)}` },
+  ];
+  test.each(cases)("$name: a delta never shows what a full load hides", async ({ pattern, first }) => {
+    const policyPath = join(tmpPath(), "policy.yaml");
+    writeFileSync(policyPath, `kind: redaction\nenv_values: []\npatterns:\n  - "${pattern}"\n`);
+    const harness = await startHarness({ redactor: new Redactor(policyPath) });
+    const { transcriptPath } = seedTryRecord(harness, "run-far", "step-far", "claude");
+    const client = createTranscriptClient();
+
+    writeFileSync(transcriptPath, first);
+    await client.fetch("run-far", "step-far", httpFetcher(harness));
+    appendFileSync(transcriptPath, "SECRET\n");
+    const polled = await client.fetch("run-far", "step-far", httpFetcher(harness));
+
+    expect(polled.transcript).not.toContain("SECRET");
+    expect(polled).toEqual(await fetchFullUnparamed(harness, "run-far", "step-far"));
+  });
+});
+
 describe("Requirement 4: truncation, replacement, deletion, and cross-try cursors force full reload", () => {
   test("truncated file triggers full reload and never mixes old and new lines", async () => {
     const harness = await startHarness();
@@ -806,6 +828,27 @@ describe("Requirement 4: truncation, replacement, deletion, and cross-try cursor
     expect(modes).toEqual(["initial", "full"]);
     expect(reloaded).toEqual(full);
     expect(reloaded.transcript).not.toContain("first version");
+  });
+
+  test("in-place rewrite of the same size that changes only the middle triggers full reload", async () => {
+    const harness = await startHarness();
+    const { transcriptPath } = seedTryRecord(harness, "run-middle", "step-middle", "claude");
+    const client = createTranscriptClient();
+    const withMiddle = (middle: string) =>
+      jsonl(
+        ["a".repeat(600), middle, "z".repeat(600)].map((text, index) => ({
+          type: "assistant",
+          message: { id: `m${index}`, content: [{ type: "text", text }] },
+        })),
+      );
+
+    writeFileSync(transcriptPath, withMiddle("old"));
+    await client.fetch("run-middle", "step-middle", httpFetcher(harness));
+    writeFileSync(transcriptPath, withMiddle("new"));
+    const reloaded = await client.fetch("run-middle", "step-middle", httpFetcher(harness));
+
+    expect(reloaded.transcript).toBe(withMiddle("new"));
+    expect(reloaded).toEqual(await fetchFullUnparamed(harness, "run-middle", "step-middle"));
   });
 
   test("deleted file triggers full reload with null transcript", async () => {
@@ -1034,6 +1077,16 @@ describe("Requirement 6: backward compatibility and production feature flag", ()
 
     expect(response.status).toBe(200);
     expect(Object.keys(body).sort()).toEqual(["events", "lineCount", "stderr", "transcript"]);
+  });
+
+  test("with transcriptDelta off, the stored file is served as it is, without a second redaction", async () => {
+    const policyPath = join(tmpPath(), "policy.yaml");
+    writeFileSync(policyPath, 'kind: redaction\nenv_values: []\npatterns:\n  - "REDACTED"\n');
+    const harness = await startHarness({ transcriptDelta: false, redactor: new Redactor(policyPath) });
+    const { transcriptPath } = seedTryRecord(harness, "run-as-is", "step-as-is", "claude");
+    writeFileSync(transcriptPath, "[REDACTED]\n");
+
+    expect((await fetchFullUnparamed(harness, "run-as-is", "step-as-is")).transcript).toBe("[REDACTED]\n");
   });
 
   test("with transcriptDelta off (production default), no cursor header is sent and ?cursor is ignored", async () => {
