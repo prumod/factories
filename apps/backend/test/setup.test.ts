@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import * as config from "../src/config.js";
 import {
   main,
+  github,
   missingPermissions,
   parseArgs,
   parseEnvFile,
@@ -31,6 +32,18 @@ const GRANTED = {
   pull_requests: "write",
   metadata: "read",
 };
+
+test("GitHub setup requests fail fast when the dependency hangs", async () => {
+  const host = {
+    fetch: (_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), {
+          once: true,
+        });
+      }),
+  } as unknown as Host;
+  await expect(github(host, "token", "/user", "GET", 10)).rejects.toThrow();
+});
 
 interface World {
   host: Host;
