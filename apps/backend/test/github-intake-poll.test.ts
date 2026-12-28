@@ -311,7 +311,7 @@ function pick<Item>(rng: () => number, items: ReadonlyArray<Item>): Item {
 }
 
 describe("GitHubIntake.poll optimization", () => {
-  test("requirement 1: seeded randomized equivalence across all 4 triggers, filters and clock jumps", async () => {
+  test("requirement 1: seeded randomized equivalence against the flag-off path, across all 4 trigger events, filters and clock jumps", async () => {
     const seed = Number(process.env.GITHUB_INTAKE_SEED ?? 20_261_227);
     console.info(`github-intake randomized equivalence seed=${seed}`);
     const rng = mulberry32(seed);
@@ -528,6 +528,59 @@ describe("GitHubIntake.poll optimization", () => {
     expect(pollOne[0]?.[1].assigned_at).toBe(oldStamp);
     expect(pollTwo[0]?.[1].assigned_at).toBe("2026-12-26T10:00:12Z");
     expect(pollAfterTtl[0]?.[1].assigned_at).toBe("2026-12-26T10:02:01Z");
+  });
+
+  test("requirement 1: a timeline reply older than the remembered one is not used, and is read again on the next poll", async () => {
+    const repo = "acme/api";
+    const github = new SimulatedGitHub(repo);
+    const firstStamp = "2026-12-26T07:00:00Z";
+    const secondStamp = "2026-12-26T08:00:00Z";
+    github.upsertIssue(1, { createdAt: firstStamp, updatedAt: firstStamp });
+    github.addLabel(1, "go", { login: "alice", type: "User" }, firstStamp);
+    github.addLabel(1, "go", { login: "alice", type: "User" }, secondStamp);
+
+    let clockMs = Date.parse("2026-12-26T10:00:00Z");
+    const intake = new GitHubIntake(
+      github,
+      repo,
+      [{ name: "auto", event: "issue_labeled", assignees: [], labels: ["go"], authors: [] }],
+      { now: () => new Date(clockMs), optimize: true },
+    );
+    const assignedAt = async () => (await intake.poll())[0]?.[1].assigned_at;
+    const timelineReads = () => github.recordedPaths.filter((path) => path.endsWith("/issues/1/events")).length;
+
+    expect(await assignedAt()).toBe(secondStamp);
+
+    // The recheck gets a reply from a replica that has not seen the second event yet.
+    const issue = github.issues.get(1)!;
+    const current = issue.events;
+    issue.events = current.slice(0, 1);
+    clockMs += TIMELINE_MAX_TTL_MS + 1000;
+    expect(await assignedAt()).toBe(secondStamp);
+    expect(timelineReads()).toBe(2);
+
+    // The replica catches up, with one more event: the next poll reads it without waiting for the TTL.
+    const thirdStamp = "2026-12-26T10:05:00Z";
+    issue.events = [...current, { ...current[1]!, created_at: thirdStamp }];
+    clockMs += 20_000;
+    expect(await assignedAt()).toBe(thirdStamp);
+    expect(timelineReads()).toBe(3);
+  });
+
+  test("the optimization is off unless the caller asks for it", async () => {
+    const github = new SimulatedGitHub("acme/api");
+    const stamp = "2026-12-26T08:00:00Z";
+    github.upsertIssue(1, { createdAt: stamp, updatedAt: stamp });
+    github.addLabel(1, "go", { login: "alice", type: "User" }, stamp);
+    const intake = new GitHubIntake(
+      github,
+      "acme/api",
+      [{ name: "auto", event: "issue_labeled", assignees: [], labels: ["go"], authors: [] }],
+      { now: () => new Date("2026-12-26T10:00:00Z") },
+    );
+    await intake.poll();
+    await intake.poll();
+    expect(github.recordedPaths.filter((path) => path.endsWith("/issues/1/events"))).toHaveLength(2);
   });
 
   test("requirement 2: issue changing mid-poll between two requests is picked up by the next poll at the latest", async () => {

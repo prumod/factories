@@ -335,7 +335,7 @@ export interface GitHubIntakeOptions {
   log?: Logger;
   /**
    * Reuse unchanged issue timelines (bounded in memory with a bounded recheck TTL) and batch comment issue lookups
-   * into one listing. Defaults to true when constructed directly; `cmdServe` gates it behind `FACTORY_INTAKE_OPTIMIZE=1`.
+   * into one listing. Off unless the caller asks for it; `cmdServe` does so when `FACTORY_INTAKE_OPTIMIZE=1`.
    */
   optimize?: boolean;
 }
@@ -426,6 +426,14 @@ function latestEventTimestampMs(events: ReadonlyArray<TimelineEvent>): number {
     const parsed = typeof ev.created_at === "string" ? Date.parse(ev.created_at) : Number.NaN;
     return Number.isFinite(parsed) && parsed > latest ? parsed : latest;
   }, Number.NEGATIVE_INFINITY);
+}
+
+/**
+ * Whether a timeline reply is older than the one already remembered. An issue's events are only ever added, so a reply
+ * with fewer of them, or an earlier newest one, came from a cache or replica that lags behind.
+ */
+function lagsBehind(events: ReadonlyArray<TimelineEvent>, prior: ReadonlyArray<TimelineEvent>): boolean {
+  return events.length < prior.length || latestEventTimestampMs(events) < latestEventTimestampMs(prior);
 }
 
 /** Deterministic staggered TTL in [TIMELINE_MIN_TTL_MS, TIMELINE_MAX_TTL_MS] for one issue number. */
@@ -563,7 +571,7 @@ export class GitHubIntake implements IntakeAdapter {
     this.triggers = triggers.map(filtersOf);
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? getLogger("github-intake");
-    this.optimize = options.optimize ?? true;
+    this.optimize = options.optimize ?? false;
   }
 
   /** Number of issue timelines currently remembered in memory (for diagnostics and tests). */
@@ -730,7 +738,8 @@ export class GitHubIntake implements IntakeAdapter {
 
   /**
    * Read an issue's compacted timeline, reusing a staged entry from this poll or a settled prior entry whose
-   * fingerprint matches and whose bounded recheck TTL has not elapsed.
+   * fingerprint matches and whose bounded recheck TTL has not elapsed. A reply older than the prior entry never
+   * replaces it: the prior events stay in use, unsettled, so the next poll reads the timeline again.
    */
   private async resolveTimeline(
     issue: any,
@@ -738,12 +747,12 @@ export class GitHubIntake implements IntakeAdapter {
   ): Promise<{ events: ReadonlyArray<TimelineEvent>; capped: boolean }> {
     const number = Number(issue.number);
     const meta = issueFingerprint(issue);
+    const prior = state.priorTimelines.get(number);
     if (meta !== null) {
       const staged = state.stagedTimelines.get(number);
       if (staged !== undefined && staged.fingerprint === meta.fingerprint) {
         return { events: staged.events, capped: staged.capped };
       }
-      const prior = state.priorTimelines.get(number);
       if (
         prior !== undefined &&
         prior.settled &&
@@ -756,11 +765,13 @@ export class GitHubIntake implements IntakeAdapter {
     }
 
     const rawEvents = await this.gh.paged(`/repos/${this.repo}/issues/${number}/events`, undefined, POLL_ROW_CAP);
-    const capped = rawEvents.length >= POLL_ROW_CAP;
-    const events = compactTimeline(rawEvents);
+    const fresh = compactTimeline(rawEvents);
+    const lagging = prior !== undefined && lagsBehind(fresh, prior.events);
+    const events = lagging ? prior.events : fresh;
+    const capped = lagging ? prior.capped : rawEvents.length >= POLL_ROW_CAP;
     if (meta !== null) {
       const newestStampMs = Math.max(meta.updatedAtMs, latestEventTimestampMs(rawEvents));
-      const settled = state.pollStartMs - newestStampMs >= TIMELINE_SETTLE_MS;
+      const settled = !lagging && state.pollStartMs - newestStampMs >= TIMELINE_SETTLE_MS;
       state.stagedTimelines.set(number, {
         events,
         capped,
