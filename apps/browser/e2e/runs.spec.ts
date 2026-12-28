@@ -556,3 +556,48 @@ test("a slow Load more that ends after a burst of new runs leaves no gap", async
   await expect(rows.nth(104)).toContainText("Late run #1");
   await expect(rows.nth(105)).toContainText("Early run #210");
 });
+
+test("a Load more reply older than the last poll is refreshed at once, not at the next poll", async ({ page }) => {
+  await seedMany(110, (index) => ({
+    number: 7600 + index,
+    title: `Early run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((500 - index) * MIN),
+    enteredAt: ago((500 - index) * MIN - 5000),
+  }));
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  // The reply to Load more is read before the new run and delivered after the poll that shows it.
+  let markRead = () => {};
+  let release = () => {};
+  const read = new Promise<void>((resolve) => {
+    markRead = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/dashboard/runs?*limit=200*",
+    async (route) => {
+      const response = await route.fetch();
+      markRead();
+      await released;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Load more" }).click();
+  await read;
+  await seed.add({ number: 7800, title: "Late run", state: "OPEN_PR", done: true, startedAt: ago(MIN) });
+  await expect(rows.first()).toContainText("Late run", { timeout: 15_000 });
+
+  // The next poll comes 3 seconds after the longer list shows, so an earlier request is the refresh.
+  const refresh = page.waitForRequest((request) => request.url().includes("limit=200"), { timeout: 2500 });
+  release();
+  await refresh;
+  await expect(rows).toHaveCount(111);
+  await expect(rows.first()).toContainText("Late run");
+});

@@ -1560,12 +1560,15 @@ describe("GET /api/dashboard/runs validation and ETag", () => {
     },
   );
 
-  test("returns 304 Not Modified when If-None-Match matches the current ETag", async () => {
+  test.each([
+    ["as sent", (etag: string) => etag],
+    ["made weak by a compressing proxy", (etag: string) => `W/${etag}`],
+  ])("returns 304 Not Modified when If-None-Match holds the current ETag %s", async (_case, returned) => {
     const session = await ownerCookie();
     const first = await get("/api/dashboard/runs", session);
     const etag = first.headers.get("etag");
     const second = await fetch(`${base}/api/dashboard/runs`, {
-      headers: { Cookie: session, "If-None-Match": etag ?? "" },
+      headers: { Cookie: session, "If-None-Match": returned(etag ?? "") },
     });
 
     expect(first.status).toBe(200);

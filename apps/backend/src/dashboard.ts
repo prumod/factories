@@ -874,7 +874,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
     c.header("Cache-Control", "private, no-cache");
     c.header("ETag", etag);
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    // Cloudflare returns the tag as W/"…" when it compresses the reply.
+    if (c.req.header("if-none-match")?.includes(etag)) return c.body(null, 304);
     return c.body(body, 200, { "Content-Type": "application/json" });
   });
 

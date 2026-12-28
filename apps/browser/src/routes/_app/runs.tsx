@@ -40,8 +40,14 @@ const POLL_MS = 3000;
 /** How many runs the list shows at first, and how many more each "Load more" adds. */
 const PAGE_RUNS = 100;
 
+// Never fresh: a slow "Load more" reply can be older than the poll it replaces, so showing it asks again at once.
 const runsOptions = (query: RunsQuery) =>
-  queryOptions({ queryKey: ["runs", query], queryFn: () => api.runs(query), refetchInterval: POLL_MS });
+  queryOptions({
+    queryKey: ["runs", query],
+    queryFn: () => api.runs(query),
+    refetchInterval: POLL_MS,
+    staleTime: 0,
+  });
 
 const column = createColumnHelper<RunSummary>();
 
