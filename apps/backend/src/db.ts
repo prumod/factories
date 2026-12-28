@@ -107,7 +107,6 @@ CREATE TABLE IF NOT EXISTS steps (
   UNIQUE (run_id, state_seq, try)
 );
 CREATE INDEX IF NOT EXISTS steps_running ON steps (run_id) WHERE status = 'running';
-CREATE INDEX IF NOT EXISTS steps_recent_order ON steps (COALESCE(started_at, created_at) DESC, id);
 CREATE TABLE IF NOT EXISTS effects (
   key TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
@@ -1650,7 +1649,8 @@ export class PgDb implements Db {
 
   runningSteps(factory: string): Promise<Array<Step>> {
     return this.q<Step>(
-      "SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'",
+      `SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'
+       ORDER BY s.created_at, s.id`,
       factory,
     );
   }

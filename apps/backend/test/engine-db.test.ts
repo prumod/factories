@@ -696,10 +696,10 @@ describe("store", () => {
     };
 
     const withIndexes = await snapshot();
-    await db.q("DROP INDEX run_states_run_id_id, steps_running, steps_recent_order");
+    await db.q("DROP INDEX run_states_run_id_id, steps_running");
     const withoutIndexes = await snapshot();
 
-    expect(withIndexes.running.map((step) => step.id).sort()).toEqual(["step-late", "step-tie-b"]);
+    expect(withIndexes.running.map((step) => step.id)).toEqual(["step-late", "step-tie-b"]);
     expect(withIndexes.recentTop.map((step) => step.id)).toEqual([
       "step-late",
       "step-null",
@@ -710,7 +710,25 @@ describe("store", () => {
     expect(withIndexes).toEqual(withoutIndexes);
   });
 
-  dbTest("runningSteps, states, runHistory and recentSteps plan with their hot indexes", async () => {
+  dbTest("runningSteps returns the oldest step first, not in stored or run id order", async () => {
+    const { db } = await freshDb();
+    const stored = ["run-z", "run-a", "run-m", "run-b", "run-y", "run-c"];
+    await stored.reduce(async (earlier, name, index) => {
+      await earlier;
+      await db.createRun(name, F, { ...makeTicket(), ref: `acme/api#${index + 1}`, number: index + 1 }, "v", "x");
+      await db.q(
+        `INSERT INTO steps (id, run_id, state, state_seq, try, role, status, created_at)
+         VALUES ($1, $2, 'implement', 2, 1, 'coder', 'running', $3)`,
+        `step-${name}`,
+        name,
+        new Date(Date.UTC(2026, 5, 1, 10, stored.length - index)).toISOString(),
+      );
+    }, Promise.resolve());
+
+    expect((await db.runningSteps(F)).map((step) => step.run_id)).toEqual(stored.toReversed());
+  });
+
+  dbTest("runningSteps, states and runHistory plan with their hot indexes", async () => {
     const { db } = await freshDb();
     await db.q(
       `INSERT INTO runs (
@@ -780,7 +798,6 @@ describe("store", () => {
       const client = await db.pool.connect();
       try {
         await client.query("BEGIN");
-        await client.query("SET LOCAL enable_seqscan = off");
         const plans = await Promise.all(
           captured.map(async ({ text, values }) => {
             const res = await client.query(`EXPLAIN (FORMAT JSON) ${text}`, values);
@@ -797,12 +814,10 @@ describe("store", () => {
     const runningPlan = await explainIndexes(() => db.runningSteps(F));
     const statesPlan = await explainIndexes(() => db.states("run-000125"));
     const historyPlan = await explainIndexes(() => db.runHistory(["run-000010", "run-000020"]));
-    const recentPlan = await explainIndexes(() => db.recentSteps(F, ["coder"], ["implement"], 20));
 
     expect(runningPlan).toContain("steps_running");
     expect(statesPlan).toContain("run_states_run_id_id");
     expect(historyPlan).toContain("run_states_run_id_id");
-    expect(recentPlan).toContain("steps_recent_order");
   });
 });
 
