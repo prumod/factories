@@ -552,9 +552,12 @@ describe("a try's transcript", () => {
     const again = (session: string, etag: string) =>
       fetch(`${base}${URL_PATH}`, { headers: { ...(session && { cookie: session }), "if-none-match": etag } });
 
-    test("an unchanged transcript is an empty 304", async () => {
+    test.each([
+      ["as sent", (etag: string) => etag],
+      ["made weak by a compressing proxy", (etag: string) => `W/${etag}`],
+    ])("an unchanged transcript is an empty 304, with the ETag %s", async (_case, returned) => {
       const { session, etag } = await readOnce("{}\n");
-      const r = await again(session, etag);
+      const r = await again(session, returned(etag));
       expect(r.status).toBe(304);
       expect(await r.text()).toBe("");
     });

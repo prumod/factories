@@ -911,7 +911,8 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     const etag = transcriptEtag(step.provider, files);
     c.header("Cache-Control", "private, no-cache");
     c.header("ETag", etag);
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    // Cloudflare returns the tag as W/"…" when it compresses the reply.
+    if (c.req.header("if-none-match")?.includes(etag)) return c.body(null, 304);
     const read = async (file: StoredFile | undefined) => (file ? readFile(file.path, "utf8") : null);
     const transcript = await read(files.transcript);
     // The events come from the text this response carries: the stored, already-redacted file.
