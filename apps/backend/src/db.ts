@@ -4,7 +4,7 @@ import { join } from "node:path";
 import pg from "pg";
 
 import type { ForemanAction } from "@factory/api";
-import { isTerminalState, TERMINAL_STATES } from "@factory/api/run-states";
+import { isTerminalState, PERMANENT_TERMINAL_STATES, TERMINAL_STATES } from "@factory/api/run-states";
 
 import type { Harness, SchedulerSettings } from "./config.js";
 import type { RepositoryIdentity } from "./adapters/intake.js";
@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS runs (
   rework_start_seq INTEGER,
   scope_handoff JSONB,
   fix_credit_scope TEXT,
-  definition_format TEXT
+  definition_format TEXT,
+  definition_sha TEXT
 );
 CREATE TABLE IF NOT EXISTS run_states (
   id BIGSERIAL PRIMARY KEY,
@@ -188,6 +189,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS fix_credit_scope TEXT;
 -- A NULL format marks a run from before the cutover. Finished 0.1 runs already stored on
 -- staging or production also remain NULL and become read-only. Leave all existing rows as stored.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS definition_format TEXT;
+-- Full commit SHA of the fetched definition folder this run started on (NULL for local definitions or older runs).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS definition_sha TEXT;
 -- One row per (factory, stake): where the stake stands in its schedule. A stake whose file is gone keeps its row.
 CREATE TABLE IF NOT EXISTS stake_schedules (
   factory TEXT NOT NULL,
@@ -330,6 +333,8 @@ export interface Run {
   arrival_at: Date;
   factory_version: string;
   definition_format: string | null;
+  /** Full commit SHA of the fetched definition folder this run is pinned to, or null. */
+  definition_sha?: string | null;
   fix_attempts: number;
   rework_counts?: Record<string, number>;
   /** The state sequence of the latest 0.1 Rewind or Rerun. */
@@ -543,6 +548,8 @@ export interface NewRun {
   automation: string | null;
   /** The branch of an earlier run that this run continues (its Workspace); absent or null: the run names a branch of its own when it first pushes. */
   branch?: string | null;
+  /** Full commit SHA of the fetched definition folder this run is pinned to; absent or null for local definitions. */
+  definitionSha?: string | null;
 }
 export type StepFields = Partial<Omit<Step, "id" | "run_id" | "reattaches" | "agent_commands">>;
 
@@ -654,6 +661,7 @@ export interface Db {
     after?: string | null,
     branch?: string | null,
     approvalId?: string,
+    definitionSha?: string | null,
   ): Promise<Run | null>;
   /**
    * Cancel a run and insert its replacement in one transaction, so the run is never cancelled without it. With
@@ -670,6 +678,8 @@ export interface Db {
   runForIssue(ref: string, factory?: string): Promise<Run | null>;
   /** The factory's runs that are not over, oldest first. */
   openRuns(factory: string): Promise<Array<Run>>;
+  /** Distinct full definition commit SHAs pinned by runs of `factory` that are not permanently terminal (includes ESCALATED). */
+  activeDefinitionShas(factory: string): Promise<Array<string>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(factory?: string, limit?: number): Promise<Array<Run>>;
   /** Ordered histories for the requested runs. */
@@ -1017,9 +1027,16 @@ export class PgDb implements Db {
     after?: string | null,
     branch?: string | null,
     approvalId?: string,
+    definitionSha?: string | null,
   ): Promise<Run | null> {
     const created = await this.inTx(async (connection) => {
-      if (!(await this.insertRunOn(connection, { runId, factory, ticket, version, automation, branch }, after))) {
+      if (
+        !(await this.insertRunOn(
+          connection,
+          { runId, factory, ticket, version, automation, branch, definitionSha },
+          after,
+        ))
+      ) {
         return false;
       }
       // A Restart of a terminal run inserts its replacement without moving the original.
@@ -1085,8 +1102,8 @@ export class PgDb implements Db {
       if ((latest[0]?.id ?? null) !== after) return false;
     }
     await c.query(
-      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation, branch, definition_format)
-       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8, $9, '0.1')`,
+      `INSERT INTO runs (id, factory, issue_ref, ticket, state, state_seq, state_entered_at, arrival_at, factory_version, automation, branch, definition_format, definition_sha)
+       VALUES ($1, $2, $3, $4, 'RECEIVED', 1, $5, $6, $7, $8, $9, '0.1', $10)`,
       [
         run.runId,
         run.factory,
@@ -1097,6 +1114,7 @@ export class PgDb implements Db {
         run.version,
         run.automation,
         run.branch ?? null,
+        run.definitionSha ?? null,
       ],
     );
     await c.query("INSERT INTO run_states (run_id, state, at, reason) VALUES ($1, 'RECEIVED', $2, $3)", [
@@ -1148,6 +1166,16 @@ export class PgDb implements Db {
       factory,
       TERMINAL_STATES,
     );
+  }
+
+  async activeDefinitionShas(factory: string): Promise<Array<string>> {
+    const rows = await this.q<{ definition_sha: string }>(
+      `SELECT DISTINCT definition_sha FROM runs
+       WHERE factory = $1 AND definition_sha IS NOT NULL AND NOT (state = ANY($2))`,
+      factory,
+      PERMANENT_TERMINAL_STATES,
+    );
+    return rows.map((row) => row.definition_sha);
   }
 
   listRuns(factory?: string, limit?: number): Promise<Array<Run>> {

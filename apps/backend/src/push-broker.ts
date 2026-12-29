@@ -107,7 +107,9 @@ export interface PushBroker {
 
 export interface PushBrokerOptions {
   db: Db;
-  cfg: Pick<Config, "currentTargetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">;
+  cfg:
+    | Pick<Config, "currentTargetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">
+    | (() => Pick<Config, "currentTargetRepo" | "baseBranch" | "protectedPaths" | "gitAuthorEnv">);
   /** The GitHub token source for fetch and push. Defaults to an empty token. */
   githubToken?: TokenSource;
   /** Run data root (the clones live under it). Same value as the step ctx's dataDir. */
@@ -133,7 +135,9 @@ export async function idleTogether(brokers: ReadonlyArray<PushBroker>, timeoutMs
 }
 
 export function createPushBroker(opts: PushBrokerOptions): PushBroker {
-  const { db, cfg } = opts;
+  const { db } = opts;
+  const cfgOrFn = opts.cfg;
+  const getCfg = typeof cfgOrFn === "function" ? cfgOrFn : () => cfgOrFn;
   // In-process lock per run. One engine serves a factory, so one lock orders every write to a run's clone.
   const locks = new Map<string, Promise<void>>();
   // Steps past their push whose end is not recorded yet. `recorded` settles at endRecorded.
@@ -163,6 +167,7 @@ export function createPushBroker(opts: PushBrokerOptions): PushBroker {
   }
 
   function workspaceOn(run: Run, branch: string): Workspace {
+    const cfg = getCfg();
     return new Workspace(run.id, cfg.currentTargetRepo, cfg.baseBranch, branch, cfg.protectedPaths, {
       tokens: opts.githubToken ?? (async () => ""),
       dataDir: opts.dataDir,

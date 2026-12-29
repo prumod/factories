@@ -237,8 +237,9 @@ export function validationProblems(dir: string): string | null {
 
 /**
  * Check the branch every `pollSeconds` until a new commit is ready to run. `build` does what a start
- * does with a folder and throws when it cannot. Resolves true once the new commit is recorded for the
- * next start, false when `signal` stops the watch.
+ * does with a folder and throws when it cannot. When `onReload` is provided, valid new commits are
+ * applied in place and watching continues until `signal` aborts; otherwise this resolves true once
+ * the new commit is recorded for the next start. Resolves false when `signal` stops the watch.
  *
  * The registry changes `source` in place when it selects another branch, so each poll works on a copy
  * taken before its first request, and drops what it fetched when the selection moved meanwhile. A
@@ -250,9 +251,12 @@ export async function watchDefinitions(
   runningSha: string,
   build: (from: FetchedDefinitions) => void,
   signal: AbortSignal,
+  onReload?: (from: FetchedDefinitions) => void,
+  keepShas: () => Promise<ReadonlyArray<string>> = async () => [],
 ): Promise<boolean> {
   const log = getLogger("factory");
-  /** The source `runningSha` was started from, and the last commit turned down on a source. */
+  /** The commit currently running, the source it was loaded from, and the last commit turned down on a source. */
+  let activeSha = runningSha;
   let loaded: DefinitionSource = { ...source };
   let rejected: { source: DefinitionSource; sha: string } | null = null;
   for (;;) {
@@ -266,7 +270,7 @@ export async function watchDefinitions(
       const fetched = await fetchDefinitions(
         gh,
         polled,
-        sameSource(polled, loaded) ? runningSha : null,
+        sameSource(polled, loaded) ? activeSha : null,
         rejected !== null && sameSource(polled, rejected.source) ? rejected.sha : null,
       );
       if (fetched === null) continue;
@@ -277,7 +281,7 @@ export async function watchDefinitions(
       const problem = whyRejected(fetched, build);
       if (problem !== null) {
         log.error(
-          `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${runningSha}:\n${problem}`,
+          `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${activeSha}:\n${problem}`,
         );
         rejected = { source: polled, sha: fetched.sha };
         rmSync(fetched.dir, { recursive: true, force: true });
@@ -285,15 +289,23 @@ export async function watchDefinitions(
       }
       recordCurrent(polled, fetched.sha);
       try {
-        pruneFetched(polled, [fetched.sha, runningSha]);
+        const pinned = await keepShas();
+        pruneFetched(polled, [fetched.sha, activeSha, ...pinned]);
       } catch (error) {
         log.warning(`could not prune old definitions folders: ${errorMessage(error)}`);
       }
-      if (fetched.sha !== runningSha) return true;
+      if (fetched.sha !== activeSha) {
+        if (!onReload) return true;
+        activeSha = fetched.sha;
+        rejected = null;
+        loaded = polled;
+        onReload(fetched);
+        continue;
+      }
       loaded = polled;
     } catch (error) {
       log.warning(
-        `definitions poll of ${polled.repo}@${polled.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`,
+        `definitions poll of ${polled.repo}@${polled.branch} failed, still running commit ${activeSha}; retrying on the next poll: ${errorMessage(error)}`,
       );
     }
   }

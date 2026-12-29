@@ -90,6 +90,7 @@ export interface RunActions extends OperatorRunActions {
 /** The narrow engine surface operator actions need so state moves stay owned by Engine. */
 export interface EngineActionHost<C extends Ctx = Ctx> {
   readonly ctx: EngineCtx<C>;
+  configForRun(run: Pick<Run, "id" | "definition_sha">): C["cfg"];
   move(run: Run, state: string, reason: string, attempt?: number | null, fields?: RunFields): Promise<void>;
   announce(run: Run, state: string, reason: string | null): Promise<void>;
   startRun(
@@ -240,7 +241,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     data: EventData[N],
   ): Promise<boolean> {
     try {
-      await host.comment(run, key, ctx.cfg.emit(event, run, data));
+      await host.comment(run, key, host.configForRun(run).emit(event, run, data));
       return true;
     } catch (error) {
       log.warning(`could not post ${key} on ${run.issue_ref}: ${errText(error)}`);
@@ -260,10 +261,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     action: "rewind" | "rerun",
   ): Promise<{ run: Run; states: Array<RunState>; target: string }> {
     const run = await loadRun(runId);
-    if (!isStepState(ctx.cfg, step) || ctx.cfg.blueprint?.stages.get(step)?.scopeStart) {
+    const runConfig = host.configForRun(run);
+    if (!isStepState(runConfig, step) || runConfig.blueprint?.stages.get(step)?.scopeStart) {
       throw new RunActionError("invalid", `cannot ${action} run ${runId} to ${step}: it is not a step`);
     }
-    if (!isRewindable(ctx.cfg, run.state)) {
+    if (!isRewindable(runConfig, run.state)) {
       throw new RunActionError("wrong_state", `cannot ${action} run ${runId}: it is in ${run.state}`);
     }
     assertStateSeq(run, action, stateSeq);
@@ -278,6 +280,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
   /** Continue: move a resumable run back to its recorded resume target, fenced at `stateSeq` when given. */
   async function resume(runId: string, stateSeq: number | undefined, reason: string): Promise<RunActionOutcome> {
     const run = await loadRun(runId);
+    const runConfig = host.configForRun(run);
     if (!isResumableState(run.state)) {
       throw new RunActionError(
         "wrong_state",
@@ -290,7 +293,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     }
     if (
       run.resume_state !== QUEUED_STATE &&
-      !isStepState(ctx.cfg, run.resume_state) &&
+      !isStepState(runConfig, run.resume_state) &&
       !isWaitState(run.resume_state)
     ) {
       throw new RunActionError(
@@ -329,10 +332,11 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
     revert: boolean,
     move: { state: string; reason: string; fields: RunFields },
   ): Promise<Run> {
+    const runConfig = host.configForRun(run);
     const fields: RunFields = {
       ...(run.feedback?.source === "wait" || run.feedback?.scopeEntry === true ? { feedback: null } : {}),
       ...move.fields,
-      ...(ctx.cfg.blueprint
+      ...(runConfig.blueprint
         ? { rework_counts: {}, rework_start_seq: run.state_seq + 1, scope_handoff: null, fix_credit_scope: null }
         : {}),
     };
@@ -429,7 +433,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
 
     async stopRun(runId, stateSeq) {
       const run = await loadRun(runId);
-      if (!isStoppable(ctx.cfg, run.state)) {
+      if (!isStoppable(host.configForRun(run), run.state)) {
         throw new RunActionError("wrong_state", `cannot stop run ${runId}: it is in ${run.state}`);
       }
       assertStateSeq(run, "stop", stateSeq);
@@ -489,6 +493,7 @@ export function createRunActions<C extends Ctx>(host: EngineActionHost<C>): Engi
           version: ctx.cfg.version,
           automation,
           branch: (workspace ?? ctx.cfg.newRunWorkspace) === "current-checkout" ? run.branch : null,
+          definitionSha: ctx.cfg.githubFolder?.sha ?? null,
         });
         if (!fresh)
           throw new RunActionError("wrong_state", `cannot restart run ${runId}: it changed state while the action ran`);
