@@ -1,5 +1,6 @@
 # AGENTS.md
 
+- Read VISION.md and SPEC.md before changing product scope or a system guarantee.
 - Work items: https://github.com/prumod/factories/issues (see `docs/agents/issue-tracker.md`).
 - Read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/` first (`docs/agents/domain.md`).
 - Before editing `apps/backend`, definition files (`.prumod-factory/`), or the template event system, read `docs/layout.md` first.
