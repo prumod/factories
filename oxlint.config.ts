@@ -35,6 +35,8 @@ export default defineConfig({
   rules: {
     // Active custom guardrails (zero existing violations on main)
     "factory/no-disabled-type-assertion-rules": "error",
+    "factory/no-timestamp-string-compare": "error",
+    "factory/no-unleased-git-push": "error",
 
     // Ratcheted: each rule below is on for every file except those listed for it in oxlint.baseline.ts, which break it today.
     // A new file is never listed, so it must pass. Fix a listed file, then delete its entry; do not add one.
