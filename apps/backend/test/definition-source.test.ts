@@ -312,4 +312,82 @@ describe("watching a registered repository for a new commit", () => {
     expect(currentFetched(fast())).toBeNull();
     expect(existsSync(definitionFolder(fast(), NEW))).toBe(false);
   });
+
+  test("with onReload, valid commits are applied in place and watching continues until aborted", async () => {
+    const SECOND = "d".repeat(40);
+    const branch = serveBranch({
+      [BROKEN]: { "factory.yaml": "name: broken\n" },
+      [NEW]: FACTORY_TEST,
+      [SECOND]: FACTORY_TEST,
+    });
+    const reloaded: Array<string> = [];
+    const build = vi.fn();
+    const abort = new AbortController();
+    branch.head = BROKEN;
+    const watch = watchDefinitions(client(), fast(), RUNNING, build, abort.signal, (from) => {
+      reloaded.push(from.sha);
+    });
+    await until(() => refs() >= 2);
+    expect(reloaded).toEqual([]);
+    expect(build).not.toHaveBeenCalled();
+
+    branch.head = NEW;
+    await until(() => reloaded.length === 1);
+    expect(reloaded).toEqual([NEW]);
+    expect(currentFetched(fast())?.sha).toBe(NEW);
+
+    branch.head = SECOND;
+    await until(() => reloaded.length === 2);
+    expect(reloaded).toEqual([NEW, SECOND]);
+    expect(currentFetched(fast())?.sha).toBe(SECOND);
+
+    abort.abort();
+    expect(await watch).toBe(false);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  test("pruning keeps definition folders referenced by active runs", async () => {
+    const FIRST = "1".repeat(40);
+    const SECOND = "2".repeat(40);
+    const THIRD = "3".repeat(40);
+    const branch = serveBranch({
+      [FIRST]: FACTORY_TEST,
+      [SECOND]: FACTORY_TEST,
+      [THIRD]: FACTORY_TEST,
+    });
+    const pinned = new Set<string>([FIRST]);
+    const reloaded: Array<string> = [];
+    const abort = new AbortController();
+    branch.head = FIRST;
+    const watch = watchDefinitions(
+      client(),
+      fast(),
+      RUNNING,
+      () => {},
+      abort.signal,
+      (from) => {
+        reloaded.push(from.sha);
+      },
+      async () => [...pinned],
+    );
+    await until(() => reloaded.length === 1);
+    expect(existsSync(definitionFolder(fast(), FIRST))).toBe(true);
+
+    branch.head = SECOND;
+    await until(() => reloaded.length === 2);
+    // FIRST is pinned by an active run, so it stays on disk.
+    expect(existsSync(definitionFolder(fast(), FIRST))).toBe(true);
+    expect(existsSync(definitionFolder(fast(), SECOND))).toBe(true);
+
+    // Once FIRST is no longer pinned and THIRD replaces SECOND, FIRST is pruned.
+    pinned.delete(FIRST);
+    branch.head = THIRD;
+    await until(() => reloaded.length === 3);
+    expect(existsSync(definitionFolder(fast(), FIRST))).toBe(false);
+    expect(existsSync(definitionFolder(fast(), SECOND))).toBe(true);
+    expect(existsSync(definitionFolder(fast(), THIRD))).toBe(true);
+
+    abort.abort();
+    expect(await watch).toBe(false);
+  });
 });
