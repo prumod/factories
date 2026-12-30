@@ -312,4 +312,37 @@ describe("watching a registered repository for a new commit", () => {
     expect(currentFetched(fast())).toBeNull();
     expect(existsSync(definitionFolder(fast(), NEW))).toBe(false);
   });
+
+  test("with onReload, valid commits are applied in place and watching continues until aborted", async () => {
+    const SECOND = "d".repeat(40);
+    const branch = serveBranch({
+      [BROKEN]: { "factory.yaml": "name: broken\n" },
+      [NEW]: FACTORY_TEST,
+      [SECOND]: FACTORY_TEST,
+    });
+    const reloaded: Array<string> = [];
+    const build = vi.fn();
+    const abort = new AbortController();
+    branch.head = BROKEN;
+    const watch = watchDefinitions(client(), fast(), RUNNING, build, abort.signal, (from) => {
+      reloaded.push(from.sha);
+    });
+    await until(() => refs() >= 2);
+    expect(reloaded).toEqual([]);
+    expect(build).not.toHaveBeenCalled();
+
+    branch.head = NEW;
+    await until(() => reloaded.length === 1);
+    expect(reloaded).toEqual([NEW]);
+    expect(currentFetched(fast())?.sha).toBe(NEW);
+
+    branch.head = SECOND;
+    await until(() => reloaded.length === 2);
+    expect(reloaded).toEqual([NEW, SECOND]);
+    expect(currentFetched(fast())?.sha).toBe(SECOND);
+
+    abort.abort();
+    expect(await watch).toBe(false);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
 });

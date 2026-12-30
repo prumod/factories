@@ -312,7 +312,7 @@ describe("serve at shutdown", () => {
   );
 
   dbTest(
-    "a definition change while a push is in progress: serve waits for the push, closes its database and returns 75",
+    "a definition change while a push is in progress hot-swaps in place without aborting serve, and the push finishes",
     async () => {
       vi.stubEnv("FACTORY_DEFINITIONS_PATH", FACTORY_FOLDER);
       vi.stubEnv("FACTORY_DEFINITIONS_POLL_SECONDS", "1");
@@ -321,23 +321,34 @@ describe("serve at shutdown", () => {
       const definitions = world.definitions;
       try {
         if (definitions === null) throw new Error("the registered fixture has no definitions");
-        const served = cmdServe(world.svc);
+        const stop = new AbortController();
+        const served = cmdServe(world.svc, stop.signal);
         await until(world.pushBegan, "the implement step's push to begin");
         const changedSha = definitions.change();
-        // The watch fetches the changed commit's tree on its next poll (every second here); its stop follows at once.
+        // The watch fetches the changed commit's tree on its next poll (every second here) and swaps it in place.
         await until(
           () => definitions.requests.includes(`/repos/${REPO}/git/trees/${changedSha}`),
           "the watch to fetch the changed definition",
         );
-        const returnedWhileHeld = await settlesWithin(served, 750);
+        const exitedAfterChange = await settlesWithin(served, 1500);
         world.release();
+        const deadline = Date.now() + 15_000;
+        let run = (await stored(url, world.runId)).run;
+        while (!run?.head_sha) {
+          if (Date.now() > deadline) throw new Error("timed out waiting for the implement step's push to land");
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 50);
+          });
+          run = (await stored(url, world.runId)).run;
+        }
+        stop.abort();
         const finished = await settlesWithin(served, 15_000);
         const code = finished ? await served : null;
-        const { run } = await stored(url, world.runId);
 
-        expect(returnedWhileHeld).toBe(false);
+        expect(exitedAfterChange).toBe(false);
         expect(finished).toBe(true);
-        expect(code).toBe(RESTART_EXIT_CODE);
+        expect(code).toBe(0);
+        expect(code).not.toBe(RESTART_EXIT_CODE);
         expect(run?.head_sha).toMatch(/^[0-9a-f]{40}$/);
         expect(remoteSha(world.remote, `refs/heads/${run?.branch}`)).toBe(run?.head_sha);
         expect(world.closed.length).toBeGreaterThan(0);

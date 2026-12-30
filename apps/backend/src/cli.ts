@@ -328,12 +328,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // the token of the connection that holds it (`github`, `tokens`).
     /** The push broker of each started engine: a shutdown waits until none holds a push lock or awaits a step's end. */
     const pushBrokers: Array<PushBroker> = [];
-    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
-    const engineFor = (
-      cfg: Config,
-      github: GitHubApi = gh,
-      tokens: TokenSource = githubToken,
-    ): { engine: Engine<StepCtx>; pushBroker: PushBroker } => {
+    const intakeFor = (cfg: Config, github: GitHubApi = gh) => {
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
       const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
@@ -349,10 +344,20 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               },
             ]
           : [];
-      const intake = automationIntake(cfg, github, { extra });
+      return automationIntake(cfg, github, { extra });
+    };
+    const redactorFor = (cfg: Config) => new Redactor(cfg.redactionPolicyPath, deploymentSecrets());
+    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
+    const engineFor = (
+      cfg: Config,
+      github: GitHubApi = gh,
+      tokens: TokenSource = githubToken,
+    ): { engine: Engine<StepCtx>; pushBroker: PushBroker } => {
+      const intake = intakeFor(cfg, github);
+      const ctxRef: { current?: EngineCtx<StepCtx> } = {};
       const pushBroker = createPushBroker({
         db,
-        cfg,
+        cfg: () => ctxRef.current?.cfg ?? cfg,
         githubToken: tokens,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       });
@@ -364,7 +369,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         intake,
         sandboxes,
         pushBroker,
-        redactor: new Redactor(cfg.redactionPolicyPath, deploymentSecrets()),
+        redactor: redactorFor(cfg),
         notifier,
         incidents: new GitHubIncidents(github),
         revision: process.env.FACTORY_REVISION || undefined,
@@ -374,6 +379,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         reattach,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       };
+      ctxRef.current = ctx;
       return { engine: new Engine<StepCtx>(ctx), pushBroker };
     };
     /** Start the engine of `cfg`: its push broker joins the ones a shutdown waits for. */
@@ -412,16 +418,17 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         () => loops.delete(p),
       );
     };
-    /** One watch per registered repository; a new commit of any of them restarts the factory. */
+    /** One watch per registered repository; a valid new commit swaps that factory's config in place. */
     const watches: Array<Promise<boolean>> = [];
     const watch = (
       source: DefinitionSource,
       sha: string,
       github: GitHubApi,
       build: (from: FetchedDefinitions) => void,
+      onReload?: (from: FetchedDefinitions) => void,
     ) =>
       watches.push(
-        watchDefinitions(github, source, sha, build, running).then((ready) => {
+        watchDefinitions(github, source, sha, build, running, onReload).then((ready) => {
           if (ready) stop.abort();
           return ready;
         }),
@@ -465,15 +472,45 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               );
               refreshDashboard();
               track(engine.loop(running));
-              // A changed definition of a running factory keeps today's behaviour: validate, record, restart on the new commit.
-              watch(source, sha, repoGh, (from) => {
-                const next = loadOne(svc, from);
-                engineFor(next, repoGh, tokens);
-                const others = live.filter((c) => c !== cfg);
-                const clashing = clash(others, next);
-                if (clashing !== null) throw new Error(clashing);
-                svc.dashboard([...others, next]);
-              });
+              // A changed definition of a running factory validates, records and swaps only that factory's config in place.
+              let current = cfg;
+              let pending: Config | null = null;
+              watch(
+                source,
+                sha,
+                repoGh,
+                (from) => {
+                  const next = loadOne(svc, from);
+                  engineFor(next, repoGh, tokens);
+                  const others = live.filter((c) => c !== current);
+                  const clashing = clash(others, next);
+                  if (clashing !== null) throw new Error(clashing);
+                  svc.dashboard([...others, next]);
+                  pending = next;
+                },
+                (from) => {
+                  const next = pending;
+                  pending = null;
+                  if (!next || running.aborted) return;
+                  if (
+                    current.targetRepo.toLowerCase() === next.targetRepo.toLowerCase() &&
+                    current.currentTargetRepo !== current.targetRepo
+                  ) {
+                    next.setCurrentTargetRepo(current.currentTargetRepo);
+                  }
+                  engine.ctx.cfg = next;
+                  engine.ctx.intake = intakeFor(next, repoGh);
+                  engine.ctx.redactor = redactorFor(next);
+                  const idx = live.indexOf(current);
+                  if (idx !== -1) live[idx] = next;
+                  else live.push(next);
+                  current = next;
+                  refreshDashboard();
+                  log.info(
+                    `reloaded ${describe(next)} from the registered repository ${source.repo} branch ${source.branch} commit ${from.sha}`,
+                  );
+                },
+              );
             },
           },
         });
