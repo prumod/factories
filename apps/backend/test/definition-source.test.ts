@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { GitHub } from "../src/adapters/github.js";
 import {
+  createDefinitionWake,
   currentFetched,
   definitionFolder,
   DefinitionsError,
@@ -23,6 +24,19 @@ const TREE = "9fb037999f264ba9a7fc6274d15fa3ae2ab98312";
 const BLOB_FACTORY = "3d21ec53a331a6f037a91c368710b99387d012c1";
 const BLOB_PROMPT = "4a1b6cd6d2f3b8f1a2f1d6a8a0d8c3f6e1e9b0aa";
 const BLOB_DEEP = "5c2c7de7e3a4c9a2b3a2e7b9b1e9d4a7f2fa1cbb";
+
+describe("definition wake", () => {
+  test("wakes a waiting poll and coalesces notifications during a poll", async () => {
+    const wake = createDefinitionWake();
+    const abort = new AbortController();
+    const waiting = wake.wait(60_000, abort.signal);
+    wake.notify();
+    expect(await waiting).toBe("notified");
+    wake.notify();
+    expect(await wake.wait(60_000, abort.signal)).toBe("notified");
+    abort.abort();
+  });
+});
 
 /** The body GitHub sends for GET /git/blobs/{sha}: base64 wrapped at 60 characters, with newlines. */
 function blob(sha: string, text: string) {

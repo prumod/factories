@@ -105,6 +105,8 @@ services:
       # repository has it (docs/running.md "Registering a repository").
       FACTORY_DEFINITIONS_BRANCH: ${FACTORY_DEFINITIONS_BRANCH:-}
       FACTORY_DEFINITIONS_POLL_SECONDS: ${FACTORY_DEFINITIONS_POLL_SECONDS:-}
+      # Optional GitHub push webhook HMAC secret. When set, POST /webhooks/github wakes matching definition watchers.
+      FACTORY_DEFINITIONS_WEBHOOK_SECRET: ${FACTORY_DEFINITIONS_WEBHOOK_SECRET:-}
       OPENSANDBOX_URL: http://opensandbox:8090
       # The dashboard (apps/backend/src/dashboard.ts; docs/running.md "Dashboard"). Without the public
       # URL, the allowed login and the App's client-id and client-secret, the dashboard stays off.

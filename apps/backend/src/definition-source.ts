@@ -8,7 +8,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import { GitHubError } from "./adapters/github.js";
 import type { GitHubApi } from "./adapters/github.js";
@@ -44,6 +43,55 @@ export class NoFilesError extends DefinitionsError {
 }
 
 export const DEFAULT_POLL_SECONDS = 60;
+
+export type DefinitionWakeResult = "aborted" | "notified" | "timeout";
+
+/** Wakes one definition watcher early while retaining its normal polling fallback. */
+export interface DefinitionWake {
+  notify(): void;
+  wait(milliseconds: number, signal: AbortSignal): Promise<DefinitionWakeResult>;
+}
+
+/** A coalescing wake signal for one definition source. */
+export function createDefinitionWake(): DefinitionWake {
+  let dirty = false;
+  let resolveWaiting: ((result: DefinitionWakeResult) => void) | null = null;
+
+  const finish = (result: DefinitionWakeResult): void => {
+    const resolve = resolveWaiting;
+    resolveWaiting = null;
+    resolve?.(result);
+  };
+
+  return {
+    notify(): void {
+      dirty = resolveWaiting === null;
+      finish("notified");
+    },
+    wait(milliseconds: number, signal: AbortSignal): Promise<DefinitionWakeResult> {
+      if (signal.aborted) return Promise.resolve("aborted");
+      if (dirty) {
+        dirty = false;
+        return Promise.resolve("notified");
+      }
+      return new Promise((resolve) => {
+        resolveWaiting = resolve;
+        const timer = setTimeout(() => finish("timeout"), milliseconds);
+        const abort = (): void => finish("aborted");
+        const cleanup = (): void => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+        };
+        const result = (value: DefinitionWakeResult): void => {
+          cleanup();
+          resolve(value);
+        };
+        resolveWaiting = result;
+        signal.addEventListener("abort", abort, { once: true });
+      });
+    },
+  };
+}
 
 /** The branch every registered repository's factory folder is read from when it has one: FACTORY_DEFINITIONS_BRANCH, unset for its default branch. */
 export function definitionsBranchFromEnv(env: Record<string, string | undefined>): string | undefined {
@@ -253,6 +301,7 @@ export async function watchDefinitions(
   signal: AbortSignal,
   onReload?: (from: FetchedDefinitions) => void,
   keepShas: () => Promise<ReadonlyArray<string>> = async () => [],
+  wake: DefinitionWake = createDefinitionWake(),
 ): Promise<boolean> {
   const log = getLogger("factory");
   /** The commit currently running, the source it was loaded from, and the last commit turned down on a source. */
@@ -260,12 +309,11 @@ export async function watchDefinitions(
   let loaded: DefinitionSource = { ...source };
   let rejected: { source: DefinitionSource; sha: string } | null = null;
   for (;;) {
-    try {
-      await sleep(source.pollSeconds * 1000, undefined, { signal });
-    } catch {
-      return false;
-    }
+    const wait = await wake.wait(source.pollSeconds * 1000, signal);
+    if (wait === "aborted") return false;
     const polled = { ...source };
+    const fetchStartedAt = Date.now();
+    log.info(`definitions poll ${polled.repo}@${polled.branch} started (${wait})`);
     try {
       const fetched = await fetchDefinitions(
         gh,
@@ -274,11 +322,14 @@ export async function watchDefinitions(
         rejected !== null && sameSource(polled, rejected.source) ? rejected.sha : null,
       );
       if (fetched === null) continue;
+      const fetchMilliseconds = Date.now() - fetchStartedAt;
       if (!sameSource(polled, source)) {
         if (currentFetched(polled)?.sha !== fetched.sha) rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      const validationStartedAt = Date.now();
       const problem = whyRejected(fetched, build);
+      const validationMilliseconds = Date.now() - validationStartedAt;
       if (problem !== null) {
         log.error(
           `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${activeSha}:\n${problem}`,
@@ -287,6 +338,9 @@ export async function watchDefinitions(
         rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      log.info(
+        `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} fetched in ${fetchMilliseconds} ms and validated in ${validationMilliseconds} ms`,
+      );
       recordCurrent(polled, fetched.sha);
       try {
         const pinned = await keepShas();
@@ -300,6 +354,7 @@ export async function watchDefinitions(
         rejected = null;
         loaded = polled;
         onReload(fetched);
+        log.info(`definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} applied`);
         continue;
       }
       loaded = polled;

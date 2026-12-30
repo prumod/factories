@@ -3,6 +3,7 @@
  * signature, expiry, the redirect after sign-in and the settings it reads from the deployment.
  * The browser-level behaviour is covered by the Playwright suite (apps/browser/e2e).
  */
+import { createHmac } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -35,6 +36,7 @@ let server: Server;
 let base: string;
 let stderr: Array<string>;
 let dataDir: string;
+let webhookWakes: Array<[string, string]> = [];
 /** The definition the dashboard serves for the factory `f`. */
 let served: Config;
 /** Calls the rewind and rerun stubs received, and the refusal they throw (null: they succeed). */
@@ -108,6 +110,7 @@ beforeEach(async () => {
     notifierConfigured: false,
     dataDir: (dataDir = tmpPath()),
     transcriptLimitBytes: TRANSCRIPT_LIMIT,
+    definitionWebhookSecret: "definition-webhook-secret",
   };
   const db = {
     listRuns: async () => (stored.run ? [stored.run] : []),
@@ -137,6 +140,7 @@ beforeEach(async () => {
   stepCalls = [];
   stepRefusal = null;
   restartCalls = [];
+  webhookWakes = [];
   const stepAction =
     (kind: "rewind" | "rerun") => async (id: string, step: string, stateSeq?: number, revert?: boolean) => {
       stepCalls.push([kind, id, step, stateSeq, revert]);
@@ -163,6 +167,7 @@ beforeEach(async () => {
         rewindRun: stepAction("rewind"),
         rerunRun: stepAction("rerun"),
       },
+      wakeDefinitions: (repo, branch) => webhookWakes.push([repo, branch]),
     }),
   );
   stderr = [];
@@ -186,6 +191,30 @@ const get = (path: string, cookie = "") =>
   fetch(base + path, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
 /** name=value of each Set-Cookie header. */
 const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(";")[0]!);
+
+describe("definition webhook", () => {
+  test("verifies a GitHub push and wakes its repository branch", async () => {
+    const body = JSON.stringify({ repository: { full_name: "Acme/Definitions" }, ref: "refs/heads/factory-staging" });
+    const signature = `sha256=${createHmac("sha256", "definition-webhook-secret").update(body).digest("hex")}`;
+    const response = await fetch(`${base}/webhooks/github`, {
+      method: "POST",
+      headers: { "x-github-event": "push", "x-hub-signature-256": signature },
+      body,
+    });
+    expect(response.status).toBe(202);
+    expect(webhookWakes).toEqual([["Acme/Definitions", "factory-staging"]]);
+  });
+
+  test("rejects an invalid GitHub webhook signature", async () => {
+    const response = await fetch(`${base}/webhooks/github`, {
+      method: "POST",
+      headers: { "x-github-event": "push", "x-hub-signature-256": "sha256=bad" },
+      body: "{}",
+    });
+    expect(response.status).toBe(401);
+    expect(webhookWakes).toEqual([]);
+  });
+});
 
 /** Start sign-in, pass GitHub's page as `login`, and return the callback's response and the sign-in cookie. */
 async function signIn(

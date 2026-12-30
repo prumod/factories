@@ -8,6 +8,7 @@ import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
 
 const API = "https://api.github.com";
+const requestLog = getLogger("factory.github");
 
 /** How far before its first attempt a comment's reconciliation reads: GitHub's clock and ours may differ. */
 const CLOCK_MARGIN_MS = 60_000;
@@ -162,6 +163,9 @@ export class GitHub implements GitHubApi {
           if (landed) return landed;
           throw new GitHubError(`${method} ${path}: ${error instanceof Error ? error.name : "Error"}`);
         }
+        requestLog.warning(
+          `retrying ${method} ${path} after attempt ${attempt + 1} failed with ${error instanceof Error ? error.name : "Error"}`,
+        );
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }
@@ -171,6 +175,7 @@ export class GitHub implements GitHubApi {
         r.status === 504 ||
         (r.status === 403 && r.text.toLowerCase().includes("rate limit"))
       ) {
+        requestLog.warning(`retrying ${method} ${path} after attempt ${attempt + 1} returned HTTP ${r.status}`);
         await this.#sleep(2 ** attempt * 5 * 1000);
         continue;
       }
