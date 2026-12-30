@@ -44,6 +44,9 @@ export class NoFilesError extends DefinitionsError {
 
 export const DEFAULT_POLL_SECONDS = 60;
 
+/** How many of a commit's files are downloaded at once. */
+const BLOB_CONCURRENCY = 8;
+
 export type DefinitionWakeResult = "aborted" | "notified" | "timeout";
 
 /** Wakes one definition watcher early while retaining its normal polling fallback. */
@@ -237,16 +240,30 @@ export async function downloadCommit(
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
-    for (const file of files) {
+    const targets = files.map((file) => {
       const target = resolve(partial, file.path);
       if (!target.startsWith(resolve(partial) + sep))
         throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
+      return { ...file, target };
+    });
+    const download = async (file: (typeof targets)[number]) => {
       const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
       if (blob?.encoding !== "base64" || typeof blob.content !== "string")
         throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
+      return { target: file.target, content: Buffer.from(blob.content, "base64") };
+    };
+    // A few at a time: GitHub limits concurrent requests. Nothing is written until every download succeeded.
+    const batches = Array.from({ length: Math.ceil(targets.length / BLOB_CONCURRENCY) }, (_, i) =>
+      targets.slice(i * BLOB_CONCURRENCY, (i + 1) * BLOB_CONCURRENCY),
+    );
+    const blobs = await batches.reduce(
+      async (done, batch) => [...(await done), ...(await Promise.all(batch.map(download)))],
+      Promise.resolve<Array<Awaited<ReturnType<typeof download>>>>([]),
+    );
+    blobs.forEach(({ target, content }) => {
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, Buffer.from(blob.content, "base64"));
-    }
+      writeFileSync(target, content);
+    });
     writeFileSync(join(partial, ".fetched"), sha);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
