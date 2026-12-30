@@ -593,25 +593,27 @@ export class GitHubIntake implements IntakeAdapter {
   }
 
   private async commented(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
-    const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
-    const newest = new Map<number, string>();
+    const sinceMs = this.now().getTime() - COMMENT_LOOKBACK_MS;
+    const since = new Date(sinceMs).toISOString();
+    const newest = new Map<number, { at: string; ms: number }>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
       sort: "created",
       direction: "asc",
       since,
     })) {
-      if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
+      const createdMs = Date.parse(c.created_at);
+      if (markerKey(c.body || "") !== null || createdMs < sinceMs || c.user?.type === "Bot") continue;
       if (!this.commentAllowed(t, c)) continue;
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
-        newest.set(number, c.created_at);
+      if (Number.isInteger(number) && number > 0 && createdMs > (newest.get(number)?.ms ?? -Infinity))
+        newest.set(number, { at: c.created_at, ms: createdMs });
     }
     for (const number of [...newest.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
       const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
       if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
       if (!carries(issue, t) || !assignedTo(issue, t)) continue;
-      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)!.at }]);
     }
   }
 
