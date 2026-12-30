@@ -38,11 +38,10 @@ import {
   definitionFolder,
   definitionsBranchFromEnv,
   errorMessage,
-  createDefinitionWake,
   pollSecondsFromEnv,
   watchDefinitions,
 } from "./definition-source.js";
-import type { DefinitionSource, DefinitionWake, FetchedDefinitions } from "./definition-source.js";
+import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { gitHubAppFromDir } from "./github-app.js";
 import type { GitHubApp, TokenSource } from "./github-app.js";
@@ -434,15 +433,6 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     };
     /** One watch per registered repository; a valid new commit swaps that factory's config in place. */
     const watches: Array<Promise<boolean>> = [];
-    const definitionWatchers = new Set<{ source: DefinitionSource; wake: DefinitionWake }>();
-    const wakeDefinitions = (repo: string, branch: string): void => {
-      [...definitionWatchers]
-        .filter(
-          ({ source }) =>
-            source.repo.toLowerCase() === repo.toLowerCase() && source.branch.toLowerCase() === branch.toLowerCase(),
-        )
-        .forEach(({ wake }) => wake.notify());
-    };
     const watch = (
       source: DefinitionSource,
       sha: string,
@@ -450,23 +440,17 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
       build: (from: FetchedDefinitions) => void,
       onReload?: (from: FetchedDefinitions) => void,
       keepShas?: () => Promise<ReadonlyArray<string>>,
-    ) => {
-      const watcher = { source, wake: createDefinitionWake() };
-      definitionWatchers.add(watcher);
+    ) =>
       watches.push(
-        watchDefinitions(github, source, sha, build, running, onReload, keepShas, watcher.wake)
-          .finally(() => definitionWatchers.delete(watcher))
-          .then((ready) => {
-            if (ready) stop.abort();
-            return ready;
-          }),
+        watchDefinitions(github, source, sha, build, running, onReload, keepShas).then((ready) => {
+          if (ready) stop.abort();
+          return ready;
+        }),
       );
-    };
     try {
       const services: DashboardServices = {
         db,
         actions: routeRunActions(engines),
-        wakeDefinitions,
         ...("missing" in dashboard ? {} : { connector: createConnector({ db, app, webUrl: dashboard.githubWebUrl }) }),
       };
       let poller: RegistryPoller | null = null;

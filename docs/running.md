@@ -27,9 +27,7 @@ and the App's installation must include every target repo.
 
 To add a factory, add a `.prumod-factory/` folder to its repository and register the repository. Do not change the core.
 
-- A definition change needs no rebuild: the registry watcher picks up each push to the definitions branch. Set
-  `FACTORY_DEFINITIONS_WEBHOOK_SECRET` and configure a GitHub `push` webhook at `/webhooks/github` to wake the
-  matching watcher immediately. Polling remains the fallback when a webhook is missed.
+- A definition change needs no rebuild: the registry watcher picks up each push to the definitions branch.
 - `scripts/validate.sh DIR` checks the definition in `DIR`, for example `scripts/validate.sh .prumod-factory`.
 
 ## What runs
@@ -111,11 +109,7 @@ short-lived installation token (valid one hour, renewed automatically) for every
 Create the App in the owner's settings. For `prumod`: Organization settings → Developer settings → GitHub Apps → New GitHub App.
 
 1. Repository permissions: Contents: Read and write (git fetch and push); Issues: Read and write (intake, comments, labels); Pull requests: Read and write (open and update the PR); Actions: Read-only (the CI wait reads workflow runs). GitHub adds Metadata: Read-only itself.
-2. Leave "Webhook → Active" off unless you configure `FACTORY_DEFINITIONS_WEBHOOK_SECRET` in `deploy/.env`.
-   When enabled, set the App webhook URL to `<public dashboard URL>/webhooks/github`, choose the `push` event,
-   and use the same secret. Staging reads it from `FACTORY_STAGING_WEBHOOK_SECRET` instead, and a dashboard behind
-   Cloudflare Access must let `POST /webhooks/github` through, because GitHub cannot sign in. The webhook only wakes a watcher. The factory still fetches and validates the commit
-   through the GitHub App, and polling remains the fallback.
+2. Uncheck "Webhook → Active". The factory polls GitHub; it receives no webhooks.
 3. Under "Where can this GitHub App be installed?", choose "Only on this account".
 4. Create the App. Its App ID is on the App's settings page: this goes into `app-id` (step 7).
 5. Under "Private keys", generate a key. GitHub downloads a `.pem` file: this becomes `private-key.pem` (step 7).
@@ -257,7 +251,7 @@ The sidebar lists each registered repository with the state of its factory folde
 
 A registered repository's factory folder runs code in the factory process, because templates are compiled and run in-process. Whoever can push to a branch the factory may read the folder from can run that code: the default branch and, where the deployment sets `FACTORY_DEFINITIONS_BRANCH` (staging does), that branch too. Push access to every eligible definitions branch, the staging branch included, controls who can run code in that deployment, so protect each of them and grant push access accordingly.
 
-**Changes to a running factory.** While a registered factory runs, its watcher checks the definitions branch for a new commit. A matching GitHub push webhook wakes the watcher immediately when configured. The poll interval remains a fallback:
+**Changes to a running factory.** While a registered factory runs, its watcher checks the definitions branch for a new commit. It checks once per poll interval:
 
 - **Same commit:** nothing happens. There is no download and no validation. When the factory's source changed (a switch to or from the definitions branch, a repository rename, or a renamed default branch) and the new source's head is the commit already running, the factory downloads and validates it once, records it as that source's last good commit, and keeps running without a restart.
 - **New commit that validates and loads:** the factory records it, keeps the folder needed by active runs, and swaps the changed factory's configuration in the running process. Other factories and steps in progress continue without an Orchestrator restart. Folders of a source the factory used before stay on disk, so size the data volume per repository, branch and folder.

@@ -2,7 +2,7 @@
  * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
  * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -147,8 +147,6 @@ export interface DashboardSettings {
   dataDir: string;
   /** The largest transcript or stderr file the dashboard reads (TRANSCRIPT_LIMIT_BYTES unless a test sets it). */
   transcriptLimitBytes?: number;
-  /** Optional HMAC secret for GitHub push notifications that wake definition watchers. */
-  definitionWebhookSecret?: string | null;
 }
 
 export interface Deployment {
@@ -240,7 +238,6 @@ export function dashboardFromDeployment(
     githubAppId: readTrimmed(join(appDir, "app-id")),
     notifierConfigured: !!env.FACTORY_SLACK_WEBHOOK_URL,
     dataDir: env.FACTORY_DATA_DIR ?? DATA_DIR,
-    definitionWebhookSecret: env.FACTORY_DEFINITIONS_WEBHOOK_SECRET?.trim() || null,
   };
 }
 
@@ -411,8 +408,6 @@ export interface DashboardServices {
   registry?: Registry;
   /** The owner's connect flow for GitHub accounts; without it its routes answer 404. */
   connector?: Connector;
-  /** Wakes watchers for a repository and branch. The watcher still fetches and validates GitHub's commit. */
-  wakeDefinitions?: (repo: string, branch: string) => void;
 }
 
 /** The Blueprint Stages assigned to this Worker, in declaration order. */
@@ -477,42 +472,6 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     sameSite,
     maxAge,
   });
-
-  if (settings.definitionWebhookSecret && services.wakeDefinitions) {
-    app.post("/webhooks/github", async (c) => {
-      const body = Buffer.from(await c.req.raw.arrayBuffer());
-      const signature = c.req.header("x-hub-signature-256") ?? "";
-      const supplied = signature.startsWith("sha256=") ? Buffer.from(signature.slice("sha256=".length), "hex") : null;
-      const expected = createHmac("sha256", settings.definitionWebhookSecret!).update(body).digest();
-      if (!supplied || supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
-        return c.text("invalid signature", 401);
-
-      const event = c.req.header("x-github-event") ?? "";
-      if (event === "ping") return c.text("ok", 200);
-      if (event !== "push") return c.text("ignored", 202);
-
-      let payload: unknown;
-      try {
-        payload = JSON.parse(body.toString("utf8"));
-      } catch {
-        return c.text("invalid JSON", 400);
-      }
-      if (typeof payload !== "object" || payload === null) return c.text("invalid JSON", 400);
-      const repository = "repository" in payload ? payload.repository : null;
-      const repo =
-        typeof repository === "object" &&
-        repository !== null &&
-        "full_name" in repository &&
-        typeof repository.full_name === "string"
-          ? repository.full_name
-          : null;
-      const ref = "ref" in payload && typeof payload.ref === "string" ? payload.ref : null;
-      if (!repo || !ref?.startsWith("refs/heads/") || ref.length === "refs/heads/".length)
-        return c.text("ignored", 202);
-      services.wakeDefinitions!(repo, ref.slice("refs/heads/".length));
-      return c.text("accepted", 202);
-    });
-  }
 
   /** The owner, an approved member, or null. */
   async function roleOf(login: string): Promise<Session["role"] | null> {
