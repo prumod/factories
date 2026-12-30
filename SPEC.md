@@ -19,7 +19,7 @@ A claim must name its level. Structural compatibility does not imply runtime or 
 
 - A registered definition is validated before it is used.
 - A run cannot directly mutate its registered definition tree.
-- A definition edit proposed by a run is reviewed through a pull request.
+- The factory refuses a run's changes to the definition's own folder.
 - Every Stage resolves to a declared Worker or an explicit validation failure.
 - Workers receive no GitHub credentials.
 - Only the Orchestrator merges, through a `merge` action that the definition declares. Only the staging deployment honors the opt-in; see [Layout](docs/layout.md).
