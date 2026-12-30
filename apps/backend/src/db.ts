@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS run_states (
   attempt INTEGER,
   baseline_sha TEXT
 );
+CREATE INDEX IF NOT EXISTS run_states_run_id_id ON run_states (run_id, id);
 CREATE TABLE IF NOT EXISTS foreman_follow_ups (
   id UUID PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS steps (
   comment_undelivered JSONB,
   UNIQUE (run_id, state_seq, try)
 );
+CREATE INDEX IF NOT EXISTS steps_running ON steps (run_id) WHERE status = 'running';
 CREATE TABLE IF NOT EXISTS effects (
   key TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
@@ -1675,7 +1677,8 @@ export class PgDb implements Db {
 
   runningSteps(factory: string): Promise<Array<Step>> {
     return this.q<Step>(
-      "SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'",
+      `SELECT s.* FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.factory = $1 AND s.status = 'running'
+       ORDER BY s.created_at, s.id`,
       factory,
     );
   }
