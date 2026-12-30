@@ -239,7 +239,7 @@ test.describe("a changed definition of a running registered factory", () => {
     await deployment.close();
   });
 
-  test("restarts the factory on the new commit, as before", async ({ page }) => {
+  test("hot-swaps the factory on the new commit without restarting serve", async ({ page }) => {
     const folder = validFactoryFolder({ name: "acme-moving" });
     deployment.setGitHub({
       installations: { [INSTALLATION_ID]: ["acme/moving"] },
@@ -261,14 +261,26 @@ test.describe("a changed definition of a running registered factory", () => {
     expect(deployment.exitCode()).toBeNull();
 
     const yaml = `${FACTORY_FOLDER}/factory.yaml`;
+    const marker = "# a changed definition";
     deployment.setGitHub({
       installations: { [INSTALLATION_ID]: ["acme/moving"] },
       repos: {
-        "acme/moving": { files: { ...folder, [yaml]: `${folder[yaml]!.trimEnd()}\n# a changed definition\n` } },
+        "acme/moving": { files: { ...folder, [yaml]: `${folder[yaml]!.trimEnd()}\n${marker}\n` } },
       },
     });
 
-    // serve exits with the restart code (75): the container restarts and loads the new commit.
-    await expect.poll(() => deployment.exitCode(), { timeout: 20_000 }).toBe(75);
+    // serve swaps the factory's config in place instead of exiting with code 75.
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${deployment.url}${API}/factories/acme-moving/definition/file`, {
+            params: { path: "factory.yaml" },
+          });
+          return response.ok() ? JSON.stringify(await response.json()) : "";
+        },
+        { timeout: 20_000 },
+      )
+      .toContain(marker);
+    expect(deployment.exitCode()).toBeNull();
   });
 });
