@@ -472,7 +472,7 @@ describe("a comment posted through the GitHub client lands once", () => {
         const since = url.searchParams.get("since");
         const page = Number(url.searchParams.get("page") ?? 1);
         const perPage = Number(url.searchParams.get("per_page") ?? 30);
-        const visible = stored.filter((c) => since === null || c.updated_at >= since);
+        const visible = stored.filter((c) => since === null || Date.parse(c.updated_at) >= Date.parse(since));
         return new Response(JSON.stringify(visible.slice((page - 1) * perPage, page * perPage)), { status: 200 });
       }
       posts++;
@@ -719,7 +719,7 @@ describe("an incident filed through the GitHub client opens one issue", () => {
       if (init.method === "GET") {
         const since = url.searchParams.get("since");
         const page = Number(url.searchParams.get("page") ?? 1);
-        const visible = stored.filter((i) => since === null || i.updated_at >= since);
+        const visible = stored.filter((i) => since === null || Date.parse(i.updated_at) >= Date.parse(since));
         return new Response(JSON.stringify(page === 1 ? visible : []), { status: 200 });
       }
       const { title, body, labels } = JSON.parse(String(init.body)) as {
