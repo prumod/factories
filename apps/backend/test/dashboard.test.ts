@@ -3,7 +3,7 @@
  * signature, expiry, the redirect after sign-in and the settings it reads from the deployment.
  * The browser-level behaviour is covered by the Playwright suite (apps/browser/e2e).
  */
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -534,6 +534,60 @@ describe("a try's transcript", () => {
     expect(await r.json()).toMatchObject({ transcript: lines, stderr: "boom\n", lineCount: 2 });
     expect((await get("/api/dashboard/runs/run-1/tries/step-2/transcript", session)).status).toBe(404);
     expect((await get("/api/dashboard/runs/run-2/tries/step-1/transcript", session)).status).toBe(404);
+  });
+
+  describe("asked again with the ETag of the last reply", () => {
+    const URL_PATH = "/api/dashboard/runs/run-1/tries/step-1/transcript";
+    const path = () => join(dir(), "step-1-implementer.jsonl");
+
+    /** A stored transcript, read once: the session cookie and that reply's ETag. */
+    async function readOnce(text: string): Promise<{ session: string; etag: string }> {
+      const session = await runWithStep([path()]);
+      mkdirSync(dir(), { recursive: true });
+      writeFileSync(path(), text);
+      const first = await get(URL_PATH, session);
+      expect(first.headers.get("cache-control")).toBe("private, no-cache");
+      return { session, etag: first.headers.get("etag")! };
+    }
+    const again = (session: string, etag: string) =>
+      fetch(`${base}${URL_PATH}`, { headers: { ...(session && { cookie: session }), "if-none-match": etag } });
+
+    test.each([
+      ["as sent", (etag: string) => etag],
+      ["made weak by a compressing proxy", (etag: string) => `W/${etag}`],
+    ])("an unchanged transcript is an empty 304, with the ETag %s", async (_case, returned) => {
+      const { session, etag } = await readOnce("{}\n");
+      const r = await again(session, returned(etag));
+      expect(r.status).toBe(304);
+      expect(await r.text()).toBe("");
+    });
+
+    test.each([
+      ["another session's lines were added", () => writeFileSync(path(), "{}\n{}\n"), "{}\n{}\n"],
+      ["it was rewritten at the same size", () => writeFileSync(path(), "[]\n"), "[]\n"],
+    ])("the whole new transcript is sent when %s", async (_case, change, expected) => {
+      const { session, etag } = await readOnce("{}\n");
+      utimesSync(path(), new Date(0), new Date(0));
+      const old = (await again(session, etag)).headers.get("etag")!;
+      change();
+      const r = await again(session, old);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ transcript: expected });
+      expect(r.headers.get("etag")).not.toBe(old);
+    });
+
+    test("stderr stored next to it sends the reply again", async () => {
+      const { session, etag } = await readOnce("{}\n");
+      const stderr = join(dir(), "step-1-implementer.stderr.txt");
+      writeFileSync(stderr, "boom\n");
+      stored.steps[0]!.transcripts = [path(), stderr];
+      expect(await (await again(session, etag)).json()).toMatchObject({ stderr: "boom\n" });
+    });
+
+    test("signed out, the ETag gives 401", async () => {
+      const { etag } = await readOnce("{}\n");
+      expect((await again("", etag)).status).toBe(401);
+    });
   });
 
   test("refuses a transcript over the size limit, with a message that says so", async () => {
