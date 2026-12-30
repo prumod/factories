@@ -3,7 +3,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { parse } from "yaml";
 import { CORE_PHASES, FIXED_WAIT_STATES, STAGE_NAME_PATTERN } from "@factory/api/run-states";
 
-import { ofsTarget, reworkLimitOf } from "./blueprint.js";
+import { ofsTarget, reworkLimitOf, roleKind } from "./blueprint.js";
+import type { ResultKind } from "./blueprint.js";
 import type { Automation, Blueprint, BlueprintRoute, Dict, FlatStage, StageGate, WorkerDefaults } from "./config.js";
 import { readOfsTriggers } from "./ofs-automation.js";
 import { checkRepositoryForges, checkRequiredRepos } from "./ofs-forges.js";
@@ -162,6 +163,69 @@ function checkSkillReferences(root: string, workerFile: string, skills: Readonly
       throw new Error(`${source} references unknown skill '${skill}'`);
     }
   }
+}
+
+/** Sandbox artifacts produced only by a Stage whose Worker writes that `ResultKind`. */
+const STAGE_ARTIFACT_PRODUCERS: ReadonlyMap<string, ResultKind> = new Map([
+  ["plan.json", "plan"],
+  ["deliverable.json", "triage"],
+]);
+
+const FACTORY_ARTIFACT_REF = /\/workspace\/\.factory\/([a-z0-9._-]+\.json)\b/g;
+
+function resolveSkillFile(root: string, workerFile: string, skill: string): string | undefined {
+  const local = join(dirname(workerFile), "skills", skill, "SKILL.md");
+  if (isFile(local)) return local;
+  const shared = join(root, "skills", skill, "SKILL.md");
+  return isFile(shared) ? shared : undefined;
+}
+
+/** Reject active stage, worker, and skill prompts referencing a stage-produced artifact with no producer Stage. */
+function checkStageArtifactReferences(
+  root: string,
+  blueprint: Blueprint,
+  workers: ReadonlyMap<string, OfsMarkdown>,
+  stagePromptPaths: ReadonlyMap<string, string>,
+): void {
+  const stages = [...blueprint.stages.values()];
+  const producedKinds = new Set<ResultKind>(
+    stages.map((stage) => roleKind(workers.get(stage.worker!)?.front.workerRole)),
+  );
+  const activeWorkerNames = new Set(stages.map((stage) => stage.worker!));
+  const stageSources = stages.map((stage) => ({
+    label: stagePromptPaths.get(stage.id) ?? `blueprint stage '${stage.id}'`,
+    text: stage.prompt ?? "",
+  }));
+  const workerSources = [...activeWorkerNames].flatMap((name) => {
+    const worker = workers.get(name);
+    return worker ? [{ label: relative(root, worker.path), text: worker.body }] : [];
+  });
+  const skillPaths = new Set(
+    stages.flatMap((stage) => {
+      const worker = workers.get(stage.worker!);
+      if (!worker) return [];
+      const referenced = [...(worker.front.skills ?? []), ...stage.skills];
+      return referenced.flatMap((skill) => {
+        const file = resolveSkillFile(root, worker.path, skill);
+        return file === undefined ? [] : [file];
+      });
+    }),
+  );
+  const skillSources = [...skillPaths].map((file) => ({
+    label: relative(root, file),
+    text: readFileSync(file, "utf8"),
+  }));
+  const problems = [...stageSources, ...workerSources, ...skillSources].flatMap(({ label, text }) => {
+    const missing = [...new Set([...text.matchAll(FACTORY_ARTIFACT_REF)].map((match) => match[1]!))].filter((file) => {
+      const required = STAGE_ARTIFACT_PRODUCERS.get(file);
+      return required !== undefined && !producedKinds.has(required);
+    });
+    return missing.map((file) => {
+      const required = STAGE_ARTIFACT_PRODUCERS.get(file)!;
+      return `${label}: references '/workspace/.factory/${file}', but no Stage in the Blueprint runs a Worker producing '${required}'`;
+    });
+  });
+  if (problems.length > 0) throw new Error(problems.join("\n"));
 }
 
 function readStages(root: string, raw: Dict, parent: string | null = null): Array<ReturnType<typeof flatStage>> {
@@ -410,6 +474,10 @@ export function readOfsDefinition(root: string, coreDir: string, text: string): 
     order: [...stages.keys()],
   };
   checkBlueprint(root, blueprint, start, workers);
+  const stagePromptPaths = new Map(
+    nodes.flatMap(({ stage, path: file }) => (file === undefined ? [] : [[stage.id, relative(root, file)] as const])),
+  );
+  checkStageArtifactReferences(root, blueprint, workers, stagePromptPaths);
   for (const state of Object.keys(raw.timeouts_minutes ?? {})) {
     if (stages.get(state)?.scopeStart)
       throw new Error(`${path}: timeouts_minutes for Scope '${state}' is not supported yet`);
