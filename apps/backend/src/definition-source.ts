@@ -45,6 +45,9 @@ export class NoFilesError extends DefinitionsError {
 
 export const DEFAULT_POLL_SECONDS = 60;
 
+/** How many of a commit's files are downloaded at once. */
+const BLOB_CONCURRENCY = 8;
+
 /** The branch every registered repository's factory folder is read from when it has one: FACTORY_DEFINITIONS_BRANCH, unset for its default branch. */
 export function definitionsBranchFromEnv(env: Record<string, string | undefined>): string | undefined {
   return env.FACTORY_DEFINITIONS_BRANCH?.trim() || undefined;
@@ -189,16 +192,30 @@ export async function downloadCommit(
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
-    for (const file of files) {
+    const targets = files.map((file) => {
       const target = resolve(partial, file.path);
       if (!target.startsWith(resolve(partial) + sep))
         throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
+      return { ...file, target };
+    });
+    const download = async (file: (typeof targets)[number]) => {
       const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
       if (blob?.encoding !== "base64" || typeof blob.content !== "string")
         throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
+      return { target: file.target, content: Buffer.from(blob.content, "base64") };
+    };
+    // A few at a time: GitHub limits concurrent requests. Nothing is written until every download succeeded.
+    const batches = Array.from({ length: Math.ceil(targets.length / BLOB_CONCURRENCY) }, (_, i) =>
+      targets.slice(i * BLOB_CONCURRENCY, (i + 1) * BLOB_CONCURRENCY),
+    );
+    const blobs = await batches.reduce(
+      async (done, batch) => [...(await done), ...(await Promise.all(batch.map(download)))],
+      Promise.resolve<Array<Awaited<ReturnType<typeof download>>>>([]),
+    );
+    blobs.forEach(({ target, content }) => {
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, Buffer.from(blob.content, "base64"));
-    }
+      writeFileSync(target, content);
+    });
     writeFileSync(join(partial, ".fetched"), sha);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
@@ -266,6 +283,8 @@ export async function watchDefinitions(
       return false;
     }
     const polled = { ...source };
+    const fetchStartedAt = Date.now();
+    log.info(`definitions poll ${polled.repo}@${polled.branch} started`);
     try {
       const fetched = await fetchDefinitions(
         gh,
@@ -274,11 +293,14 @@ export async function watchDefinitions(
         rejected !== null && sameSource(polled, rejected.source) ? rejected.sha : null,
       );
       if (fetched === null) continue;
+      const fetchMilliseconds = Date.now() - fetchStartedAt;
       if (!sameSource(polled, source)) {
         if (currentFetched(polled)?.sha !== fetched.sha) rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      const validationStartedAt = Date.now();
       const problem = whyRejected(fetched, build);
+      const validationMilliseconds = Date.now() - validationStartedAt;
       if (problem !== null) {
         log.error(
           `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${activeSha}:\n${problem}`,
@@ -287,6 +309,9 @@ export async function watchDefinitions(
         rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      log.info(
+        `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} fetched in ${fetchMilliseconds} ms and validated in ${validationMilliseconds} ms`,
+      );
       recordCurrent(polled, fetched.sha);
       try {
         const pinned = await keepShas();
@@ -300,6 +325,7 @@ export async function watchDefinitions(
         rejected = null;
         loaded = polled;
         onReload(fetched);
+        log.info(`definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} applied`);
         continue;
       }
       loaded = polled;
