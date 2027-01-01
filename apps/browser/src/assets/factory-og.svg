@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Factory Dashboard</title>
+  <desc id="description">Operate software factories, review runs, and guide Workers from one dashboard.</desc>
+  <rect width="1200" height="630" rx="36" fill="#111318"/>
+  <path d="M94 118h72v72H94zM94 226h72v72H94zM94 334h72v72H94z" fill="#8b5cf6"/>
+  <path d="M204 118h72v72h-72zM204 226h72v72h-72zM204 334h72v72h-72z" fill="#a78bfa"/>
+  <text x="94" y="500" fill="#f5f3ff" font-family="Inter,Arial,sans-serif" font-size="76" font-weight="700">Factory Dashboard</text>
+  <text x="98" y="556" fill="#c4b5fd" font-family="Inter,Arial,sans-serif" font-size="28">Operate software factories from one place</text>
+</svg>
