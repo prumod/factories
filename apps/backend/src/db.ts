@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS session_snapshot_releases (
 -- The factory (definition name) a run belongs to: one process runs every definition's engine.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS factory TEXT;
 CREATE INDEX IF NOT EXISTS runs_factory ON runs (factory, arrival_at);
+CREATE INDEX IF NOT EXISTS runs_newest ON runs (created_at DESC, arrival_at DESC, id);
 -- An issue may have several runs: reassigning it after a run ended starts a new one.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_issue_ref_key;
 CREATE INDEX IF NOT EXISTS runs_issue_ref ON runs (issue_ref, created_at);
@@ -360,6 +361,42 @@ export interface Run {
   wait_snapshot_id?: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** Server-side state class predicate, derived from `stateClass` in run-views.ts. */
+export type RunStateFilter =
+  | { kind: "exact"; state: string }
+  | { kind: "running"; exactStates: ReadonlyArray<string>; pattern: string }
+  | { kind: "waiting"; excludedStates: ReadonlyArray<string>; excludedPattern: string };
+
+/** Projected columns of `runs` needed for a `RunSummary`. */
+export type RunSummaryRow = Pick<
+  Run,
+  | "id"
+  | "factory"
+  | "issue_ref"
+  | "state"
+  | "state_seq"
+  | "state_entered_at"
+  | "created_at"
+  | "fix_attempts"
+  | "ticket"
+  | "pr"
+>;
+
+export interface NewestRunsQuery {
+  factory?: string;
+  stateFilter?: RunStateFilter;
+  /** The most runs to return; every matching run when absent. */
+  limit?: number;
+}
+
+export interface NewestRuns {
+  runs: Array<RunSummaryRow>;
+  /** Whether older matching runs exist past `limit`. */
+  hasMore: boolean;
+  /** Whether any run exists at all, whatever the filters say. */
+  hasAnyRuns: boolean;
 }
 
 /** The Revert claim: which sha the branch will be reset to, and the move that completes it. */
@@ -682,6 +719,8 @@ export interface Db {
   activeDefinitionShas(factory: string): Promise<Array<string>>;
   /** Every run of every factory, newest first (the dashboard's Runs list). */
   listRuns(factory?: string, limit?: number): Promise<Array<Run>>;
+  /** The newest runs that match, with only the columns the dashboard's Runs list shows. */
+  newestRuns(query: NewestRunsQuery): Promise<NewestRuns>;
   /** Ordered histories for the requested runs. */
   runHistory(runIds: Array<string>): Promise<RunHistory>;
   /** Update the run's fields and record `events` for them, in one transaction: both land or neither does. */
@@ -1184,6 +1223,44 @@ export class PgDb implements Db {
       factory ?? null,
       limit ?? null,
     );
+  }
+
+  async newestRuns({ factory, stateFilter, limit }: NewestRunsQuery): Promise<NewestRuns> {
+    const states =
+      stateFilter === undefined
+        ? null
+        : stateFilter.kind === "exact"
+          ? [stateFilter.state]
+          : stateFilter.kind === "running"
+            ? stateFilter.exactStates
+            : stateFilter.excludedStates;
+    const pattern =
+      stateFilter === undefined || stateFilter.kind === "exact"
+        ? null
+        : stateFilter.kind === "running"
+          ? stateFilter.pattern
+          : stateFilter.excludedPattern;
+    // A null pattern matches no state, so `exact` compares the state alone.
+    const listed = "(state = ANY($2::text[]) OR COALESCE(state ~ $3::text, false))";
+    const rows = await this.q<RunSummaryRow>(
+      `SELECT id, factory, issue_ref, state, state_seq, state_entered_at, created_at, fix_attempts,
+         jsonb_build_object('source', ticket->'source', 'number', ticket->'number', 'title', ticket->'title', 'url', ticket->'url') AS ticket,
+         jsonb_build_object('url', pr->'url', 'number', pr->'number') AS pr
+       FROM runs
+       WHERE ($1::text IS NULL OR factory = $1)
+         AND ($2::text[] IS NULL OR ${stateFilter?.kind === "waiting" ? `NOT ${listed}` : listed})
+       ORDER BY created_at DESC, arrival_at DESC, id
+       LIMIT $4`,
+      factory ?? null,
+      states,
+      pattern,
+      limit === undefined ? null : limit + 1,
+    );
+    const hasMore = limit !== undefined && rows.length > limit;
+    const hasAnyRuns =
+      rows.length > 0 ||
+      ((await this.one<{ exists: boolean }>("SELECT EXISTS (SELECT 1 FROM runs) AS exists"))?.exists ?? false);
+    return { runs: hasMore ? rows.slice(0, limit) : rows, hasMore, hasAnyRuns };
   }
 
   private async updateRunOn(c: Queryable, runId: string, fields: RunFields): Promise<void> {

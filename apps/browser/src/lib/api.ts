@@ -26,6 +26,7 @@ import type {
   RunActionResult,
   RunDetail,
   RunList,
+  RunStateClass,
   RunThreadDetail,
   RunThreadList,
   RunThreadLookup,
@@ -141,12 +142,27 @@ export async function decideAccessRequest(login: string, action: "approve" | "de
 /** The API path of one factory's screens. */
 const of = (factory: string) => `/factories/${encodeURIComponent(factory)}`;
 
+export interface RunsQuery {
+  factory?: string;
+  state?: RunStateClass;
+  limit: number;
+}
+
+function runsPath({ factory, state, limit }: RunsQuery): string {
+  const query = new URLSearchParams({
+    ...(factory ? { factory } : {}),
+    ...(state ? { state } : {}),
+    limit: String(limit),
+  });
+  return `/runs?${query}`;
+}
+
 export const api = {
   me: () => get<CurrentUser>("/me"),
   accessRequests: () => getOrRefuse<AccessRequestList>("/access-requests"),
   repositories: () => getOrRefuse<RepositoryList>("/repositories"),
   factories: () => get<FactoryList>("/factories"),
-  runs: () => get<RunList>("/runs"),
+  runs: (query: RunsQuery) => get<RunList>(runsPath(query)),
   run: (id: string) => get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
   workers: (factory: string) => get<WorkerList>(`${of(factory)}/workers`),
   worker: (factory: string, name: string) => get<WorkerDetail>(`${of(factory)}/workers/${encodeURIComponent(name)}`),

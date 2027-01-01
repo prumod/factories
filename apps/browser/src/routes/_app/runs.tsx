@@ -1,22 +1,24 @@
 /** The Runs list, laid out like the reference dashboard's Activity page: one row per run, newest first, refreshed by polling. */
 import type { RunStateClass, RunSummary } from "@factory/api";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import type { Row } from "@tanstack/react-table";
 import { Zap } from "lucide-react";
-import { useMemo } from "react";
+import { memo, useCallback, useState } from "react";
 
 import { NewRunDialog } from "@/components/new-run-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RUN_STATE_CLASSES, RunStateBadge } from "@/components/run-state";
 import { api } from "@/lib/api";
+import type { RunsQuery } from "@/lib/api";
 import { useFactoryList } from "@/lib/factories";
 import { duration, startTime } from "@/lib/format";
 import { runPage } from "@/lib/paths";
 import { useNow } from "@/lib/use-now";
 
 /** ?state= : show only runs of one class of state. Anything else shows every run. */
-const isClass = (v: unknown): v is RunStateClass => typeof v === "string" && v in RUN_STATE_CLASSES;
+const isClass = (value: unknown): value is RunStateClass => typeof value === "string" && value in RUN_STATE_CLASSES;
 
 interface RunsSearch {
   state?: RunStateClass;
@@ -35,41 +37,55 @@ export const Route = createFileRoute("/_app/runs")({
 /** How often the screen asks for the runs again. */
 const POLL_MS = 3000;
 
+/** How many runs the list shows at first, and how many more each "Load more" adds. */
+const PAGE_RUNS = 100;
+
+// Never fresh: a slow "Load more" reply can be older than the poll it replaces, so showing it asks again at once.
+const runsOptions = (query: RunsQuery) =>
+  queryOptions({
+    queryKey: ["runs", query],
+    queryFn: () => api.runs(query),
+    refetchInterval: POLL_MS,
+    staleTime: 0,
+  });
+
 const column = createColumnHelper<RunSummary>();
 
 const columns = [
   column.display({
     id: "issue",
     header: "Issue",
-    cell: ({ row: { original: r } }) => (
+    cell: ({ row: { original: run } }) => (
       <div className="min-w-0">
-        <Link {...runPage(r.id)} className="block truncate font-medium hover:underline">
-          {r.issue.title}
+        <Link {...runPage(run.id)} className="block truncate font-medium hover:underline">
+          {run.issue.title}
         </Link>
         <div className="flex gap-3 text-xs text-muted-foreground">
-          {r.kind === "question" ? (
+          {run.kind === "question" ? (
             <span>Question</span>
           ) : (
             <a
-              href={r.issue.url}
+              href={run.issue.url}
               target="_blank"
               rel="noreferrer"
-              aria-label={`Issue #${r.issue.number}`}
+              aria-label={`Issue #${run.issue.number}`}
               className="hover:text-foreground hover:underline"
             >
-              #{r.issue.number}
+              #{run.issue.number}
             </a>
           )}
-          {r.fixAttempts > 0 && <span>{r.fixAttempts === 1 ? "1 fix attempt" : `${r.fixAttempts} fix attempts`}</span>}
-          {r.pr && (
+          {run.fixAttempts > 0 && (
+            <span>{run.fixAttempts === 1 ? "1 fix attempt" : `${run.fixAttempts} fix attempts`}</span>
+          )}
+          {run.pr && (
             <a
-              href={r.pr.url}
+              href={run.pr.url}
               target="_blank"
               rel="noreferrer"
-              aria-label={`PR #${r.pr.number}`}
+              aria-label={`PR #${run.pr.number}`}
               className="hover:text-foreground hover:underline"
             >
-              PR #{r.pr.number}
+              PR #{run.pr.number}
             </a>
           )}
         </div>
@@ -82,7 +98,7 @@ const columns = [
   }),
   column.accessor("state", {
     header: "State",
-    cell: ({ row: { original: r } }) => <RunStateBadge stateClass={r.stateClass} state={r.state} />,
+    cell: ({ row: { original: run } }) => <RunStateBadge stateClass={run.stateClass} state={run.state} />,
   }),
   column.accessor("startedAt", {
     header: "Started",
@@ -95,30 +111,76 @@ const columns = [
   column.display({
     id: "duration",
     header: "Duration",
-    cell: ({ row: { original: r } }) => <Duration run={r} />,
+    cell: ({ row: { original: run } }) => <Duration run={run} />,
   }),
 ];
 
-function Duration({ run }: { run: RunSummary }) {
+function LiveDuration({ startedAt }: { startedAt: string }) {
   const now = useNow();
-  return (
-    <span className="tabular-nums text-muted-foreground">
-      {duration((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt))}
-    </span>
-  );
+  return <span className="tabular-nums text-muted-foreground">{duration(now - Date.parse(startedAt))}</span>;
 }
 
+function Duration({ run }: { run: RunSummary }) {
+  if (run.endedAt) {
+    return (
+      <span className="tabular-nums text-muted-foreground">
+        {duration(Date.parse(run.endedAt) - Date.parse(run.startedAt))}
+      </span>
+    );
+  }
+  return <LiveDuration startedAt={run.startedAt} />;
+}
+
+const RunTableRow = memo(
+  function RunTableRow({ row, onOpen }: { row: Row<RunSummary>; onOpen: (runId: string) => void }) {
+    return (
+      <tr
+        className="cursor-pointer border-t hover:bg-accent/40"
+        // Links inside the row keep their own target.
+        onClick={(event) => {
+          if (!(event.target as HTMLElement).closest("a")) onOpen(row.original.id);
+        }}
+      >
+        {row.getVisibleCells().map((cell) => (
+          <td key={cell.id} className="px-3 py-3 align-middle">
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </td>
+        ))}
+      </tr>
+    );
+  },
+  (previous, next) => previous.row.original === next.row.original && previous.onOpen === next.onOpen,
+);
+
+const EMPTY_RUNS: Array<RunSummary> = [];
+
 function Runs() {
-  const { data } = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: POLL_MS });
   const { state: filter, factory } = Route.useSearch();
   const { factories } = useFactoryList();
   const navigate = useNavigate({ from: Route.fullPath });
-  // useReactTable needs `data` to keep its identity between renders.
-  const runs = useMemo(
-    () => (data?.runs ?? []).filter((r) => (!filter || r.stateClass === filter) && (!factory || r.factory === factory)),
-    [data, filter, factory],
-  );
-  const table = useReactTable({ data: runs, columns, getCoreRowModel: getCoreRowModel() });
+  const client = useQueryClient();
+  const filterKey = `${factory ?? ""}\0${filter ?? ""}`;
+  // "Load more" asks for a longer list instead of the next page: each reply is the whole list as it is now.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const limit = limits[filterKey] ?? PAGE_RUNS;
+  const { data } = useQuery(runsOptions({ factory, state: filter, limit }));
+  const loadMore = useMutation({
+    mutationFn: async (target: RunsQuery & { filterKey: string }) => {
+      await client.fetchQuery(runsOptions({ factory: target.factory, state: target.state, limit: target.limit }));
+      setLimits((current) => ({ ...current, [target.filterKey]: target.limit }));
+    },
+  });
+  const loadingMore = loadMore.isPending && loadMore.variables.filterKey === filterKey;
+  const loadMoreFailed = loadMore.isError && loadMore.variables.filterKey === filterKey;
+  const runs = data?.runs ?? EMPTY_RUNS;
+  const table = useReactTable({
+    data: runs,
+    columns,
+    getRowId: (run) => run.id,
+    getCoreRowModel: getCoreRowModel(),
+  });
+
+  const openRun = useCallback((runId: string) => void navigate(runPage(runId)), [navigate]);
 
   return (
     <>
@@ -130,7 +192,7 @@ function Runs() {
         <select
           aria-label="Filter by factory"
           value={factory ?? ""}
-          onChange={(e) => void navigate({ search: { state: filter, factory: e.target.value || undefined } })}
+          onChange={(event) => void navigate({ search: { state: filter, factory: event.target.value || undefined } })}
           className="mr-2 mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
           <option value="">All factories</option>
@@ -143,8 +205,8 @@ function Runs() {
         <select
           aria-label="Filter by state"
           value={filter ?? ""}
-          onChange={(e) =>
-            void navigate({ search: { state: isClass(e.target.value) ? e.target.value : undefined, factory } })
+          onChange={(event) =>
+            void navigate({ search: { state: isClass(event.target.value) ? event.target.value : undefined, factory } })
           }
           className="mb-3 h-8 rounded-md border border-input bg-card px-2 text-sm"
         >
@@ -158,9 +220,9 @@ function Runs() {
         {data && runs.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-24 text-center">
             <Zap aria-hidden className="size-6 text-muted-foreground" />
-            <p className="text-sm font-medium">{data.runs.length === 0 ? "No runs yet" : "No runs match"}</p>
+            <p className="text-sm font-medium">{!data.hasAnyRuns ? "No runs yet" : "No runs match"}</p>
             <p className="text-sm text-muted-foreground">
-              {data.runs.length === 0
+              {!data.hasAnyRuns
                 ? "A run starts when a labelled issue is assigned to the factory."
                 : "Pick another factory or state to see more runs."}
             </p>
@@ -168,11 +230,11 @@ function Runs() {
         )}
         <table hidden={runs.length === 0} className="w-full table-fixed text-sm">
           <thead>
-            {table.getHeaderGroups().map((g) => (
-              <tr key={g.id} className="text-left text-xs text-muted-foreground">
-                {g.headers.map((h) => (
-                  <th key={h.id} className="px-3 py-2 font-medium">
-                    {flexRender(h.column.columnDef.header, h.getContext())}
+            {table.getHeaderGroups().map((group) => (
+              <tr key={group.id} className="text-left text-xs text-muted-foreground">
+                {group.headers.map((header) => (
+                  <th key={header.id} className="px-3 py-2 font-medium">
+                    {flexRender(header.column.columnDef.header, header.getContext())}
                   </th>
                 ))}
               </tr>
@@ -180,23 +242,27 @@ function Runs() {
           </thead>
           <tbody>
             {table.getRowModel().rows.map((row) => (
-              <tr
-                key={row.id}
-                className="cursor-pointer border-t hover:bg-accent/40"
-                // Links inside the row keep their own target.
-                onClick={(e) => {
-                  if (!(e.target as HTMLElement).closest("a")) void navigate(runPage(row.original.id));
-                }}
-              >
-                {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-3 py-3 align-middle">
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </td>
-                ))}
-              </tr>
+              <RunTableRow key={row.id} row={row} onOpen={openRun} />
             ))}
           </tbody>
         </table>
+        {data?.hasMore && (
+          <div className="mt-4 flex flex-col items-center gap-2">
+            {loadMoreFailed && (
+              <p role="alert" className="text-sm text-destructive">
+                Could not load more runs. Try again.
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => loadMore.mutate({ factory, state: filter, limit: limit + PAGE_RUNS, filterKey })}
+              className="h-8 rounded-md border border-input bg-card px-4 text-sm font-medium hover:bg-accent disabled:opacity-50"
+            >
+              {loadingMore ? "Loading…" : loadMoreFailed ? "Try again" : "Load more"}
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

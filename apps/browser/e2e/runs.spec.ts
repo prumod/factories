@@ -249,3 +249,356 @@ test("clicking anywhere on a row opens the run's page without reloading", async 
   await expect(page).toHaveURL(`/runs/${id}`);
   expect(await page.evaluate(() => (window as any).loadedOnce)).toBe(true);
 });
+
+async function seedMany(count: number, make: (index: number) => Parameters<Seed["add"]>[0]) {
+  const batchSize = 25;
+  for (let start = 0; start < count; start += batchSize) {
+    const batch = Array.from({ length: Math.min(batchSize, count - start) }, (_, offset) =>
+      seed.add(make(start + offset)),
+    );
+    await Promise.all(batch);
+  }
+}
+
+test("loads the newest 100 runs first and reaches every older run via Load more", async ({ page }) => {
+  await seedMany(125, (index) => ({
+    number: 1000 + index,
+    title: `Paged run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((125 - index) * MIN),
+    enteredAt: ago((125 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  const loadMore = page.getByRole("button", { name: "Load more" });
+
+  await expect(rows).toHaveCount(100);
+  await expect(rows.first()).toContainText("Paged run #125");
+  await expect(loadMore).toBeVisible();
+
+  await loadMore.click();
+
+  await expect(rows).toHaveCount(125);
+  await expect(rows.last()).toContainText("Paged run #1");
+  await expect(loadMore).toHaveCount(0);
+});
+
+test("server-side state and factory filters reach an old run beyond the first page and preserve empty states", async ({
+  page,
+}) => {
+  await seed.add({
+    number: 2000,
+    title: "Old escalated beta run",
+    factory: SECOND_FACTORY_NAME,
+    state: "ESCALATED",
+    startedAt: ago(200 * MIN),
+    enteredAt: ago(199 * MIN),
+  });
+  await seedMany(104, (index) => ({
+    number: 2001 + index,
+    title: `Recent done run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((104 - index) * MIN),
+    enteredAt: ago((104 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+  await expect(row(page, "Old escalated beta run")).toHaveCount(0);
+
+  await page.getByLabel("Filter by state").selectOption({ label: "Escalated" });
+  await expect(rows).toHaveCount(1);
+  await expect(row(page, "Old escalated beta run")).toBeVisible();
+
+  await page.getByLabel("Filter by state").selectOption({ label: "Rejected" });
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText("No runs match")).toBeVisible();
+
+  await page.getByLabel("Filter by state").selectOption({ label: "All states" });
+  await page.getByLabel("Filter by factory").selectOption(SECOND_FACTORY_NAME);
+  await expect(rows).toHaveCount(1);
+  await expect(row(page, "Old escalated beta run")).toBeVisible();
+});
+
+test("polling keeps loaded pages without duplicates and recovers after a dropped connection", async ({ page }) => {
+  await seedMany(110, (index) => ({
+    number: 3000 + index,
+    title: `Polled run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((110 - index) * MIN),
+    enteredAt: ago((110 - index) * MIN - 5000),
+  }));
+  const activeId = await seed.add({
+    number: 3200,
+    title: "Live active run",
+    state: "AWAIT_ANSWER",
+    startedAt: ago(30_000),
+  });
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(rows).toHaveCount(111);
+
+  // Move an existing run and add a new run: poll updates in place without losing loaded pages or duplicating rows.
+  await seed.move(activeId, "implement", "answered");
+  await seed.add({ number: 3201, title: "Brand new polled run", state: "RECEIVED", startedAt: ago(1000) });
+
+  await expect(row(page, "Brand new polled run")).toBeVisible({ timeout: 15_000 });
+  await expect(row(page, "Live active run")).toContainText("Running", { timeout: 15_000 });
+  await expect(rows).toHaveCount(112);
+
+  // Simulate a dropped connection during polling: existing rows stay visible, then recover when connection returns.
+  let droppedPolls = 0;
+  await page.route("**/api/dashboard/runs*", (route) => {
+    droppedPolls += 1;
+    return route.abort("failed");
+  });
+  await expect.poll(() => droppedPolls, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  await expect(rows).toHaveCount(112);
+
+  await page.unroute("**/api/dashboard/runs*");
+  await seed.add({ number: 3202, title: "Recovered after drop", state: "RECEIVED", startedAt: ago(500) });
+  await expect(row(page, "Recovered after drop")).toBeVisible({ timeout: 15_000 });
+  await expect(rows).toHaveCount(113);
+});
+
+test("polling refreshes older runs loaded via Load more and removes ones that leave a state filter", async ({
+  page,
+}) => {
+  const olderStoppedId = await seed.add({
+    number: 4001,
+    title: "Older stopped run",
+    state: "STOPPED",
+    startedAt: ago(200 * MIN),
+    enteredAt: ago(199 * MIN),
+  });
+  const olderWaitingId = await seed.add({
+    number: 4002,
+    title: "Older waiting run",
+    state: "AWAIT_ANSWER",
+    startedAt: ago(198 * MIN),
+    enteredAt: ago(197 * MIN),
+  });
+  await seedMany(103, (index) => ({
+    number: 4010 + index,
+    title: `Newer filler #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((103 - index) * MIN),
+    enteredAt: ago((103 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(rows).toHaveCount(105);
+
+  await seed.move(olderStoppedId, "implement", "continued");
+  await seed.move(olderWaitingId, "CANCELLED", "cancelled");
+
+  await expect(row(page, "Older stopped run")).toContainText("Running", { timeout: 15_000 });
+  await expect(row(page, "Older waiting run")).toContainText("Cancelled", { timeout: 15_000 });
+});
+
+test("under a state filter, an older loaded run that changes state disappears on the next poll", async ({ page }) => {
+  const oldestStoppedId = await seed.add({
+    number: 4200,
+    title: "Oldest stopped filtered run",
+    state: "STOPPED",
+    startedAt: ago(250 * MIN),
+    enteredAt: ago(249 * MIN),
+  });
+  await seedMany(101, (index) => ({
+    number: 4201 + index,
+    title: `Stopped filtered run #${index + 1}`,
+    state: "STOPPED",
+    startedAt: ago((101 - index) * MIN),
+    enteredAt: ago((101 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page, "/runs?state=stopped");
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(rows).toHaveCount(102);
+  await expect(row(page, "Oldest stopped filtered run")).toBeVisible();
+
+  await seed.move(oldestStoppedId, "CANCELLED", "cancelled");
+
+  await expect(row(page, "Oldest stopped filtered run")).toHaveCount(0, { timeout: 15_000 });
+  await expect(rows).toHaveCount(101);
+});
+
+test("failed Load more shows an error and lets the user retry", async ({ page }) => {
+  await seedMany(115, (index) => ({
+    number: 5000 + index,
+    title: `Retryable run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((115 - index) * MIN),
+    enteredAt: ago((115 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  let failNext = true;
+  await page.route("**/api/dashboard/runs?*limit=200*", (route) => {
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
+    }
+    return route.continue();
+  });
+
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(rows).toHaveCount(100);
+
+  await page.getByRole("button", { name: /Load more|Try again|Retry/i }).click();
+  await expect(rows).toHaveCount(115);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("when more than 100 new runs arrive during a disconnect, the longer list has no gap", async ({ page }) => {
+  await seedMany(110, (index) => ({
+    number: 6000 + index,
+    title: `Initial run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((300 - index) * MIN),
+    enteredAt: ago((300 - index) * MIN - 5000),
+  }));
+
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(rows).toHaveCount(110);
+
+  // Pause polls while 105 brand-new runs arrive, so the next head page has zero overlap with the old list.
+  await page.route("**/api/dashboard/runs*", (route) => route.abort("failed"));
+  await seedMany(105, (index) => ({
+    number: 6200 + index,
+    title: `Burst run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((110 - index) * MIN),
+    enteredAt: ago((110 - index) * MIN - 5000),
+  }));
+  await page.unroute("**/api/dashboard/runs*");
+
+  await expect(rows.first()).toContainText("Burst run #105", { timeout: 15_000 });
+  await expect(rows).toHaveCount(200);
+  await expect(rows.nth(99)).toContainText("Burst run #6");
+  await expect(rows.nth(104)).toContainText("Burst run #1");
+  await expect(rows.nth(105)).toContainText("Initial run #110");
+});
+
+test("a slow Load more that ends after a burst of new runs leaves no gap", async ({ page }) => {
+  await seedMany(210, (index) => ({
+    number: 7000 + index,
+    title: `Early run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((500 - index) * MIN),
+    enteredAt: ago((500 - index) * MIN - 5000),
+  }));
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  // The reply to Load more is read before the burst and delivered after it.
+  const deferred = () => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve: () => resolve() };
+  };
+  const burst = deferred();
+  const held = deferred();
+  await page.route(
+    "**/api/dashboard/runs?*limit=200*",
+    async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await burst.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Load more" }).click();
+  await held.promise;
+  await seedMany(105, (index) => ({
+    number: 7300 + index,
+    title: `Late run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((110 - index) * MIN),
+    enteredAt: ago((110 - index) * MIN - 5000),
+  }));
+  await expect(rows.first()).toContainText("Late run #105", { timeout: 15_000 });
+  burst.resolve();
+
+  await expect(rows).toHaveCount(200, { timeout: 15_000 });
+  await expect(rows.first()).toContainText("Late run #105", { timeout: 15_000 });
+  await expect(rows.nth(104)).toContainText("Late run #1");
+  await expect(rows.nth(105)).toContainText("Early run #210");
+});
+
+test("a Load more reply older than the last poll is refreshed without waiting for a poll", async ({ page }) => {
+  await seedMany(110, (index) => ({
+    number: 7600 + index,
+    title: `Early run #${index + 1}`,
+    state: "OPEN_PR",
+    done: true,
+    startedAt: ago((500 - index) * MIN),
+    enteredAt: ago((500 - index) * MIN - 5000),
+  }));
+  await openRuns(page);
+  const rows = page.getByRole("row").filter({ has: page.getByRole("cell") });
+  await expect(rows).toHaveCount(100);
+
+  // The reply to Load more is read before the new run and delivered after the poll that shows it.
+  let markRead = () => {};
+  let release = () => {};
+  const read = new Promise<void>((resolve) => {
+    markRead = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/dashboard/runs?*limit=200*",
+    async (route) => {
+      const response = await route.fetch();
+      markRead();
+      await released;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Load more" }).click();
+  await read;
+  await seed.add({ number: 7800, title: "Late run", state: "OPEN_PR", done: true, startedAt: ago(MIN) });
+  await expect(rows.first()).toContainText("Late run", { timeout: 15_000 });
+
+  // With no polls from here on, only the refresh can bring the new run into the longer list.
+  await page.evaluate(() => {
+    window.setInterval = (() => 0) as unknown as typeof window.setInterval;
+  });
+  release();
+  await expect(rows).toHaveCount(111);
+  await expect(rows.first()).toContainText("Late run");
+});

@@ -118,6 +118,7 @@ async function startDashboard(): Promise<Dashboard> {
   const access = new MemDb();
   const db = {
     listRuns: async () => [],
+    newestRuns: async () => ({ runs: [], hasMore: false, hasAnyRuns: false }),
     getRun: async () => null,
     states: async () => [],
     stepsForRun: async () => [],

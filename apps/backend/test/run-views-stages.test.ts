@@ -60,7 +60,7 @@ async function detailOf(dir: string, states: Array<string>, stored: Run) {
   const views = runViews(
     { factories: [{ name: "factory-test", redactor: { text: (t: string) => t }, definition }], dataDir: tmpPath() },
     {
-      listRuns: async () => [],
+      newestRuns: async () => ({ runs: [], hasMore: false, hasAnyRuns: false }),
       getRun: async () => stored,
       states: async () => moves,
       stepsForRun: async () => [],
@@ -77,7 +77,7 @@ async function phasesOf(dir: string, states: Array<string>, current = states.at(
   const views = runViews(
     { factories: [{ name: "factory-test", redactor: { text: (t: string) => t }, definition }], dataDir: tmpPath() },
     {
-      listRuns: async () => [],
+      newestRuns: async () => ({ runs: [], hasMore: false, hasAnyRuns: false }),
       getRun: async () => run(current),
       states: async () => moves,
       stepsForRun: async () => [],

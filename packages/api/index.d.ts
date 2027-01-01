@@ -126,9 +126,13 @@ export interface RunSummary {
   } | null;
 }
 
-/** GET /api/dashboard/runs: every run, newest first. */
+/** GET /api/dashboard/runs?factory&state&limit: the newest matching runs, newest first (all of them without `limit`). */
 export interface RunList {
   runs: Array<RunSummary>;
+  /** Whether older matching runs exist past `limit`. */
+  hasMore: boolean;
+  /** Whether any run exists at all, whatever the filters say. */
+  hasAnyRuns: boolean;
 }
 
 /**

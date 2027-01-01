@@ -111,6 +111,11 @@ beforeEach(async () => {
   };
   const db = {
     listRuns: async () => (stored.run ? [stored.run] : []),
+    newestRuns: async () => ({
+      runs: stored.run ? [stored.run] : [],
+      hasMore: false,
+      hasAnyRuns: stored.run !== null,
+    }),
     getRun: async (id: string) => (stored.run?.id === id ? stored.run : null),
     states: async () => stored.states,
     stepsForRun: async (id: string) => stored.steps.filter((s) => s.run_id === id),
@@ -1539,5 +1544,35 @@ describe("the rewind and rerun routes", () => {
       expect(r.status, action).toBe(status);
       expect(await r.json()).toEqual({ error: `refused: ${kind}` });
     }
+  });
+});
+
+describe("GET /api/dashboard/runs validation and ETag", () => {
+  const ownerCookie = async (): Promise<string> => {
+    const { callback } = await signIn("ada");
+    return cookies(callback).find((cookie) => cookie.startsWith("__Host-factory_session="))!;
+  };
+
+  test.each(["state=bogus", "limit=0", "limit=-1", "limit=1.5", "limit=ten", "limit=1e30", "factory="])(
+    "answers 400 to ?%s",
+    async (query) => {
+      expect((await get(`/api/dashboard/runs?${query}`, await ownerCookie())).status).toBe(400);
+    },
+  );
+
+  test.each([
+    ["as sent", (etag: string) => etag],
+    ["made weak by a compressing proxy", (etag: string) => `W/${etag}`],
+  ])("returns 304 Not Modified when If-None-Match holds the current ETag %s", async (_case, returned) => {
+    const session = await ownerCookie();
+    const first = await get("/api/dashboard/runs", session);
+    const etag = first.headers.get("etag");
+    const second = await fetch(`${base}/api/dashboard/runs`, {
+      headers: { Cookie: session, "If-None-Match": returned(etag ?? "") },
+    });
+
+    expect(first.status).toBe(200);
+    expect(etag).toBeTruthy();
+    expect(second.status).toBe(304);
   });
 });

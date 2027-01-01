@@ -2,7 +2,7 @@
  * The dashboard: the browser app's static files (apps/browser) and its JSON API, behind sign-in
  * with the factory's GitHub App (OAuth web flow) and one allowed GitHub login.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -81,6 +81,7 @@ import {
   disclosureOf,
   megabytes,
   recordedFiles,
+  RUN_STATE_CLASS_NAMES,
   runViews,
   summary,
   ticketOf,
@@ -329,9 +330,13 @@ export function serveDashboard(
 }
 
 /** What the dashboard reads from the database. */
+/** Postgres reads LIMIT as a bigint; this keeps `limit` well inside it and past any real number of runs. */
+const MAX_RUNS_LIMIT = 1_000_000;
+
 export type DashboardDb = Pick<
   Db,
   | "listRuns"
+  | "newestRuns"
   | "getRun"
   | "states"
   | "stepsForRun"
@@ -854,9 +859,24 @@ export function createDashboardApp(settings: DashboardSettings, services: Dashbo
     );
   });
 
+  const runsQuery = z.object({
+    factory: z.string().min(1).optional(),
+    state: z.enum(RUN_STATE_CLASS_NAMES).optional(),
+    limit: z.coerce.number().int().min(1).max(MAX_RUNS_LIMIT).optional(),
+  });
+
   app.get(`${DASHBOARD_API}/runs`, async (c) => {
     if (!(await session(c))) return unauthorized(c);
-    return c.json({ runs: await views.runs() } satisfies RunList);
+    const query = runsQuery.safeParse(c.req.query());
+    if (!query.success) return badRequest(c, "Invalid runs query parameters.");
+    const body = JSON.stringify((await views.runs(query.data)) satisfies RunList);
+    // Most polls find nothing new: the browser revalidates its copy and gets an empty 304.
+    const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+    c.header("Cache-Control", "private, no-cache");
+    c.header("ETag", etag);
+    // Cloudflare returns the tag as W/"…" when it compresses the reply.
+    if (c.req.header("if-none-match")?.includes(etag)) return c.body(null, 304);
+    return c.body(body, 200, { "Content-Type": "application/json" });
   });
 
   const newRunBody = z.discriminatedUnion("kind", [

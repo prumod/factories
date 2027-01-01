@@ -13,6 +13,7 @@ import type {
   WorkerTry,
   PhaseKind,
   RunDetail,
+  RunList,
   RunMilestone,
   RunStakeAttachment,
   RunStateClass,
@@ -23,11 +24,18 @@ import type {
   TryToolCalls,
   WorkspaceEvent,
 } from "@factory/api";
-import { describeRunState, isTerminalState, looksLikeStepState } from "@factory/api/run-states";
+import {
+  CORE_PHASES,
+  describeRunState,
+  isTerminalState,
+  looksLikeStepState,
+  QUEUED_STATE,
+  STAGE_NAME_PATTERN,
+} from "@factory/api/run-states";
 
 import { isTransitionRole, scopeForStep, scopeWorker } from "./blueprint.js";
 import type { Config, Harness } from "./config.js";
-import type { Db, Run, RunState, StakeAttachment, Step } from "./db.js";
+import type { Db, Run, RunState, RunStateFilter, RunSummaryRow, StakeAttachment, Step } from "./db.js";
 import { isStepState, runPhase } from "./engine.js";
 import type { RunPhase } from "./engine.js";
 import { getLogger } from "./log.js";
@@ -48,15 +56,51 @@ const log = getLogger("factory.dashboard");
  */
 export const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
 
+export const RUN_STATE_CLASS_NAMES = [
+  "running",
+  "waiting",
+  "stopped",
+  "succeeded",
+  "rejected",
+  "escalated",
+  "cancelled",
+] as const satisfies ReadonlyArray<RunStateClass>;
+
+/** Single source of truth for both `stateClass()` and `stateClassFilter()` so SQL filtering cannot drift from UI badges. */
+const EXACT_STATE_CLASSES = {
+  stopped: "STOPPED",
+  cancelled: "CANCELLED",
+  rejected: "REJECTED",
+  escalated: "ESCALATED",
+  succeeded: "DONE",
+} as const satisfies Partial<Record<RunStateClass, string>>;
+
+const EXACT_CLASS_BY_STATE = new Map<string, RunStateClass>(
+  Object.entries(EXACT_STATE_CLASSES).map(([klass, state]) => [state, klass as RunStateClass]),
+);
+
+const RUNNING_EXACT_STATES: ReadonlyArray<string> = [QUEUED_STATE, ...CORE_PHASES];
+
 /** The group of states a run's state belongs to, in the words the Runs list shows. */
 export function stateClass(run: Pick<Run, "state">): RunStateClass {
-  if (run.state === "STOPPED") return "stopped";
-  if (run.state === "CANCELLED") return "cancelled";
-  if (run.state === "REJECTED") return "rejected";
-  if (run.state === "ESCALATED") return "escalated";
-  if (run.state === "DONE") return "succeeded";
-  const phase = runPhase(run);
-  return phase === "waiting" ? "waiting" : "running";
+  const exact = EXACT_CLASS_BY_STATE.get(run.state);
+  if (exact) return exact;
+  return runPhase(run) === "waiting" ? "waiting" : "running";
+}
+
+/** SQL filter predicate for `klass`, derived from the same state-classification rules as `stateClass()` / `runPhase()`. */
+export function stateClassFilter(klass: RunStateClass): RunStateFilter {
+  if (klass in EXACT_STATE_CLASSES) {
+    return { kind: "exact", state: EXACT_STATE_CLASSES[klass as keyof typeof EXACT_STATE_CLASSES] };
+  }
+  if (klass === "running") {
+    return { kind: "running", exactStates: RUNNING_EXACT_STATES, pattern: STAGE_NAME_PATTERN.source };
+  }
+  return {
+    kind: "waiting",
+    excludedStates: [...Object.values(EXACT_STATE_CLASSES), ...RUNNING_EXACT_STATES],
+    excludedPattern: STAGE_NAME_PATTERN.source,
+  };
 }
 
 /** The ticket fields the dashboard shows (intake.ts Ticket, stored as JSON on the run). */
@@ -64,7 +108,7 @@ export const ticketOf = (run: Pick<Run, "ticket">) =>
   run.ticket as { repo: string; number: number; title: string; url: string };
 
 /** A run as the dashboard shows it. The ticket and the PR link are agent- and issue-authored text: they pass through `redact` here, so no route that lists or acts on a run can leak them. */
-export function summary(run: Run, redact: (text: string) => string): RunSummary {
+export function summary(run: RunSummaryRow, redact: (text: string) => string): RunSummary {
   const ticket = ticketOf(run);
   const klass = stateClass(run);
   const endedAt = isTerminalState(run.state) ? run.state_entered_at : null;
@@ -484,12 +528,18 @@ function detail(
   };
 }
 
+export interface RunListQuery {
+  factory?: string;
+  state?: RunStateClass;
+  limit?: number;
+}
+
 /**
  * The dashboard's Runs list and run details.
  */
 export interface RunViews {
-  /** Every run, newest first. */
-  runs(): Promise<Array<RunSummary>>;
+  /** The newest runs that match, newest first. */
+  runs(query?: RunListQuery): Promise<RunList>;
   /** One run with its timeline; null when there is no such run. */
   run(id: string): Promise<RunDetail | null>;
 }
@@ -572,12 +622,15 @@ export function disclosureOf(
 /** The runs of every factory, each shown as its own factory's definition says. */
 export function runViews(
   settings: RunViewSettings,
-  db: Pick<Db, "listRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">,
+  db: Pick<Db, "newestRuns" | "getRun" | "states" | "stepsForRun" | "eventsForRun" | "attachmentsForRun">,
 ): RunViews {
   const limit = settings.transcriptLimitBytes ?? TRANSCRIPT_LIMIT_BYTES;
   const disclosure = disclosureOf(settings);
   return {
-    runs: async () => (await db.listRuns()).map((run) => summary(run, disclosure(run.factory).redact)),
+    runs: async ({ factory, state, limit } = {}) => {
+      const newest = await db.newestRuns({ factory, stateFilter: state && stateClassFilter(state), limit });
+      return { ...newest, runs: newest.runs.map((run) => summary(run, disclosure(run.factory).redact)) };
+    },
     async run(id) {
       const run = await db.getRun(id);
       if (!run) return null;
