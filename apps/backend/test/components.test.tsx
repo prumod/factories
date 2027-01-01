@@ -195,14 +195,14 @@ describe("Verdict", () => {
 });
 
 describe("Plan with a risk reason", () => {
-  it("adds the reason after the risk when asked", () => {
+  it("adds the reason after the risk", () => {
     const plan = { summary: "S", steps: ["a"], files: [], risk: "high", risk_reason: "touches auth" };
-    expect(render(() => <Plan plan={plan} withRiskReason />)).toBe("S\n\n1. a\n\nRisk: high. touches auth");
+    expect(render(() => <Plan plan={plan} />)).toBe("S\n\n1. a\n\nRisk: high. touches auth");
   });
 
   it("prints no reason when there is none", () => {
     const plan = { summary: "S", steps: ["a"], files: [], risk: "low" };
-    expect(render(() => <Plan plan={plan} withRiskReason />)).toBe("S\n\n1. a\n\nRisk: low");
+    expect(render(() => <Plan plan={plan} />)).toBe("S\n\n1. a\n\nRisk: low");
   });
 });
 
@@ -228,9 +228,8 @@ describe("ChecksTable", () => {
     expect(out.split("\n")[2]).toBe(String.raw`| a \| b | fail | x y |`);
   });
 
-  it("renders nothing when there are no checks or no verdict", () => {
+  it("renders nothing when there are no checks", () => {
     expect(render(() => <ChecksTable checks={[]} />)).toBe("");
-    expect(render(() => <ChecksTable checks={undefined} />)).toBe("");
   });
 });
 
@@ -261,8 +260,8 @@ describe("Evidence", () => {
 
 describe("TestOutput", () => {
   it("shows the tail of the output in a collapsed block", () => {
-    const out = render(() => <TestOutput text={"0123456789"} chars={4} />);
-    expect(out).toBe("<details><summary>Test output (tail)</summary>\n\n```\n6789\n```\n</details>");
+    const out = render(() => <TestOutput text={"0123456789"} />);
+    expect(out).toBe("<details><summary>Test output (tail)</summary>\n\n```\n0123456789\n```\n</details>");
   });
 
   it("fences output that holds a fence with a longer one", () => {

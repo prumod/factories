@@ -169,7 +169,7 @@ export function registerCoreTemplates(on: On): void {
         {run.plan && (
           <>
             <h2>Plan</h2>
-            <Plan plan={run.plan} withRiskReason />
+            <Plan plan={run.plan} />
           </>
         )}
         {verdict && (
