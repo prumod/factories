@@ -231,7 +231,7 @@ class SimulatedGitHub implements GitHubApi {
       const matching = [...this.issues.values()]
         .filter((record) => {
           if (stateFilter !== "all" && record.state !== stateFilter) return false;
-          if (sinceFilter !== null && record.updatedAt < sinceFilter) return false;
+          if (sinceFilter !== null && Date.parse(record.updatedAt) < Date.parse(sinceFilter)) return false;
           if (labelFilter !== null && !labelFilter.every((needed) => record.labels.includes(needed))) return false;
           if (
             assigneeFilter !== null &&
@@ -254,7 +254,7 @@ class SimulatedGitHub implements GitHubApi {
     if (path === `/repos/${this.repoName}/issues/comments`) {
       const sinceFilter = params.since === undefined ? null : String(params.since);
       return this.comments
-        .filter((comment) => sinceFilter === null || comment.createdAt >= sinceFilter)
+        .filter((comment) => sinceFilter === null || Date.parse(comment.createdAt) >= Date.parse(sinceFilter))
         .slice(0, limit)
         .map((comment) => ({
           id: comment.id,
