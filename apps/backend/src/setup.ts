@@ -216,15 +216,37 @@ function writeEnvKey(h: Host, key: string, value: string): void {
 
 type Json = Record<string, any>;
 
-async function github(h: Host, token: string, path: string, method = "GET"): Promise<Json> {
-  const res = await h.fetch(`https://api.github.com${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
+const GITHUB_REQUEST_TIMEOUT_MS = 15_000;
+const GITHUB_MAX_GET_RETRIES = 2;
+
+export async function github(
+  h: Host,
+  token: string,
+  path: string,
+  method = "GET",
+  timeoutMs = GITHUB_REQUEST_TIMEOUT_MS,
+): Promise<Json> {
+  const canRetry = method === "GET";
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await h.fetch(`https://api.github.com${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!canRetry || ![408, 429, 502, 503, 504].includes(res.status) || attempt >= GITHUB_MAX_GET_RETRIES) break;
+    } catch (error) {
+      if (!canRetry || attempt >= GITHUB_MAX_GET_RETRIES) throw error;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 2 ** attempt * 250);
+    });
+  }
   const body = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) throw new Error(`GitHub ${method} ${path}: ${res.status} ${body.message ?? ""}`.trim());
   return body;

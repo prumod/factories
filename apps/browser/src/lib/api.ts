@@ -53,8 +53,27 @@ export class TooLarge extends Error {
   override name = "TooLarge";
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_GET_RETRIES = 2;
+
+async function requestWithPolicy(path: string, init: RequestInit = {}): Promise<Response> {
+  const canRetry = (init.method ?? "GET").toUpperCase() === "GET";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(path, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      if (!canRetry || ![408, 429, 502, 503, 504].includes(response.status) || attempt >= MAX_GET_RETRIES)
+        return response;
+    } catch (error) {
+      if (!canRetry || attempt >= MAX_GET_RETRIES) throw error;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 2 ** attempt * 250);
+    });
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`${DASHBOARD_API}${path}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}${path}`, {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
@@ -81,7 +100,7 @@ export class Refused extends Error {
 
 /** Like `get`, but any other refusal throws `Refused` with the factory's message. */
 async function getOrRefuse<T>(path: string): Promise<T> {
-  const r = await fetch(`${DASHBOARD_API}${path}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}${path}`, {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
@@ -92,7 +111,7 @@ async function getOrRefuse<T>(path: string): Promise<T> {
 
 /** Register `repo`; throws `Refused` with the factory's reason (not listed, already registered) or `SignedOut`. */
 export async function registerRepository(repo: string): Promise<void> {
-  const r = await fetch(`${DASHBOARD_API}/repositories`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/repositories`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -104,7 +123,7 @@ export async function registerRepository(repo: string): Promise<void> {
 
 /** Start connecting a GitHub account: the URL of the App's install page on GitHub. Throws `Refused` with the factory's reason or `SignedOut`. */
 export async function startConnect(): Promise<string> {
-  const r = await fetch(`${DASHBOARD_API}/connections`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/connections`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -116,7 +135,7 @@ export async function startConnect(): Promise<string> {
 
 /** Sync GitHub accounts where the App is already installed: the local URL that starts the GitHub check. Throws `Refused` or `SignedOut`. */
 export async function syncConnections(): Promise<string> {
-  const r = await fetch(`${DASHBOARD_API}/connections/sync`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/connections/sync`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -128,7 +147,7 @@ export async function syncConnections(): Promise<string> {
 
 /** Approve or deny a pending access request; throws `Refused` with the factory's reason or `SignedOut`. */
 export async function decideAccessRequest(login: string, action: "approve" | "deny"): Promise<AccessRequest> {
-  const r = await fetch(`${DASHBOARD_API}/access-requests/${encodeURIComponent(login)}/${action}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/access-requests/${encodeURIComponent(login)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -185,7 +204,7 @@ export async function runAction(
   thread?: { factory: string; threadId: string },
 ): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";
-  const r = await fetch(`${DASHBOARD_API}${scope}/runs/${encodeURIComponent(id)}/${action}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}${scope}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -203,7 +222,7 @@ async function runLifecycleAction(
   action: "stop" | "continue" | "cancel" | "restart",
   body: StopRunRequest | ContinueRunRequest | CancelRunRequest | RestartRunRequest = {},
 ): Promise<RunActionResponse> {
-  const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -227,7 +246,7 @@ async function runStepAction(
   action: "rewind" | "rerun",
   body: RewindRunRequest | RerunRunRequest,
 ): Promise<RunActionResponse> {
-  const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -244,7 +263,7 @@ export const rewindRun = (id: string, body: RewindRunRequest) => runStepAction(i
 export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id, "rerun", body);
 
 export async function createRun(factory: string, request: NewRunRequest): Promise<RunActionResult> {
-  const response = await fetch(`${DASHBOARD_API}${of(factory)}/runs`, {
+  const response = await requestWithPolicy(`${DASHBOARD_API}${of(factory)}/runs`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -263,7 +282,7 @@ export function followUpUrl(factory: string, threadId: string): string {
 }
 
 export async function postFollowUp(path: string, body: { text: string } | { approve: boolean }): Promise<void> {
-  const response = await fetch(path, {
+  const response = await requestWithPolicy(path, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -278,7 +297,7 @@ export async function postFollowUp(path: string, body: { text: string } | { appr
 
 /** The run's thread, created when it has none. Calling it again answers with the same thread. */
 export async function getOrCreateRunThread(factory: string, runId: string): Promise<RunThreadSummary> {
-  const r = await fetch(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, {
+  const r = await requestWithPolicy(`${DASHBOARD_API}${of(factory)}/runs/${encodeURIComponent(runId)}/thread`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
