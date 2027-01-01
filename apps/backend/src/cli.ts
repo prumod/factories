@@ -280,6 +280,9 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
   // The kill switch of re-attach: FACTORY_REATTACH=0 makes an Orchestrator restart interrupt every running step, as before.
   const reattach = process.env.FACTORY_REATTACH?.trim() !== "0";
   if (!reattach) log.info("re-attach is off (FACTORY_REATTACH=0): an Orchestrator restart interrupts running steps");
+  // Rollout switch for optimized GitHub intake polling: off in production until staging acceptance passes.
+  const intakeOptimize = process.env.FACTORY_INTAKE_OPTIMIZE?.trim() === "1";
+  if (intakeOptimize) log.info("GitHub intake optimization is on (FACTORY_INTAKE_OPTIMIZE=1)");
   try {
     const { cfgs, dashboard } = startingConfigs(svc, registryOn);
     let pollSeconds = 0;
@@ -350,7 +353,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               },
             ]
           : [];
-      return automationIntake(cfg, github, { extra });
+      return automationIntake(cfg, github, { extra, optimize: intakeOptimize });
     };
     const redactorFor = (cfg: Config) => new Redactor(cfg.redactionPolicyPath, deploymentSecrets());
     /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */

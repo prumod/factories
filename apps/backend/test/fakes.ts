@@ -349,7 +349,7 @@ export class FakeGitHub implements GitHubApi {
       return [...this.issues.values()]
         .filter(
           (i) =>
-            i.state === p.state &&
+            (p.state === "all" || i.state === p.state) &&
             (p.assignee === undefined ||
               i.assignees.some((login) => login.toLowerCase() === String(p.assignee).toLowerCase())),
         )

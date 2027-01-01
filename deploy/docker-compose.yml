@@ -96,6 +96,9 @@ services:
       # 0 turns re-attach off: an Orchestrator restart then interrupts every running step and retries it
       # (docs/running.md "Stop, restart, reset").
       FACTORY_REATTACH: ${FACTORY_REATTACH:-}
+      # 1 enables timeline reuse and batched comment issue lookups in GitHubIntake.poll; off in production until
+      # staging acceptance passes.
+      FACTORY_INTAKE_OPTIMIZE: ${FACTORY_INTAKE_OPTIMIZE:-0}
       FACTORY_SECRETS_DIR: /run/factory-secrets
       FACTORY_DATA_DIR: /var/lib/factory
       # The folder in each registered repository that holds its factory (apps/backend/src/registry-poller.ts;
