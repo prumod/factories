@@ -103,6 +103,11 @@ const ROLE_KIND: Readonly<Record<string, ResultKind>> = {
   verify: "verify",
 };
 
+/** The kind of result produced by a stage assigned a Worker with `workerRole`. */
+export function roleKind(workerRole: string | undefined): ResultKind {
+  return ROLE_KIND[workerRole ?? ""] ?? "stage";
+}
+
 export const SCOPE_START_ROLE = "scope-start";
 
 export function isTransitionRole(role: string | null | undefined): boolean {

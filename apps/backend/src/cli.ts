@@ -10,7 +10,7 @@
  * Exit codes: 0 ok; 2 bad arguments or a refused start; 3 no run for the issue (run-record);
  * for sandbox-exec, the exit code of CMD.
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { constants as osConstants } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,13 @@ import { dashboardFromDeployment, serveDashboard } from "./dashboard.js";
 import type { DashboardServices, DashboardSettings } from "./dashboard.js";
 import { PgDb } from "./db.js";
 import type { Db } from "./db.js";
-import { definitionsBranchFromEnv, errorMessage, pollSecondsFromEnv, watchDefinitions } from "./definition-source.js";
+import {
+  definitionFolder,
+  definitionsBranchFromEnv,
+  errorMessage,
+  pollSecondsFromEnv,
+  watchDefinitions,
+} from "./definition-source.js";
 import type { DefinitionSource, FetchedDefinitions } from "./definition-source.js";
 import { Engine, routeRunActions } from "./engine.js";
 import { gitHubAppFromDir } from "./github-app.js";
@@ -328,12 +334,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
     // the token of the connection that holds it (`github`, `tokens`).
     /** The push broker of each started engine: a shutdown waits until none holds a push lock or awaits a step's end. */
     const pushBrokers: Array<PushBroker> = [];
-    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
-    const engineFor = (
-      cfg: Config,
-      github: GitHubApi = gh,
-      tokens: TokenSource = githubToken,
-    ): { engine: Engine<StepCtx>; pushBroker: PushBroker } => {
+    const intakeFor = (cfg: Config, github: GitHubApi = gh) => {
       const boardTriggers = cfg.githubTriggers().filter((t) => t.event === "issue_assigned");
       const extra: Array<IntakeSource> =
         boardHandle && boardIntakeChannel
@@ -349,10 +350,21 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               },
             ]
           : [];
-      const intake = automationIntake(cfg, github, { extra });
+      return automationIntake(cfg, github, { extra });
+    };
+    const redactorFor = (cfg: Config) => new Redactor(cfg.redactionPolicyPath, deploymentSecrets());
+    /** The engine of `cfg` and its push broker, not yet started: startEngine starts it, a dry run only builds it. */
+    const engineFor = (
+      cfg: Config,
+      github: GitHubApi = gh,
+      tokens: TokenSource = githubToken,
+      loadDefinition?: (sha: string) => Config | null,
+    ): { engine: Engine<StepCtx>; pushBroker: PushBroker } => {
+      const intake = intakeFor(cfg, github);
+      const holder: { ctx?: EngineCtx<StepCtx> } = {};
       const pushBroker = createPushBroker({
         db,
-        cfg,
+        cfg: () => holder.ctx?.cfg ?? cfg,
         githubToken: tokens,
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       });
@@ -364,7 +376,7 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         intake,
         sandboxes,
         pushBroker,
-        redactor: new Redactor(cfg.redactionPolicyPath, deploymentSecrets()),
+        redactor: redactorFor(cfg),
         notifier,
         incidents: new GitHubIncidents(github),
         revision: process.env.FACTORY_REVISION || undefined,
@@ -372,13 +384,20 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         threadSync,
         execute,
         reattach,
+        ...(loadDefinition ? { loadDefinition } : {}),
         ...(svc.gitRemote ? { gitRemote: svc.gitRemote } : {}),
       };
+      holder.ctx = ctx;
       return { engine: new Engine<StepCtx>(ctx), pushBroker };
     };
     /** Start the engine of `cfg`: its push broker joins the ones a shutdown waits for. */
-    const startEngine = (cfg: Config, github?: GitHubApi, tokens?: TokenSource): Engine<StepCtx> => {
-      const { engine, pushBroker } = engineFor(cfg, github, tokens);
+    const startEngine = (
+      cfg: Config,
+      github?: GitHubApi,
+      tokens?: TokenSource,
+      loadDefinition?: (sha: string) => Config | null,
+    ): Engine<StepCtx> => {
+      const { engine, pushBroker } = engineFor(cfg, github, tokens, loadDefinition);
       pushBrokers.push(pushBroker);
       return engine;
     };
@@ -412,16 +431,18 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
         () => loops.delete(p),
       );
     };
-    /** One watch per registered repository; a new commit of any of them restarts the factory. */
+    /** One watch per registered repository; a valid new commit swaps that factory's config in place. */
     const watches: Array<Promise<boolean>> = [];
     const watch = (
       source: DefinitionSource,
       sha: string,
       github: GitHubApi,
       build: (from: FetchedDefinitions) => void,
+      onReload?: (from: FetchedDefinitions) => void,
+      keepShas?: () => Promise<ReadonlyArray<string>>,
     ) =>
       watches.push(
-        watchDefinitions(github, source, sha, build, running).then((ready) => {
+        watchDefinitions(github, source, sha, build, running, onReload, keepShas).then((ready) => {
           if (ready) stop.abort();
           return ready;
         }),
@@ -456,7 +477,13 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
             },
             async start({ cfg, source, sha, gh: repoGh, tokens }: StartingFactory) {
               if (running.aborted) return;
-              const engine = startEngine(cfg, repoGh, tokens);
+              const pinnedSource = { ...source };
+              const loadPinned = (pinnedSha: string): Config | null => {
+                const dir = definitionFolder(pinnedSource, pinnedSha);
+                if (!existsSync(join(dir, ".fetched"))) return null;
+                return loadOne(svc, { dir, repo: pinnedSource.repo, path: pinnedSource.path, sha: pinnedSha });
+              };
+              const engine = startEngine(cfg, repoGh, tokens, loadPinned);
               await engine.recover();
               live.push(cfg);
               engines.push(engine);
@@ -465,15 +492,46 @@ export async function cmdServe(svc: Services, signal?: AbortSignal): Promise<num
               );
               refreshDashboard();
               track(engine.loop(running));
-              // A changed definition of a running factory keeps today's behaviour: validate, record, restart on the new commit.
-              watch(source, sha, repoGh, (from) => {
-                const next = loadOne(svc, from);
-                engineFor(next, repoGh, tokens);
-                const others = live.filter((c) => c !== cfg);
-                const clashing = clash(others, next);
-                if (clashing !== null) throw new Error(clashing);
-                svc.dashboard([...others, next]);
-              });
+              // A changed definition of a running factory validates, records and swaps only that factory's config in place.
+              let current = cfg;
+              let pending: Config | null = null;
+              watch(
+                source,
+                sha,
+                repoGh,
+                (from) => {
+                  const next = loadOne(svc, from);
+                  engineFor(next, repoGh, tokens);
+                  const others = live.filter((c) => c !== current);
+                  const clashing = clash(others, next);
+                  if (clashing !== null) throw new Error(clashing);
+                  svc.dashboard([...others, next]);
+                  pending = next;
+                },
+                (from) => {
+                  const next = pending;
+                  pending = null;
+                  if (!next || running.aborted) return;
+                  if (
+                    current.targetRepo.toLowerCase() === next.targetRepo.toLowerCase() &&
+                    current.currentTargetRepo !== current.targetRepo
+                  ) {
+                    next.setCurrentTargetRepo(current.currentTargetRepo);
+                  }
+                  engine.ctx.cfg = next;
+                  engine.ctx.intake = intakeFor(next, repoGh);
+                  engine.ctx.redactor = redactorFor(next);
+                  const idx = live.indexOf(current);
+                  if (idx !== -1) live[idx] = next;
+                  else live.push(next);
+                  current = next;
+                  refreshDashboard();
+                  log.info(
+                    `reloaded ${describe(next)} from the registered repository ${source.repo} branch ${source.branch} commit ${from.sha}`,
+                  );
+                },
+                () => db.activeDefinitionShas(current.name),
+              );
             },
           },
         });

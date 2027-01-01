@@ -96,6 +96,12 @@ The git hooks scan for secrets before each commit and push, check formatting bef
 
 | Read | When you need to |
 |---|---|
+| [Vision](VISION.md) | Understand the product scope and durable principles |
+| [Specification](SPEC.md) | State or verify an observable system guarantee |
+| [Product principles](docs/PRODUCT.md) | Decide what belongs in the current product |
+| [Design principles](docs/DESIGN.md) | Make an architectural or implementation choice |
+| [Project goals](docs/GOALS.md) | Read measurable success criteria and their commands |
+| [Compatibility](docs/COMPATIBILITY.md) | Understand OFS 0.1 compatibility and Prumod extensions |
 | [Running the factory](docs/running.md) | Set up, operate or troubleshoot a deployment |
 | [Layout](docs/layout.md) | Change definition files, templates or the core |
 | [Testing](docs/testing.md) | Add or run tests |
