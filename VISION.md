@@ -9,12 +9,12 @@ The system should make factories more trustworthy, recoverable, reusable, and po
 - One organisation, prumod, may operate many factories.
 - Factory-specific behavior lives in each target repository's .prumod-factory/ definition.
 - The backend and shared packages remain generic.
-- Cross-factory chat may answer simple read-only questions and quick status requests.
+- Cross-factory chat for simple read-only questions and quick status requests is accepted and not built.
 - External self-hosting and multi-organisation SaaS are outside the current product scope.
 
 ## Principles
 
-- Definitions are protected. A run may propose a definition change in a pull request, but it does not directly rewrite its registered definition tree.
+- Definitions are protected. A run does not rewrite its registered definition tree. Letting a run propose a definition change in a pull request is accepted and not built.
 - Workers are factory-defined roles in .prumod-factory/workers/<name>/worker.md.
 - Merge authority is explicit. Today the Orchestrator merges, and Workers receive no GitHub credentials. A designated Worker that merges its own pull request with narrowly scoped credentials is an accepted direction that is not built.
 - Sandboxes deny outbound network access by default. Only the core allowlist and explicitly configured hosts are reachable.
