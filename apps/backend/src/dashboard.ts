@@ -253,8 +253,63 @@ const SIGN_IN_TTL_S = 10 * 60;
 const SESSION = "factory_session";
 const SIGN_IN = "factory_signin";
 const HOST_PREFIX = { prefix: "host" } as const;
+const RATE_WINDOW_MS = 60_000;
+const AUTH_RATE_LIMIT = 60;
+const API_READ_RATE_LIMIT = 120;
+const MUTATION_RATE_LIMIT = 60;
 /** Options that address (and so delete) a __Host- cookie. */
 const HOST_COOKIE = { path: "/", secure: true, ...HOST_PREFIX } as const;
+
+interface RateWindow {
+  startedAt: number;
+  count: number;
+}
+
+/** A small per-process limiter for public and state-changing dashboard routes. */
+class RateLimiter {
+  private readonly windows = new Map<string, RateWindow>();
+
+  constructor(
+    readonly limit: number,
+    readonly windowMs = RATE_WINDOW_MS,
+  ) {}
+
+  take(key: string, now = Date.now()): { allowed: boolean; retryAfter: number } {
+    const current = this.windows.get(key);
+    if (!current || now - current.startedAt >= this.windowMs) {
+      this.windows.set(key, { startedAt: now, count: 1 });
+      return { allowed: true, retryAfter: 0 };
+    }
+    if (current.count < this.limit) {
+      current.count += 1;
+      return { allowed: true, retryAfter: 0 };
+    }
+    return { allowed: false, retryAfter: Math.max(1, Math.ceil((current.startedAt + this.windowMs - now) / 1000)) };
+  }
+}
+
+function clientAddress(c: Context): string {
+  return c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",", 1)[0]?.trim() ?? "unknown";
+}
+
+function rateLimit(limiter: RateLimiter) {
+  return async (c: Context, next: () => Promise<void>) => {
+    const result = limiter.take(clientAddress(c));
+    if (!result.allowed) {
+      c.header("Retry-After", String(result.retryAfter));
+      return c.json({ error: "too many requests" }, 429);
+    }
+    await next();
+  };
+}
+
+function rateLimitWrites(limiter: RateLimiter) {
+  const limited = rateLimit(limiter);
+  return async (c: Context, next: () => Promise<void>) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return next();
+    return limited(c, next);
+  };
+}
 
 /**
  * The path to send the browser to after sign-in: `next` when it is a path on this site, else "/".
@@ -462,10 +517,16 @@ function recentTry(step: StepOfRun, redact: (text: string) => string): WorkerRec
 export function createDashboardApp(settings: DashboardSettings, services: DashboardServices): Hono {
   const { db, actions, registry, connector } = services;
   const app = new Hono({ strict: true });
+  const authLimiter = new RateLimiter(AUTH_RATE_LIMIT);
+  const apiReadLimiter = new RateLimiter(API_READ_RATE_LIMIT);
+  const mutationLimiter = new RateLimiter(MUTATION_RATE_LIMIT);
   app.use("*", async (c, next) => {
     await next();
     log.debug(`dashboard: ${c.req.method} ${c.req.path} ${c.res.status}`);
   });
+  app.use("/auth/*", rateLimit(authLimiter));
+  app.use(`${DASHBOARD_API}/*`, rateLimit(apiReadLimiter));
+  app.use(`${DASHBOARD_API}/*`, rateLimitWrites(mutationLimiter));
   const cookie = (maxAge: number, sameSite: "Strict" | "Lax"): CookieOptions => ({
     ...HOST_COOKIE,
     httpOnly: true,
