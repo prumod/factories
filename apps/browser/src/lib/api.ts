@@ -169,6 +169,41 @@ export type RunActionResponse =
   | { ok: true; result: RunActionResult }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
+/** The body of any run action: what each action's request type allows. */
+type RunActionBody =
+  | Partial<AnswerRunRequest>
+  | Partial<RetryRunRequest>
+  | Partial<ReplyRunRequest>
+  | StopRunRequest
+  | ContinueRunRequest
+  | CancelRunRequest
+  | RestartRunRequest
+  | RewindRunRequest
+  | RerunRunRequest;
+
+/**
+ * POST a run action: its outcome, or the factory's refusal. Throws on anything else (no session, a server error).
+ * A refusal whose body is not the API's JSON error (a proxy's page) still reads as a refusal, never as a crash.
+ */
+async function postRunAction(path: string, body: RunActionBody): Promise<RunActionResponse> {
+  const r = await fetch(`${DASHBOARD_API}${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) throw new SignedOut();
+  if (r.status === 400 || r.status === 404 || r.status === 409) {
+    const refusal = (await r.json().catch(() => null)) as ApiError | null;
+    return { ok: false, status: r.status, error: refusal?.error || `the factory answered ${r.status}` };
+  }
+  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
+  return { ok: true, result: (await r.json()) as RunActionResult };
+}
+
+const runPath = (id: string, action: RunAction | "stop" | "continue" | "cancel" | "restart" | "rewind" | "rerun") =>
+  `/runs/${encodeURIComponent(id)}/${action}`;
+
 /** Operator actions available from a Run Thread. */
 export type RunThreadAction = RunAction;
 
@@ -185,63 +220,17 @@ export async function runAction(
   thread?: { factory: string; threadId: string },
 ): Promise<RunActionResponse> {
   const scope = thread ? `${of(thread.factory)}/threads/${encodeURIComponent(thread.threadId)}` : "";
-  const r = await fetch(`${DASHBOARD_API}${scope}/runs/${encodeURIComponent(id)}/${action}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409)
-    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
-  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
-  return { ok: true, result: (await r.json()) as RunActionResult };
+  return postRunAction(`${scope}${runPath(id, action)}`, body);
 }
 
-async function runLifecycleAction(
-  id: string,
-  action: "stop" | "continue" | "cancel" | "restart",
-  body: StopRunRequest | ContinueRunRequest | CancelRunRequest | RestartRunRequest = {},
-): Promise<RunActionResponse> {
-  const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409)
-    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
-  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
-  return { ok: true, result: (await r.json()) as RunActionResult };
-}
-
-export const stopRun = (id: string, body: StopRunRequest = {}) => runLifecycleAction(id, "stop", body);
-export const continueRun = (id: string, body: ContinueRunRequest = {}) => runLifecycleAction(id, "continue", body);
-export const cancelRun = (id: string, body: CancelRunRequest = {}) => runLifecycleAction(id, "cancel", body);
-export const restartRun = (id: string, body: RestartRunRequest = {}) => runLifecycleAction(id, "restart", body);
+export const stopRun = (id: string, body: StopRunRequest = {}) => postRunAction(runPath(id, "stop"), body);
+export const continueRun = (id: string, body: ContinueRunRequest = {}) => postRunAction(runPath(id, "continue"), body);
+export const cancelRun = (id: string, body: CancelRunRequest = {}) => postRunAction(runPath(id, "cancel"), body);
+export const restartRun = (id: string, body: RestartRunRequest = {}) => postRunAction(runPath(id, "restart"), body);
 
 /** Rewind or Rerun the run to `step`, a step state the run reached. */
-async function runStepAction(
-  id: string,
-  action: "rewind" | "rerun",
-  body: RewindRunRequest | RerunRunRequest,
-): Promise<RunActionResponse> {
-  const r = await fetch(`${DASHBOARD_API}/runs/${encodeURIComponent(id)}/${action}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (r.status === 401) throw new SignedOut();
-  if (r.status === 400 || r.status === 404 || r.status === 409)
-    return { ok: false, status: r.status, error: ((await r.json()) as ApiError).error };
-  if (!r.ok) throw new Error(`the factory answered ${r.status}`);
-  return { ok: true, result: (await r.json()) as RunActionResult };
-}
-
-export const rewindRun = (id: string, body: RewindRunRequest) => runStepAction(id, "rewind", body);
-export const rerunRun = (id: string, body: RerunRunRequest) => runStepAction(id, "rerun", body);
+export const rewindRun = (id: string, body: RewindRunRequest) => postRunAction(runPath(id, "rewind"), body);
+export const rerunRun = (id: string, body: RerunRunRequest) => postRunAction(runPath(id, "rerun"), body);
 
 export async function createRun(factory: string, request: NewRunRequest): Promise<RunActionResult> {
   const response = await fetch(`${DASHBOARD_API}${of(factory)}/runs`, {
