@@ -13,7 +13,6 @@
     "test": "NODE_COMPILE_CACHE=../../node_modules/.cache/node-compile-cache test/with-postgres.sh --backend vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.11.0",
     "@factory/api": "workspace:*",
     "@hono/node-server": "2.1.9",
     "@modelcontextprotocol/sdk": "1.32.2",
