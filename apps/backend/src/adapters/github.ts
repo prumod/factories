@@ -8,6 +8,7 @@ import { getLogger } from "../log.js";
 import type { Logger } from "../log.js";
 
 const API = "https://api.github.com";
+const requestLog = getLogger("factory.github");
 
 /** How far before its first attempt a comment's reconciliation reads: GitHub's clock and ours may differ. */
 const CLOCK_MARGIN_MS = 60_000;
@@ -162,6 +163,9 @@ export class GitHub implements GitHubApi {
           if (landed) return landed;
           throw new GitHubError(`${method} ${path}: ${error instanceof Error ? error.name : "Error"}`);
         }
+        requestLog.warning(
+          `retrying ${method} ${path} after attempt ${attempt + 1} failed with ${error instanceof Error ? error.name : "Error"}`,
+        );
         await this.#sleep(2 ** attempt * 1000);
         continue;
       }
@@ -171,6 +175,7 @@ export class GitHub implements GitHubApi {
         r.status === 504 ||
         (r.status === 403 && r.text.toLowerCase().includes("rate limit"))
       ) {
+        requestLog.warning(`retrying ${method} ${path} after attempt ${attempt + 1} returned HTTP ${r.status}`);
         await this.#sleep(2 ** attempt * 5 * 1000);
         continue;
       }
@@ -881,25 +886,27 @@ export class GitHubIntake implements IntakeAdapter {
   }
 
   private async commentedLegacy(t: Filters, matched: Map<number, [string, Ticket]>): Promise<void> {
-    const since = new Date(this.now().getTime() - COMMENT_LOOKBACK_MS).toISOString();
-    const newest = new Map<number, string>();
+    const sinceMs = this.now().getTime() - COMMENT_LOOKBACK_MS;
+    const since = new Date(sinceMs).toISOString();
+    const newest = new Map<number, { at: string; ms: number }>();
     for (const c of await this.gh.paged(`/repos/${this.repo}/issues/comments`, {
       sort: "created",
       direction: "asc",
       since,
     })) {
-      if (markerKey(c.body || "") !== null || c.created_at < since || c.user?.type === "Bot") continue;
+      const createdMs = Date.parse(c.created_at);
+      if (markerKey(c.body || "") !== null || createdMs < sinceMs || c.user?.type === "Bot") continue;
       if (!this.commentAllowed(t, c)) continue;
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
-        newest.set(number, c.created_at);
+      if (Number.isInteger(number) && number > 0 && createdMs > (newest.get(number)?.ms ?? -Infinity))
+        newest.set(number, { at: c.created_at, ms: createdMs });
     }
     for (const number of [...newest.keys()].sort((a, b) => a - b)) {
       if (matched.has(number)) continue;
       const issue = await this.gh.json("GET", `/repos/${this.repo}/issues/${number}`);
       if (issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
       if (!carries(issue, t) || !assignedTo(issue, t)) continue;
-      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)!.at }]);
     }
   }
 
@@ -911,13 +918,15 @@ export class GitHubIntake implements IntakeAdapter {
         since: state.since,
       });
     }
-    const newest = new Map<number, string>();
+    const sinceMs = Date.parse(state.since);
+    const newest = new Map<number, { at: string; ms: number }>();
     for (const c of state.commentListing) {
-      if (markerKey(c.body || "") !== null || c.created_at < state.since || c.user?.type === "Bot") continue;
+      const createdMs = Date.parse(c.created_at);
+      if (markerKey(c.body || "") !== null || createdMs < sinceMs || c.user?.type === "Bot") continue;
       if (!this.commentAllowed(t, c)) continue;
       const number = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? "")?.[1]);
-      if (Number.isInteger(number) && number > 0 && c.created_at > (newest.get(number) ?? ""))
-        newest.set(number, c.created_at);
+      if (Number.isInteger(number) && number > 0 && createdMs > (newest.get(number)?.ms ?? -Infinity))
+        newest.set(number, { at: c.created_at, ms: createdMs });
     }
     const candidates = [...newest.keys()].sort((a, b) => a - b).filter((number) => !matched.has(number));
     if (candidates.length === 0) return;
@@ -929,8 +938,8 @@ export class GitHubIntake implements IntakeAdapter {
       issuesByNumber = new Map([[singleNumber, issue]]);
     } else {
       const earliestMs = candidates.reduce((earliest, number) => {
-        const parsed = Date.parse(newest.get(number)!);
-        return Number.isFinite(parsed) && parsed < earliest ? parsed : earliest;
+        const { ms } = newest.get(number)!;
+        return Number.isFinite(ms) && ms < earliest ? ms : earliest;
       }, state.pollStartMs);
       const neededSinceMs = Math.min(earliestMs, state.pollStartMs) - CLOCK_MARGIN_MS;
       if (state.commentIssues === null || state.commentIssues.sinceMs > neededSinceMs) {
@@ -960,7 +969,7 @@ export class GitHubIntake implements IntakeAdapter {
       const issue = issuesByNumber.get(number);
       if (!issue || issue.state !== "open" || "pull_request" in issue !== (t.event === "pr_comment")) continue;
       if (!carries(issue, t) || !assignedTo(issue, t)) continue;
-      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)! }]);
+      matched.set(number, [t.name, { ...this.ticket(issue, []), assigned_at: newest.get(number)!.at }]);
     }
   }
 

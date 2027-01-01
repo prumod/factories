@@ -45,6 +45,9 @@ export class NoFilesError extends DefinitionsError {
 
 export const DEFAULT_POLL_SECONDS = 60;
 
+/** How many of a commit's files are downloaded at once. */
+const BLOB_CONCURRENCY = 8;
+
 /** The branch every registered repository's factory folder is read from when it has one: FACTORY_DEFINITIONS_BRANCH, unset for its default branch. */
 export function definitionsBranchFromEnv(env: Record<string, string | undefined>): string | undefined {
   return env.FACTORY_DEFINITIONS_BRANCH?.trim() || undefined;
@@ -189,16 +192,30 @@ export async function downloadCommit(
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   try {
-    for (const file of files) {
+    const targets = files.map((file) => {
       const target = resolve(partial, file.path);
       if (!target.startsWith(resolve(partial) + sep))
         throw new DefinitionsError(`definitions repo ${repo}: unsafe path ${JSON.stringify(file.path)}`);
+      return { ...file, target };
+    });
+    const download = async (file: (typeof targets)[number]) => {
       const blob = await gh.json("GET", `/repos/${repo}/git/blobs/${file.sha}`);
       if (blob?.encoding !== "base64" || typeof blob.content !== "string")
         throw new DefinitionsError(`definitions repo ${repo}: blob of ${file.path} is not base64 content`);
+      return { target: file.target, content: Buffer.from(blob.content, "base64") };
+    };
+    // A few at a time: GitHub limits concurrent requests. Nothing is written until every download succeeded.
+    const batches = Array.from({ length: Math.ceil(targets.length / BLOB_CONCURRENCY) }, (_, i) =>
+      targets.slice(i * BLOB_CONCURRENCY, (i + 1) * BLOB_CONCURRENCY),
+    );
+    const blobs = await batches.reduce(
+      async (done, batch) => [...(await done), ...(await Promise.all(batch.map(download)))],
+      Promise.resolve<Array<Awaited<ReturnType<typeof download>>>>([]),
+    );
+    blobs.forEach(({ target, content }) => {
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, Buffer.from(blob.content, "base64"));
-    }
+      writeFileSync(target, content);
+    });
     writeFileSync(join(partial, ".fetched"), sha);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
@@ -237,8 +254,9 @@ export function validationProblems(dir: string): string | null {
 
 /**
  * Check the branch every `pollSeconds` until a new commit is ready to run. `build` does what a start
- * does with a folder and throws when it cannot. Resolves true once the new commit is recorded for the
- * next start, false when `signal` stops the watch.
+ * does with a folder and throws when it cannot. When `onReload` is provided, valid new commits are
+ * applied in place and watching continues until `signal` aborts; otherwise this resolves true once
+ * the new commit is recorded for the next start. Resolves false when `signal` stops the watch.
  *
  * The registry changes `source` in place when it selects another branch, so each poll works on a copy
  * taken before its first request, and drops what it fetched when the selection moved meanwhile. A
@@ -250,9 +268,12 @@ export async function watchDefinitions(
   runningSha: string,
   build: (from: FetchedDefinitions) => void,
   signal: AbortSignal,
+  onReload?: (from: FetchedDefinitions) => void,
+  keepShas: () => Promise<ReadonlyArray<string>> = async () => [],
 ): Promise<boolean> {
   const log = getLogger("factory");
-  /** The source `runningSha` was started from, and the last commit turned down on a source. */
+  /** The commit currently running, the source it was loaded from, and the last commit turned down on a source. */
+  let activeSha = runningSha;
   let loaded: DefinitionSource = { ...source };
   let rejected: { source: DefinitionSource; sha: string } | null = null;
   for (;;) {
@@ -262,38 +283,55 @@ export async function watchDefinitions(
       return false;
     }
     const polled = { ...source };
+    const fetchStartedAt = Date.now();
+    log.info(`definitions poll ${polled.repo}@${polled.branch} started`);
     try {
       const fetched = await fetchDefinitions(
         gh,
         polled,
-        sameSource(polled, loaded) ? runningSha : null,
+        sameSource(polled, loaded) ? activeSha : null,
         rejected !== null && sameSource(polled, rejected.source) ? rejected.sha : null,
       );
       if (fetched === null) continue;
+      const fetchMilliseconds = Date.now() - fetchStartedAt;
       if (!sameSource(polled, source)) {
         if (currentFetched(polled)?.sha !== fetched.sha) rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      const validationStartedAt = Date.now();
       const problem = whyRejected(fetched, build);
+      const validationMilliseconds = Date.now() - validationStartedAt;
       if (problem !== null) {
         log.error(
-          `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${runningSha}:\n${problem}`,
+          `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} rejected, still running commit ${activeSha}:\n${problem}`,
         );
         rejected = { source: polled, sha: fetched.sha };
         rmSync(fetched.dir, { recursive: true, force: true });
         continue;
       }
+      log.info(
+        `definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} fetched in ${fetchMilliseconds} ms and validated in ${validationMilliseconds} ms`,
+      );
       recordCurrent(polled, fetched.sha);
       try {
-        pruneFetched(polled, [fetched.sha, runningSha]);
+        const pinned = await keepShas();
+        pruneFetched(polled, [fetched.sha, activeSha, ...pinned]);
       } catch (error) {
         log.warning(`could not prune old definitions folders: ${errorMessage(error)}`);
       }
-      if (fetched.sha !== runningSha) return true;
+      if (fetched.sha !== activeSha) {
+        if (!onReload) return true;
+        activeSha = fetched.sha;
+        rejected = null;
+        loaded = polled;
+        onReload(fetched);
+        log.info(`definitions ${polled.repo}@${polled.branch} commit ${fetched.sha} applied`);
+        continue;
+      }
       loaded = polled;
     } catch (error) {
       log.warning(
-        `definitions poll of ${polled.repo}@${polled.branch} failed, still running commit ${runningSha}; retrying on the next poll: ${errorMessage(error)}`,
+        `definitions poll of ${polled.repo}@${polled.branch} failed, still running commit ${activeSha}; retrying on the next poll: ${errorMessage(error)}`,
       );
     }
   }

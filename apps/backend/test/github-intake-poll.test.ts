@@ -842,3 +842,24 @@ describe("GitHubIntake.poll optimization", () => {
     expect(cachedAfterWarmFailure).toBe(12);
   });
 });
+
+describe("GitHubIntake.poll comment times", () => {
+  test.each([false, true])("orders comments by time, not by their text (optimize: %s)", async (optimize) => {
+    const repo = "example-org/example-repo";
+    const github = new SimulatedGitHub(repo);
+    github.upsertIssue(1, { createdAt: "2026-12-26T08:00:00Z", updatedAt: "2026-12-26T08:00:00Z" });
+    // As text "…10:00:00Z" sorts after "…10:00:00.500Z", although it is the earlier time.
+    github.addComment(1, "first", { login: "alice", type: "User" }, "2026-12-26T10:00:00Z");
+    github.addComment(1, "second", { login: "alice", type: "User" }, "2026-12-26T10:00:00.500Z");
+    const intake = new GitHubIntake(
+      github,
+      repo,
+      [{ name: "on-comment", event: "issue_comment", assignees: [], labels: [], authors: [] }],
+      { now: () => new Date("2026-12-26T11:00:00Z"), optimize },
+    );
+
+    const matched = await intake.poll();
+
+    expect(matched.map(([, ticket]) => ticket.assigned_at)).toEqual(["2026-12-26T10:00:00.500Z"]);
+  });
+});

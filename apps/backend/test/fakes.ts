@@ -364,7 +364,7 @@ export class FakeGitHub implements GitHubApi {
     }
     if (method === "GET" && rest === "/issues/comments") {
       return this.comments
-        .filter((c) => p.since === undefined || c.created_at >= String(p.since))
+        .filter((c) => p.since === undefined || Date.parse(c.created_at) >= Date.parse(String(p.since)))
         .map((c) => ({ ...c, issue_url: `https://github.example.test/repos/${this.repo}/issues/${c.issue}` }));
     }
     if ((m = /^\/issues\/(\d+)$/.exec(rest))) {
@@ -584,7 +584,7 @@ export class MemDb implements Partial<Db> {
   }
   async connectionDraft(id: string, at: Date): Promise<ConnectionDraft | null> {
     const draft = this.drafts.get(id);
-    return draft && draft.expires_at > at ? structuredClone(draft) : null;
+    return draft && draft.expires_at.getTime() > at.getTime() ? structuredClone(draft) : null;
   }
   async deleteConnectionDraft(id: string): Promise<void> {
     this.drafts.delete(id);

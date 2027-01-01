@@ -266,6 +266,103 @@ describe("validate: further invalid and edge cases", () => {
     expect(result.returncode).toBe(1);
     expect(result.stderr).toContain("blueprint stage 'verify' prompt.file 'stages/verify.md'");
   });
+
+  test("rejects stale /workspace/.factory/plan.json references when no plan Stage exists", () => {
+    const d = copyDefinition(tmpPath(), SHIPPED_DEF);
+    edit(
+      join(d, "factory.yaml"),
+      `        - stage: plan
+          when: Triage accepted the request and supplied a deliverable and verification.`,
+      `        - stage: implement
+          when: Triage accepted the request and supplied a deliverable and verification.`,
+    );
+    edit(
+      join(d, "factory.yaml"),
+      `    plan:
+      worker: planner
+      prompt:
+        file: stages/plan.md
+      skills: [plan]
+      to: implement
+`,
+      "",
+    );
+    edit(join(d, "factory.yaml"), "  plan: 20\n", "");
+    const result = validate(d);
+    expect(result.returncode).toBe(1);
+    expect(result.stderr).toContain("skills/implement/SKILL.md");
+    expect(result.stderr).toContain("skills/verify/SKILL.md");
+    expect(result.stderr).toContain("/workspace/.factory/plan.json");
+    expect(result.stderr).toContain("producing 'plan'");
+  });
+
+  test("rejects stale /workspace/.factory/deliverable.json references when no triage Stage exists", () => {
+    const d = copyDefinition(tmpPath(), SHIPPED_DEF);
+    edit(join(d, "factory.yaml"), "  start:\n    to: triage", "  start:\n    to: plan");
+    edit(
+      join(d, "factory.yaml"),
+      `    triage:
+      worker: foreman
+      prompt:
+        file: stages/triage.md
+      skills: [triage]
+      comment: deliverable
+      gates:
+        clarification:
+          when: The request is missing information needed to tell what change is wanted.
+          prompt: What change should the factory make, and what observable result would show it is done?
+          outputs: The missing requirements or a clarification that the request is out of scope.
+      to:
+        - stage: rejected
+          when: Triage rejected the request. Use its reason.
+        - stage: plan
+          when: Triage accepted the request and supplied a deliverable and verification.
+        - stage: escalated
+          when: Triage returned needs_info. State what is missing.
+`,
+      "",
+    );
+    edit(join(d, "factory.yaml"), "  triage: 15\n", "");
+    const result = validate(d);
+    expect(result.returncode).toBe(1);
+    expect(result.stderr).toContain("/workspace/.factory/deliverable.json");
+    expect(result.stderr).toContain("producing 'triage'");
+  });
+
+  test("allows non-stage /workspace/.factory/*.json references", () => {
+    const d = copyDefinition();
+    edit(
+      join(d, "stages/implement.md"),
+      "# Implement",
+      "# Implement\nRead /workspace/.factory/ticket.json and /workspace/.factory/feedback.json.",
+    );
+    const result = validate(d);
+    expect(result.returncode, result.stderr).toBe(0);
+  });
+
+  test("rejects stale artifact reference in an active worker prompt and inline stage prompt", () => {
+    const d = copyDefinition();
+    edit(
+      join(d, "workers/implementer/worker.md"),
+      "# Implementer",
+      "# Implementer\nFollow /workspace/.factory/plan.json.",
+    );
+    const workerResult = validate(d);
+    expect(workerResult.returncode).toBe(1);
+    expect(workerResult.stderr).toContain("workers/implementer/worker.md");
+    expect(workerResult.stderr).toContain("/workspace/.factory/plan.json");
+
+    const d2 = copyDefinition();
+    edit(
+      join(d2, "factory.yaml"),
+      "      prompt: { file: stages/implement.md }",
+      '      prompt: "Read /workspace/.factory/plan.json"',
+    );
+    const inlineResult = validate(d2);
+    expect(inlineResult.returncode).toBe(1);
+    expect(inlineResult.stderr).toContain("blueprint stage 'implement'");
+    expect(inlineResult.stderr).toContain("/workspace/.factory/plan.json");
+  });
 });
 
 describe("stakes: validation", () => {

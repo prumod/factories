@@ -202,6 +202,8 @@ export class Engine<C extends Ctx = Ctx> {
   readonly validateTicket: ValidateFunction;
   /** Step executions started by this engine and not yet finished. */
   readonly inflight = new Set<Promise<void>>();
+  /** Loaded definition Configs keyed by full commit SHA, for runs pinned to older commits. */
+  private readonly pinnedConfigs = new Map<string, Config>();
   private readonly actions: EngineRunActions;
   private readonly foreman: ForemanThread;
   /** The subscribers of this factory's events, wired once at startup. */
@@ -214,6 +216,7 @@ export class Engine<C extends Ctx = Ctx> {
     this.validateTicket = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
     this.actions = createRunActions({
       ctx,
+      configForRun: (run) => this.configForRun(run),
       move: (run, state, reason, attempt, fields) => this.move(run, state, reason, attempt, fields),
       announce: (run, state, reason) => this.announce(run, state, reason),
       startRun: (t, automation, afterRunId, workspace, approvalId) =>
@@ -270,7 +273,7 @@ export class Engine<C extends Ctx = Ctx> {
           agentCommandUnknown: step.agent_commands.some((command) => command.id === null),
         },
         run: run && { state: run.state, stateSeq: run.state_seq, revertPending: Boolean(run.revert_pending) },
-        stageHarness: this.stageHarness(step),
+        stageHarness: this.stageHarness(step, run),
         sandbox: listed && this.presenceOf(step, listed),
       });
       if (plan.kind === "reattach") {
@@ -278,7 +281,7 @@ export class Engine<C extends Ctx = Ctx> {
         held.add(step.sandbox_id!);
         if (await this.db.recordReattach(step, now())) {
           log.info(`step ${step.id} re-attached to its sandbox ${step.sandbox_id} after an Orchestrator restart`);
-          this.startStep(step.id);
+          this.startStep(step.id, run ?? undefined);
         } else log.info(`step ${step.id} changed before it could be re-attached; it is not started`);
         continue;
       }
@@ -304,11 +307,12 @@ export class Engine<C extends Ctx = Ctx> {
     return this.foreman.decide(runId, id, approve);
   }
 
-  /** The Harness the loaded definition gives the Step, if it can still run. */
-  private stageHarness(step: Step): Harness | null {
-    const blueprint = this.ctx.cfg.blueprint;
+  /** The Harness the run's pinned definition gives the Step, if it can still run. */
+  private stageHarness(step: Step, run: Pick<Run, "id" | "definition_sha"> | null): Harness | null {
+    const cfg = run ? this.configForRun(run) : this.ctx.cfg;
+    const blueprint = cfg.blueprint;
     if (step.follow_up_id) {
-      return blueprint ? assignmentFor(this.ctx.cfg, step.state, step.role).provider : null;
+      return blueprint ? assignmentFor(cfg, step.state, step.role).provider : null;
     }
     if (
       !blueprint ||
@@ -316,7 +320,7 @@ export class Engine<C extends Ctx = Ctx> {
         !(step.state === QUEUED_STATE && step.role === RECORD_ROLE.transition && blueprint.startTransitions))
     )
       return null;
-    return assignmentFor(this.ctx.cfg, step.state, step.role).provider;
+    return assignmentFor(cfg, step.state, step.role).provider;
   }
 
   /**
@@ -415,19 +419,28 @@ export class Engine<C extends Ctx = Ctx> {
     )
       return false;
     if (step.sandbox_id !== null && step.sandbox_id !== sb.id) return false;
+    const cfg = this.configForRun(run);
     return (
-      isStepState(this.ctx.cfg, run.state) ||
+      isStepState(cfg, run.state) ||
       Boolean(step.follow_up_id) ||
       (run.state === QUEUED_STATE &&
         step.role === RECORD_ROLE.transition &&
-        this.ctx.cfg.startTransitions(run.automation) !== undefined)
+        cfg.startTransitions(run.automation) !== undefined)
     );
   }
 
-  /** Run a claimed step in the background (engine.py start_step_thread). */
-  startStep(stepId: string): void {
-    const p = this.ctx
-      .execute(this.ctx, stepId)
+  /** Run a claimed step in the background (engine.py start_step_thread), scoped to its run's pinned Config. */
+  startStep(stepId: string, run?: Pick<Run, "id" | "definition_sha">): void {
+    const executeStep = async (): Promise<void> => {
+      const owner =
+        run ??
+        (this.ctx.loadDefinition
+          ? await this.db.getStep(stepId).then((step) => (step ? this.db.getRun(step.run_id) : null))
+          : null);
+      const stepCtx = owner ? this.ctxForRun(owner) : this.ctx;
+      await stepCtx.execute(stepCtx, stepId);
+    };
+    const p = executeStep()
       .catch((error: unknown) => log.exception(`step ${stepId} failed outside its handler`, error))
       .finally(() => this.inflight.delete(p));
     this.inflight.add(p);
@@ -676,6 +689,7 @@ export class Engine<C extends Ctx = Ctx> {
       after,
       branch,
       approvalId,
+      this.ctx.cfg.githubFolder?.sha ?? null,
     );
     if (run) log.info(`new run ${runId} for ${t.ref}`);
     return run;
@@ -716,7 +730,14 @@ export class Engine<C extends Ctx = Ctx> {
     this.assertTicket(ticket);
     return {
       run: await db.createQuestionRun(
-        { runId, factory: cfg.name, ticket, version: cfg.version, automation: null },
+        {
+          runId,
+          factory: cfg.name,
+          ticket,
+          version: cfg.version,
+          automation: null,
+          definitionSha: cfg.githubFolder?.sha ?? null,
+        },
         { id: randomUUID(), author: ticket.author, text: question },
       ),
     };
@@ -744,14 +765,41 @@ export class Engine<C extends Ctx = Ctx> {
     return `run-${d.slice(0, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${randomBytes(3).toString("hex")}`;
   }
 
-  private get blueprint() {
-    const bp = this.ctx.cfg.blueprint;
+  /** The Config this run is pinned to: its recorded definition_sha when available, else the factory's current Config. */
+  configForRun(run: Pick<Run, "id" | "definition_sha">): Config {
+    const sha = run.definition_sha ?? null;
+    if (sha === null || sha === this.ctx.cfg.githubFolder?.sha) return this.ctx.cfg;
+    const cached = this.pinnedConfigs.get(sha);
+    if (cached) {
+      cached.setCurrentTargetRepo(this.ctx.cfg.currentTargetRepo);
+      return cached;
+    }
+    const loaded = this.ctx.loadDefinition?.(sha) ?? null;
+    if (loaded === null) {
+      log.warning(
+        `run ${run.id} is pinned to definition ${sha}, which is unavailable; using current ${this.ctx.cfg.githubFolder?.sha ?? this.ctx.cfg.version}`,
+      );
+      return this.ctx.cfg;
+    }
+    loaded.setCurrentTargetRepo(this.ctx.cfg.currentTargetRepo);
+    this.pinnedConfigs.set(sha, loaded);
+    return loaded;
+  }
+
+  /** A context view scoped to the run's pinned Config. */
+  private ctxForRun(run: Pick<Run, "id" | "definition_sha">): EngineCtx<C> {
+    const cfg = this.configForRun(run);
+    return cfg === this.ctx.cfg ? this.ctx : { ...this.ctx, cfg };
+  }
+
+  private blueprintFor(run: Pick<Run, "id" | "definition_sha">) {
+    const bp = this.configForRun(run).blueprint;
     if (bp === null) throw new Error("the definition declares no blueprint stages");
     return bp;
   }
 
-  private stage(id: string): FlatStage {
-    return stageOf(this.blueprint, id);
+  private stageFor(run: Pick<Run, "id" | "definition_sha">, id: string): FlatStage {
+    return stageOf(this.blueprintFor(run), id);
   }
 
   // ---- operator actions (delegated to engine-actions.ts) ----
@@ -817,7 +865,7 @@ export class Engine<C extends Ctx = Ctx> {
       run.feedback?.scopeEntry === true &&
       !isResumableState(state) &&
       !(isResumableState(run.state) && state === run.resume_state) &&
-      this.ctx.cfg.blueprint?.stages.get(state)?.parent !== run.state;
+      this.configForRun(run).blueprint?.stages.get(state)?.parent !== run.state;
     const clearWaitFeedback =
       run.feedback?.source === "wait" && (isTerminalState(state) || fields.wait_snapshot_id === null);
     const applied: RunFields = {
@@ -841,11 +889,10 @@ export class Engine<C extends Ctx = Ctx> {
     const scope = run.fix_credit_scope;
     if (scope === undefined || scope === null) return false;
     if (isResumableState(state) || isWaitState(state)) return false;
-    const stage = this.ctx.cfg.blueprint?.stages.get(state);
+    const cfg = this.configForRun(run);
+    const stage = cfg.blueprint?.stages.get(state);
     return (
-      stage === undefined ||
-      assignStage(this.ctx.cfg, stage).kind === "implement" ||
-      !this.lineage(stage).includes(scope)
+      stage === undefined || assignStage(cfg, stage).kind === "implement" || !this.lineage(run, stage).includes(scope)
     );
   }
 
@@ -907,7 +954,7 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** Seconds the factory has been running since the run entered its state: wall time minus downtime. `limitS` is the limit the caller checks the age against: a step's timeout, or a gate's own limit. */
-  async runningAgeS(run: Run, limitS: number = this.ctx.cfg.timeoutS(run.state)): Promise<number> {
+  async runningAgeS(run: Run, limitS: number = this.configForRun(run).timeoutS(run.state)): Promise<number> {
     return this.runningAgeSince(run.state_entered_at, limitS);
   }
 
@@ -919,18 +966,19 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   private async timeoutReason(run: Run, step: Step | null | undefined): Promise<string | null> {
+    const cfg = this.configForRun(run);
     if (step && isTransitionRole(step.role)) {
-      const limit = this.ctx.cfg.timeoutS(run.state);
+      const limit = cfg.timeoutS(run.state);
       if (
         step.started_at === null ||
         (await this.runningAgeSince(step.started_at, limit, step.finished_at ?? undefined)) <= limit
       )
         return null;
       const minutes = Math.floor(limit / 60);
-      const driver = scopeForStep(this.blueprint, step.state, step.role) === null ? "Foreman" : "Scope driver";
+      const driver = scopeForStep(this.blueprintFor(run), step.state, step.role) === null ? "Foreman" : "Scope driver";
       return `The ${driver}'s choice timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
     }
-    const limit = stateTimeoutS(this.ctx.cfg, run.state);
+    const limit = stateTimeoutS(cfg, run.state);
     if (limit === null) return null;
     const age =
       step?.status === "succeeded" && step.finished_at
@@ -949,10 +997,10 @@ export class Engine<C extends Ctx = Ctx> {
 
   async activeRuns(): Promise<number> {
     const runs = (await this.db.openRuns(this.ctx.cfg.name)).filter((run) => !isUnreadableOpenRun(run));
-    const active = new Set(runs.filter((run) => isAgentState(this.ctx.cfg, run.state)).map((run) => run.id));
+    const active = new Set(runs.filter((run) => isAgentState(this.configForRun(run), run.state)).map((run) => run.id));
     const starting = await Promise.all(
       runs
-        .filter((run) => run.state === QUEUED_STATE && this.ctx.cfg.startTransitions(run.automation))
+        .filter((run) => run.state === QUEUED_STATE && this.configForRun(run).startTransitions(run.automation))
         .map((run) => this.db.workflowStep(run.id, run.state_seq)),
     );
     for (const step of starting) if (step) active.add(step.run_id);
@@ -964,9 +1012,10 @@ export class Engine<C extends Ctx = Ctx> {
   async advance(run: Run): Promise<void> {
     // A pending Revert holds the run until tick's recovery pushes its branch and makes its move.
     if (run.definition_format === null || run.revert_pending) return;
+    const cfg = this.configForRun(run);
     const state = run.state;
     const desc = describeRunState(state);
-    const blueprint = this.ctx.cfg.blueprint;
+    const blueprint = cfg.blueprint;
     const latest = await this.db.currentStep(run);
     const workflow = latest?.follow_up_id ? await this.db.workflowStep(run.id, run.state_seq) : latest;
     if (run.ticket.source === "question" && state === QUEUED_STATE) {
@@ -980,7 +1029,7 @@ export class Engine<C extends Ctx = Ctx> {
           run,
           latest ?? null,
           null,
-          (step) => this.start(step),
+          (step) => this.start(step, run),
           async () => (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs"),
         );
       }
@@ -990,13 +1039,13 @@ export class Engine<C extends Ctx = Ctx> {
       return;
     if (desc.lifecycle !== "Queued") {
       const canStart = async () =>
-        isAgentState(this.ctx.cfg, state) || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs");
-      if (await this.foreman.advance(run, latest ?? null, workflow ?? null, (step) => this.start(step), canStart))
+        isAgentState(cfg, state) || (await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs");
+      if (await this.foreman.advance(run, latest ?? null, workflow ?? null, (step) => this.start(step, run), canStart))
         return;
     }
     if (desc.lifecycle === "Resumable" || desc.lifecycle === "PermanentTerminal") return;
-    const choosingStart = desc.lifecycle === "Queued" && this.ctx.cfg.startTransitions(run.automation) !== undefined;
-    const step = choosingStart || isStepState(this.ctx.cfg, state) ? workflow : undefined;
+    const choosingStart = desc.lifecycle === "Queued" && cfg.startTransitions(run.automation) !== undefined;
+    const step = choosingStart || isStepState(cfg, state) ? workflow : undefined;
     const timeout = await this.timeoutReason(run, step);
     if (timeout !== null) {
       await this.escalate(run, timeout);
@@ -1012,14 +1061,14 @@ export class Engine<C extends Ctx = Ctx> {
       if ((await this.activeRuns()) < this.ctx.cfg.limit("max_concurrent_runs")) {
         let entry: string;
         try {
-          entry = this.ctx.cfg.entryStage(run.automation);
+          entry = cfg.entryStage(run.automation);
         } catch (error) {
           await this.escalate(run, `the run cannot start: ${errText(error)}`);
           return;
         }
         await this.enterStage(run, entry, "picked from the queue");
       }
-    } else if (isStepState(this.ctx.cfg, state)) {
+    } else if (isStepState(cfg, state)) {
       const stage = blueprint?.stages.get(state);
       if (stage?.scopeStart && step === null) await this.driveScope(run, stage, stage.scopeStart);
       else await this.driveStep(run, step);
@@ -1040,7 +1089,7 @@ export class Engine<C extends Ctx = Ctx> {
     if (step === null) {
       let created: { role: string | null; model: string | null; provider: Step["provider"] };
       try {
-        created = this.stepRecord(run.state, run.state === QUEUED_STATE ? RECORD_ROLE.transition : role);
+        created = this.stepRecord(run, run.state, run.state === QUEUED_STATE ? RECORD_ROLE.transition : role);
       } catch (error) {
         await this.escalate(run, `${run.state} cannot run: ${errText(error)}`);
         return;
@@ -1054,7 +1103,7 @@ export class Engine<C extends Ctx = Ctx> {
     }
     const st = step.status;
     if (st === "pending") {
-      await this.start(step);
+      await this.start(step, run);
     } else if (st === "interrupted") {
       await this.retry(run, step, false);
     } else if (st === "failed") {
@@ -1070,7 +1119,7 @@ export class Engine<C extends Ctx = Ctx> {
           earlier.status === "failed" &&
           isTransitionRole(earlier.role) === routing,
       );
-      if (tries.length <= this.ctx.cfg.limit("max_step_retries")) {
+      if (tries.length <= this.configForRun(run).limit("max_step_retries")) {
         await this.retry(run, step, true);
       } else {
         await this.escalate(
@@ -1090,15 +1139,17 @@ export class Engine<C extends Ctx = Ctx> {
    * to. OPEN_PR runs no agent. A state that is no stage throws.
    */
   private stepRecord(
+    run: Pick<Run, "id" | "definition_sha">,
     state: string,
     role?: string,
   ): { role: string | null; model: string | null; provider: Step["provider"] } {
+    const cfg = this.configForRun(run);
     if (state === "OPEN_PR") return { role: null, model: null, provider: "claude" };
     if (state === GRADE_STATE) {
-      const a = assignGrader(this.ctx.cfg);
+      const a = assignGrader(cfg);
       return { role: RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
     }
-    const a = assignmentFor(this.ctx.cfg, state, role);
+    const a = assignmentFor(cfg, state, role);
     return { role: role ?? RECORD_ROLE[a.kind], model: a.model, provider: a.provider };
   }
 
@@ -1116,12 +1167,12 @@ export class Engine<C extends Ctx = Ctx> {
     );
     if (fresh === null) return; // the run moved on since it was read: as driveStep, the next tick decides
     log.info(`run ${run.id}: ${run.state} step retry ${fresh.id} (${count ? "counted" : "after interruption"})`);
-    await this.start(fresh);
+    await this.start(fresh, run);
   }
 
   /** Claim a pending step and run it in the background; the next tick reads its result. */
-  async start(step: Pick<Step, "id">): Promise<void> {
-    if (await this.db.claimStep(step.id)) this.startStep(step.id);
+  async start(step: Pick<Step, "id">, run?: Pick<Run, "id" | "definition_sha">): Promise<void> {
+    if (await this.db.claimStep(step.id)) this.startStep(step.id, run);
   }
 
   // ---- outcomes ----
@@ -1165,13 +1216,13 @@ export class Engine<C extends Ctx = Ctx> {
         log.info(`run ${run.id} finished: PR ${pythonStr(pr.url)}, CI ${pythonStr(outcome.ci)}`);
       }
     } else {
-      await this.completeOfsStage(run, this.stage(state), outcome, step);
+      await this.completeOfsStage(run, this.stageFor(run, state), outcome, step);
     }
   }
 
   /** `step` is the Stage's own Step; null for a Scope, which has none and posts no comment. */
   private async completeOfsStage(run: Run, stage: FlatStage, outcome: Dict, step: Step | null): Promise<void> {
-    const kind = assignStage(this.ctx.cfg, stage).kind;
+    const kind = assignStage(this.configForRun(run), stage).kind;
     if (kind === "implement" && !outcome.ok)
       return this.fixOrEscalate(
         run,
@@ -1190,7 +1241,7 @@ export class Engine<C extends Ctx = Ctx> {
       );
     }
     // Both Steps share the Stage's state sequence, so recovering a routing turn keeps the completed Stage.
-    const driver = this.stepRecord(run.state, RECORD_ROLE.transition);
+    const driver = this.stepRecord(run, run.state, RECORD_ROLE.transition);
     const routing = await this.db.createStep(
       run,
       driver.role,
@@ -1198,7 +1249,7 @@ export class Engine<C extends Ctx = Ctx> {
       await this.nextTry(run, step?.try ?? 0),
       driver.provider,
     );
-    if (routing) await this.start(routing);
+    if (routing) await this.start(routing, run);
   }
 
   private async onTransition(run: Run, step: Step): Promise<void> {
@@ -1206,12 +1257,14 @@ export class Engine<C extends Ctx = Ctx> {
     if (run.state === QUEUED_STATE || step.role === SCOPE_START_ROLE) {
       const parent = step.role === SCOPE_START_ROLE ? run.state : null;
       const routes =
-        parent === null ? this.ctx.cfg.startTransitions(run.automation) : this.stage(parent).scopeStart?.routes;
+        parent === null
+          ? this.configForRun(run).startTransitions(run.automation)
+          : this.stageFor(run, parent).scopeStart?.routes;
       const start = await this.pick(run, { id: "start", parent, routes: [...(routes ?? [])] }, route);
       if (start?.next.kind === "stage") await this.enterStage(run, start.next.id, reason);
       return;
     }
-    const stage = this.stage(run.state);
+    const stage = this.stageFor(run, run.state);
     const outcome =
       run.scope_handoff?.stage === stage.id
         ? { outputs: run.scope_handoff.outputs }
@@ -1228,7 +1281,7 @@ export class Engine<C extends Ctx = Ctx> {
     reason: string,
     outputs = readStageOutputs(outcome),
   ): Promise<void> {
-    const kind = assignStage(this.ctx.cfg, stage).kind;
+    const kind = assignStage(this.configForRun(run), stage).kind;
     const judged = kind === "verify" ? await this.recordVerdict(run, outcome) : run;
     const picked = await this.pick(judged, stage, route);
     if (!picked) return;
@@ -1255,10 +1308,11 @@ export class Engine<C extends Ctx = Ctx> {
     const value = output === undefined ? undefined : namedOutput(outcome, output);
     if (output === undefined || value === undefined || value === null) return;
     const text = typeof value === "string" ? value : JSON.stringify(value);
+    const cfg = this.configForRun(run);
     const body =
       output === "deliverable" && outcome.verification !== undefined
-        ? this.ctx.cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
-        : this.ctx.cfg.emit("output-comment", run, { stage: stage.id, output, text });
+        ? cfg.emit("deliverable", run, { deliverable: text, verification: outcome.verification })
+        : cfg.emit("output-comment", run, { stage: stage.id, output, text });
     await this.postStepComment(run, step, output, `${run.id}:comment:${stage.id}:${run.state_seq}`, body);
   }
 
@@ -1295,7 +1349,7 @@ export class Engine<C extends Ctx = Ctx> {
   ): Promise<Picked | null> {
     try {
       const route = selectRoute(stage, chosen);
-      return { route, next: nextOf(this.blueprint, route, stage.parent) };
+      return { route, next: nextOf(this.blueprintFor(run), route, stage.parent) };
     } catch (error) {
       await this.escalate(run, errText(error));
       return null;
@@ -1334,21 +1388,23 @@ export class Engine<C extends Ctx = Ctx> {
           scope_handoff: { stage: stage.parent, outputs: over.outputs ?? null },
         });
       } else {
+        const cfg = this.configForRun(run);
         const action = next.outcome === "merge" ? route.to : null;
         await this.deliver(
           run,
           reason,
           action || run.pr?.merge_action
             ? {
-                pr: { merge_action: action, merge_version: this.ctx.cfg.mergeVersion },
+                pr: { merge_action: action, merge_version: cfg.mergeVersion },
               }
             : {},
         );
       }
       return;
     }
-    const target = this.stage(next.id);
-    const kind = assignStage(this.ctx.cfg, target).kind;
+    const cfg = this.configForRun(run);
+    const target = this.stageFor(run, next.id);
+    const kind = assignStage(cfg, target).kind;
     const { sendBack, previouslyEntered } = await this.routeHistory(run, stage.id, target);
     const feedback = over.feedback ?? { source: "route", from: stage.id, route: route.to, reason: about };
     if (kind === "implement") {
@@ -1401,8 +1457,8 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** The Stage and its parents, innermost first. */
-  private lineage(stage: FlatStage): Array<string> {
-    return stage.parent === null ? [stage.id] : [stage.id, ...this.lineage(this.stage(stage.parent))];
+  private lineage(run: Pick<Run, "id" | "definition_sha">, stage: FlatStage): Array<string> {
+    return stage.parent === null ? [stage.id] : [stage.id, ...this.lineage(run, this.stageFor(run, stage.parent))];
   }
 
   /**
@@ -1410,15 +1466,15 @@ export class Engine<C extends Ctx = Ctx> {
    * In 0.1, a Stage with no rework_limit uses the factory's max_fix_attempts.
    */
   private async takeSendBackOrEscalate(run: Run, stage: string, reason: string): Promise<boolean> {
-    const limit = this.stage(stage).reworkLimit ?? this.ctx.cfg.limit("max_fix_attempts");
+    const limit = this.stageFor(run, stage).reworkLimit ?? this.configForRun(run).limit("max_fix_attempts");
     if (reworkRemains(await this.db.reworkCount(run.id, stage), limit)) return true;
     await this.escalate(run, `${reason} (${stage} reached its rework limit of ${limit})`);
     return false;
   }
 
   private async enterStage(run: Run, id: string, reason: string): Promise<void> {
-    const target = this.stage(id);
-    if (assignStage(this.ctx.cfg, target).kind === "implement") {
+    const target = this.stageFor(run, id);
+    if (assignStage(this.configForRun(run), target).kind === "implement") {
       await this.enterImplement(run, target, {
         reason,
         fixReason: `${run.state} sent the change back to ${id}: ${reason}`,
@@ -1451,7 +1507,7 @@ export class Engine<C extends Ctx = Ctx> {
   ): Promise<void> {
     const hasChange = Boolean(run.head_sha && run.head_sha !== run.base_sha);
     const credit = run.fix_credit_scope ?? null;
-    const credited = credit !== null && this.lineage(target).slice(1).includes(credit);
+    const credited = credit !== null && this.lineage(run, target).slice(1).includes(credit);
     if (hasChange && !credited && !entry.firstScopeEntry) {
       await this.fixOrEscalate(run, entry.feedback, entry.fixReason, target.id, { rework: entry.sendBack === true });
       return;
@@ -1496,8 +1552,9 @@ export class Engine<C extends Ctx = Ctx> {
   }
 
   /** The stages of a kind, in blueprint order. */
-  private stagesOf(kind: "implement" | "verify"): Array<string> {
-    return this.blueprint.order.filter((id) => assignStage(this.ctx.cfg, this.stage(id)).kind === kind);
+  private stagesOf(run: Pick<Run, "id" | "definition_sha">, kind: "implement" | "verify"): Array<string> {
+    const cfg = this.configForRun(run);
+    return this.blueprintFor(run).order.filter((id) => assignStage(cfg, this.stageFor(run, id)).kind === kind);
   }
 
   /**
@@ -1505,7 +1562,7 @@ export class Engine<C extends Ctx = Ctx> {
    * handled it for this run (the first when none has).
    */
   private async stageForRun(run: Run, kind: "implement" | "verify"): Promise<string | null> {
-    const candidates = this.stagesOf(kind);
+    const candidates = this.stagesOf(run, kind);
     if (candidates.length <= 1) return candidates[0] ?? null;
     const role = RECORD_ROLE[kind];
     const last = (await this.db.stepsForRun(run.id))
@@ -1529,7 +1586,7 @@ export class Engine<C extends Ctx = Ctx> {
     const verify = await this.stageForRun(run, "verify");
     if (verify === null) {
       await this.escalate(run, `${reason} (the blueprint has no verify stage to check the new commit)`);
-    } else if (fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
+    } else if (fixAttemptsRemain(run.fix_attempts, this.configForRun(run).limit("max_fix_attempts"))) {
       await this.move(run, verify, cut(this.ctx.redactor.text(reason), 500), null, {
         head_sha: remote,
         fix_attempts: run.fix_attempts + 1,
@@ -1550,7 +1607,8 @@ export class Engine<C extends Ctx = Ctx> {
     to?: string,
     options: { rework?: boolean } = {},
   ): Promise<void> {
-    if (!fixAttemptsRemain(run.fix_attempts, this.ctx.cfg.limit("max_fix_attempts"))) {
+    const cfg = this.configForRun(run);
+    if (!fixAttemptsRemain(run.fix_attempts, cfg.limit("max_fix_attempts"))) {
       await this.escalate(run, `${reason} (after ${run.fix_attempts} fix attempts)`);
       return;
     }
@@ -1562,9 +1620,9 @@ export class Engine<C extends Ctx = Ctx> {
     const rework = options.rework === true ? target : null;
     if (rework !== null && !(await this.takeSendBackOrEscalate(run, rework, reason))) return;
     const n = run.fix_attempts + 1;
-    const scope = this.ctx.cfg.blueprint?.stages.get(target)?.scopeStart === undefined ? null : this.stage(target);
+    const scope = cfg.blueprint?.stages.get(target)?.scopeStart === undefined ? null : this.stageFor(run, target);
     const held = run.fix_credit_scope ?? null;
-    const credit = scope === null ? null : held !== null && this.lineage(scope).includes(held) ? held : target;
+    const credit = scope === null ? null : held !== null && this.lineage(run, scope).includes(held) ? held : target;
     await this.move(
       run,
       target,
@@ -1594,7 +1652,7 @@ export class Engine<C extends Ctx = Ctx> {
       typeof outcome.reask_reason === "string"
         ? outcome.reask_reason
         : verdicts.data?.find((verdict) => verdict.name === name && verdict.opened)?.reason;
-    const body = this.ctx.cfg.emit("gate-wait", run, {
+    const body = this.configForRun(run).emit("gate-wait", run, {
       name,
       prompt: String(outcome.prompt),
       reason: reason === undefined ? undefined : this.ctx.redactor.text(reason),
@@ -1613,7 +1671,7 @@ export class Engine<C extends Ctx = Ctx> {
     const asked = step.outcome as Dict;
     const gate = state === "AWAIT_GATE";
     const comment = gate && run.ticket.source !== "question";
-    const notify = gate && this.ctx.cfg.notifyEvents.includes(state);
+    const notify = gate && this.configForRun(run).notifyEvents.includes(state);
     const threadUrl = comment || notify ? await this.gateWaitThreadUrl(run) : null;
     if (comment) await this.postGateWaitComment(run, step, asked, threadUrl);
 
@@ -1685,11 +1743,12 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** Start the run's step in a sandbox restored from `snapshot`. A run that moved meanwhile gets no step: the next tick decides. */
   private async startRestored(run: Run, snapshot: string): Promise<void> {
-    const record = this.stepRecord(run.state);
+    const cfg = this.configForRun(run);
+    const record = this.stepRecord(run, run.state);
     const step = await this.db.createStep(run, record.role, record.model, 1, record.provider);
     if (!step || !(await this.db.claimStep(step.id))) return;
     try {
-      const sid = await this.ctx.sandboxes.restore(snapshot, sandboxStart(this.ctx.cfg, run, step));
+      const sid = await this.ctx.sandboxes.restore(snapshot, sandboxStart(cfg, run, step));
       // A step that Stop or Cancel interrupted meanwhile keeps no sandbox.
       if (!(await this.db.updateStep(step.id, { sandbox_id: sid }))) await this.ctx.sandboxes.delete(sid);
     } catch (error) {
@@ -1697,7 +1756,7 @@ export class Engine<C extends Ctx = Ctx> {
         `run ${run.id}: could not restore snapshot ${snapshot}; the step restores it itself: ${errText(error)}`,
       );
     }
-    this.startStep(step.id);
+    this.startStep(step.id, run);
   }
 
   /** The step resumed from the run's wait has ended: its snapshot goes, and so does the reply it carried as feedback. */
@@ -1724,7 +1783,12 @@ export class Engine<C extends Ctx = Ctx> {
   /** `fields` override what the move sets: Continue's escalation of a stopped run clears `resume_state`, which would name STOPPED. */
   /** `incident` is recorded with the move: the events of `incident()` when a step kept failing, none otherwise. */
   async escalate(run: Run, reason: string, fields: RunFields = {}, incident: Array<NewEvent> = []): Promise<void> {
-    await this.commentOrNote(run, "escalated", `${run.id}:escalated`, this.ctx.cfg.emit("escalated", run, { reason }));
+    await this.commentOrNote(
+      run,
+      "escalated",
+      `${run.id}:escalated`,
+      this.configForRun(run).emit("escalated", run, { reason }),
+    );
     await this.killCurrentSandbox(run);
     // Escalating from a fixed wait clears resume_state so Continue cannot re-enter a wait with no request record; gates keep their target.
     const resume_state = isWaitState(run.state) ? null : run.state;
@@ -1743,7 +1807,8 @@ export class Engine<C extends Ctx = Ctx> {
    * otherwise open incident after incident, each starting the next run.
    */
   private incident(run: Run, error: string, tries: number): Array<NewEvent> {
-    const incidents = this.ctx.cfg.incidents;
+    const cfg = this.configForRun(run);
+    const incidents = cfg.incidents;
     if (incidents === null) return [];
     const redacted = this.ctx.redactor.text(error);
     const firstLine = redacted.split("\n", 1)[0]!.trim();
@@ -1753,8 +1818,8 @@ export class Engine<C extends Ctx = Ctx> {
         labels: isIncidentIssue(run.ticket.body) ? [] : incidents.labels,
         // The escalation's move adds one to state_seq (Db.move): the run waits for the fix at that sequence.
         state_seq: run.state_seq + 1,
-        title: cut(`${this.ctx.cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
-        body: this.ctx.redactor.text(this.ctx.cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
+        title: cut(`${cfg.name}: ${run.state} step failed: ${firstLine}`, 200),
+        body: this.ctx.redactor.text(cfg.emit("incident", run, { state: run.state, error: redacted, tries })),
         issue_ref: run.issue_ref,
       }),
     ];
@@ -1763,7 +1828,12 @@ export class Engine<C extends Ctx = Ctx> {
   /** End the run. With `explain`, post the reason on the issue; the issue stays open for the maintainer. */
   async finish(run: Run, state: string, reason: string, explain: boolean): Promise<void> {
     if (explain)
-      await this.commentOrNote(run, "rejected", `${run.id}:rejected`, this.ctx.cfg.emit("rejected", run, { reason }));
+      await this.commentOrNote(
+        run,
+        "rejected",
+        `${run.id}:rejected`,
+        this.configForRun(run).emit("rejected", run, { reason }),
+      );
     await this.killCurrentSandbox(run);
     await this.move(run, state, cut(this.ctx.redactor.text(reason), 1000));
   }
@@ -1785,7 +1855,7 @@ export class Engine<C extends Ctx = Ctx> {
    * The message is redacted and escaped for Slack before it is stored: a string is text, and a link is built from its parts.
    */
   notice(run: Run, event: string, message: string | Array<NoticePart>, key = ""): Array<NewEvent> {
-    if (!this.ctx.cfg.notifyEvents.includes(event)) return [];
+    if (!this.configForRun(run).notifyEvents.includes(event)) return [];
     return [
       notificationEvent(event, key, {
         message: [message]
@@ -1826,7 +1896,7 @@ export class Engine<C extends Ctx = Ctx> {
 
   /** Emit `event` for this run, with the fields the step just produced (they are not on `run` yet). */
   markdown<N extends EventName>(event: N, run: Run, fields: Partial<Run>, data: EventData[N]): string {
-    return this.ctx.cfg.emit(event, { ...run, ...fields }, data);
+    return this.configForRun(run).emit(event, { ...run, ...fields }, data);
   }
 }
 

@@ -3,17 +3,21 @@
  * These cases cover the engine's moves with a fake store. test/engine-db.test.ts runs the
  * engine against Postgres.
  */
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { parse, stringify } from "yaml";
 
 import { load } from "../src/config.js";
+import type { Config, GitHubFolder } from "../src/config.js";
 import type { EngineCtx } from "../src/ctx.js";
-import type { Db, Run, StakeAttachment, Step } from "../src/db.js";
+import type { Db, Run, RunFields, RunState, StakeAttachment, Step } from "../src/db.js";
 import { Engine } from "../src/engine.js";
 import type { NoticePart } from "../src/engine.js";
 import { eventId } from "../src/event-id.js";
 import { createEngineBus } from "../src/event-subscribers.js";
 import type { EventRow } from "../src/events.js";
-import { ENGINE_DEF } from "./engine-definition.js";
+import { copyEngineDefinition, ENGINE_DEF } from "./engine-definition.js";
 
 type Dict = Record<string, any>;
 type Write = [kind: string, ...rest: Array<unknown>];
@@ -444,5 +448,227 @@ describe("side channels", () => {
     };
     await eng.dispatchEvents();
     expect(failures).toEqual([["e1", "slack down"]]);
+  });
+});
+
+describe("per-run definition pinning", () => {
+  const OLD_SHA = "a".repeat(40);
+  const NEW_SHA = "b".repeat(40);
+
+  function makeTicket(over: Record<string, unknown> = {}) {
+    return {
+      source: "github",
+      ref: "acme/repo#1",
+      repo: "acme/repo",
+      number: 1,
+      title: "Test issue",
+      body: "Body",
+      url: "https://github.com/acme/repo/issues/1",
+      author: "alice",
+      labels: [],
+      state: "open",
+      created_at: new Date().toISOString(),
+      comments: [],
+      ...over,
+    };
+  }
+
+  function makeConfigPair(): { oldConfig: Config; newConfig: Config } {
+    const oldDir = copyEngineDefinition();
+    const newDir = copyEngineDefinition();
+    const factory = parse(readFileSync(join(newDir, "factory.yaml"), "utf8"));
+    const stages = factory.blueprint.stages;
+    stages.implement.to = [{ stage: "check", when: "done" }];
+    stages.check = { ...stages.verify };
+    delete stages.verify;
+    factory.timeouts_minutes.check = 30;
+    delete factory.timeouts_minutes.verify;
+    writeFileSync(join(newDir, "factory.yaml"), stringify(factory));
+
+    const oldFolder: GitHubFolder = { repo: "acme/factory", path: "", sha: OLD_SHA };
+    const newFolder: GitHubFolder = { repo: "acme/factory", path: "", sha: NEW_SHA };
+    return {
+      oldConfig: load(oldDir, undefined, oldFolder),
+      newConfig: load(newDir, undefined, newFolder),
+    };
+  }
+
+  function makePinnedRun(over: Partial<Run> = {}): Run {
+    const now = new Date();
+    return {
+      id: "run-1",
+      factory: "factory-test",
+      issue_ref: "acme/repo#1",
+      ticket: makeTicket(),
+      state: "verify",
+      state_seq: 3,
+      state_entered_at: now,
+      arrival_at: now,
+      factory_version: "sha256:old@aaaaaaaaaaaa",
+      definition_format: "0.1",
+      definition_sha: OLD_SHA,
+      fix_attempts: 0,
+      plan: null,
+      verdict: null,
+      verdict_history: [],
+      feedback: null,
+      branch: null,
+      base_sha: null,
+      head_sha: null,
+      pr: {},
+      automation: null,
+      waiting_since: null,
+      resume_state: null,
+      revert_pending: null,
+      created_at: now,
+      updated_at: now,
+      ...over,
+    };
+  }
+
+  function makePinningHarness(initialRun: Run, states: Array<RunState> = []) {
+    const { oldConfig, newConfig } = makeConfigPair();
+    const runs = new Map<string, Run>([[initialRun.id, initialRun]]);
+    const steps = new Map<string, Step>();
+    const createdRuns: Array<{ id: string; version: string; definitionSha?: string | null }> = [];
+    const moves: Array<{ runId: string; state: string; reason: string | null | undefined; fields: RunFields }> = [];
+    const executedWith: Array<string | undefined> = [];
+    const db = fakeDb([], {
+      getRun: async (id) => runs.get(id) ?? null,
+      getStep: async (id) => steps.get(id) ?? null,
+      stepsForRun: async (runId) => [...steps.values()].filter((step) => step.run_id === runId),
+      states: async () => states,
+      openRuns: async () => [...runs.values()],
+      attachmentsForRun: async () => [],
+      downtimeS: async () => 0,
+      updateRun: async (rid, fields) => {
+        const existing = runs.get(rid);
+        if (existing) runs.set(rid, { ...existing, ...fields });
+      },
+      move: async (runId, state, reason, _attempt, fields = {}) => {
+        const existing = runs.get(runId);
+        if (!existing) return false;
+        moves.push({ runId, state, reason, fields });
+        runs.set(runId, { ...existing, ...fields, state, state_seq: existing.state_seq + 1 });
+        return true;
+      },
+      createStep: async (run, role, model, tryNo, provider = "claude") => {
+        const step: Step = {
+          id: `${run.id}-s${run.state_seq}-t${tryNo}`,
+          run_id: run.id,
+          state: run.state,
+          state_seq: run.state_seq,
+          try: tryNo,
+          role,
+          model,
+          provider,
+          status: "pending",
+          created_at: new Date(),
+          started_at: null,
+          finished_at: null,
+          outcome: null,
+          error: null,
+          sandbox_id: null,
+          models_used: [],
+          transcripts: [],
+          evidence: [],
+          reattaches: [],
+          agent_commands: [],
+        };
+        steps.set(step.id, step);
+        return step;
+      },
+      claimStep: async (id) => {
+        const step = steps.get(id);
+        if (!step || step.status !== "pending") return false;
+        step.status = "running";
+        return true;
+      },
+      createRun: async (runId, factory, ticket, version, automation, _after, branch, _approvalId, definitionSha) => {
+        createdRuns.push({ id: runId, version, definitionSha });
+        const created = makePinnedRun({
+          id: runId,
+          factory,
+          ticket,
+          issue_ref: ticket.ref,
+          state: "RECEIVED",
+          state_seq: 1,
+          factory_version: version,
+          definition_sha: definitionSha ?? null,
+          automation,
+          branch: branch ?? null,
+        });
+        runs.set(runId, created);
+        return created;
+      },
+    });
+    const ctx: EngineCtx = {
+      cfg: newConfig,
+      db,
+      loadDefinition: (sha: string) => (sha === OLD_SHA ? oldConfig : null),
+      execute: async (stepCtx: EngineCtx) => {
+        executedWith.push(stepCtx.cfg.githubFolder?.sha);
+      },
+      redactor: { text: (text: string) => text },
+      sandboxes: {
+        list: async () => [],
+        delete: async () => {},
+        snapshot: async () => "snap",
+        restore: async () => "sb",
+        deleteSnapshot: async () => {},
+      },
+    } as unknown as EngineCtx;
+    const eng = new Engine(ctx);
+    return { eng, oldConfig, newConfig, createdRuns, moves, executedWith };
+  }
+
+  test("advance and startStep resolve the run's pinned Config after the factory moves to a newer definition", async () => {
+    const run = makePinnedRun();
+    const { eng, oldConfig, newConfig, executedWith, moves } = makePinningHarness(run);
+    run.factory = newConfig.name;
+    run.factory_version = oldConfig.version;
+
+    await eng.advance(run);
+    await Promise.all(eng.inflight);
+
+    expect(executedWith).toEqual([OLD_SHA]);
+    expect(moves).toEqual([]);
+  });
+
+  test("Continue, Rewind, and Rerun accept a stage removed from the latest blueprint by using the pinned Config", async () => {
+    const history: Array<RunState> = [
+      { state: "RECEIVED", at: new Date(), reason: "start", attempt: null },
+      { state: "verify", at: new Date(), reason: "enter", attempt: null },
+    ];
+    const run = makePinnedRun({ state: "STOPPED", resume_state: "verify" });
+    const { eng, oldConfig, newConfig } = makePinningHarness(run, history);
+    run.factory = newConfig.name;
+    run.factory_version = oldConfig.version;
+
+    const continued = await eng.continueRun("run-1");
+    const rewound = await eng.rewindRun("run-1", "verify");
+    const rerun = await eng.rerunRun("run-1", "verify");
+
+    expect(continued.run.state).toBe("verify");
+    expect(continued.run.definition_sha).toBe(OLD_SHA);
+    expect(rewound.run.state).toBe("STOPPED");
+    expect(rewound.run.resume_state).toBe("verify");
+    expect(rewound.run.definition_sha).toBe(OLD_SHA);
+    expect(rerun.run.state).toBe("verify");
+    expect(rerun.run.definition_sha).toBe(OLD_SHA);
+  });
+
+  test("Restart creates a new run pinned to the latest Config and version", async () => {
+    const run = makePinnedRun({ state: "DONE" });
+    const { eng, oldConfig, newConfig, createdRuns } = makePinningHarness(run);
+    run.factory = newConfig.name;
+    run.factory_version = oldConfig.version;
+
+    const restarted = await eng.restartRun("run-1");
+
+    expect(restarted.run.id).not.toBe("run-1");
+    expect(createdRuns).toEqual([{ id: restarted.run.id, version: newConfig.version, definitionSha: NEW_SHA }]);
+    expect(restarted.run.factory_version).toBe(newConfig.version);
+    expect(restarted.run.definition_sha).toBe(NEW_SHA);
   });
 });

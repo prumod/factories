@@ -513,6 +513,41 @@ describe("store", () => {
     expect(await db.states("run-a")).toHaveLength(2);
   });
 
+  dbTest("activeDefinitionShas returns SHAs of open and ESCALATED runs only", async () => {
+    const { db } = await freshDb();
+    const sOpen = "1".repeat(40);
+    const sEscalated = "2".repeat(40);
+    const sDone = "3".repeat(40);
+    const sRejected = "4".repeat(40);
+    const sCancelled = "5".repeat(40);
+    const sOtherFactory = "6".repeat(40);
+
+    await db.createRun("r-open", F, makeTicket(), "v1", "issue-assigned", undefined, null, undefined, sOpen);
+    await db.createRun("r-esc", F, makeTicket(), "v2", "issue-assigned", undefined, null, undefined, sEscalated);
+    await db.move("r-esc", "ESCALATED", "stuck");
+    await db.createRun("r-done", F, makeTicket(), "v3", "issue-assigned", undefined, null, undefined, sDone);
+    await db.move("r-done", "DONE", "merged");
+    await db.createRun("r-rej", F, makeTicket(), "v4", "issue-assigned", undefined, null, undefined, sRejected);
+    await db.move("r-rej", "REJECTED", "closed");
+    await db.createRun("r-can", F, makeTicket(), "v5", "issue-assigned", undefined, null, undefined, sCancelled);
+    await db.move("r-can", "CANCELLED", "cancelled");
+    await db.createRun("r-local", F, makeTicket(), "v6", "issue-assigned");
+    await db.createRun(
+      "r-other",
+      "other-factory",
+      makeTicket(),
+      "v7",
+      "issue-assigned",
+      undefined,
+      null,
+      undefined,
+      sOtherFactory,
+    );
+
+    const active = await db.activeDefinitionShas(F);
+    expect(active.sort()).toEqual([sOpen, sEscalated].sort());
+  });
+
   dbTest("open_runs leaves out terminal runs including DONE, oldest arrival first", async () => {
     const { db } = await freshDb();
     const t1 = makeTicket({ created_at: "2026-01-02T00:00:00Z" });

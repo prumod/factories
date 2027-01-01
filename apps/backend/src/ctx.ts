@@ -108,7 +108,14 @@ export interface Ctx {
 export type StepExecutor<C extends Ctx = Ctx> = (ctx: C, stepId: string) => Promise<void>;
 
 /** The engine's one input: the shared context and the one step driver. */
-export type EngineCtx<C extends Ctx = Ctx> = C & { execute: StepExecutor<C> };
+export type EngineCtx<C extends Ctx = Ctx> = C & {
+  execute: StepExecutor<C>;
+  /**
+   * Load the Config for a run's pinned definition commit SHA, or null when no fetched folder exists for it.
+   * When omitted, every run uses `cfg`.
+   */
+  loadDefinition?: (sha: string) => Config | null;
+};
 
 // ---- what the step handlers need on top of the engine's view (steps.Ctx) ----
 
